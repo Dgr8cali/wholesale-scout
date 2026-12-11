@@ -255,7 +255,7 @@ export async function applyProposals(ids: string[], opts: Opts = {}): Promise<Ap
       must(await d.from("ads_proposals").update({ status: "approved", decided_at: now, updated_at: now }).eq("id", p.proposalId), "mark approved");
     }
   }
-  await followLocally(go.flatMap((p) => p.fields).filter((f) => fieldResult.get(f)?.status === "applied"));
+  await followLocally(go.flatMap((p) => p.fields).filter((f) => fieldResult.get(f)?.status === "applied").map((f) => ({ f, id: fieldResult.get(f)!.id })));
 
   for (const p of plans) {
     if (p.status !== "go") { results.push({ proposalId: p.proposalId, asin: p.asin, rule: p.rule, status: p.status as PlanStatus as ItemStatus, message: p.message, items: [] }); continue; }
@@ -295,28 +295,65 @@ function originOf(f: FieldChange, rows: Row[]): BulkChange {
   return p?.changes.find((c) => c.kind === f.change.kind && strip(c) === strip(f.change)) ?? f.change;
 }
 
-/** The imported account follows what Amazon accepted, so the next proposals and stale checks start from it. Best effort. */
-async function followLocally(fields: FieldChange[]) {
+/**
+ * The app's own copy of the account follows what Amazon accepted, so the next proposals and stale
+ * checks start from it: bids, states, budgets and placements updated; keywords, negatives and ASIN
+ * negatives Amazon created inserted under the ID it returned (ASIN negatives sit with the negative
+ * keywords, the ASIN as their text). Best effort: a failure here is logged, never undoes the apply.
+ */
+export async function followLocally(applied: { f: FieldChange; id: string | null }[]) {
   const d = db();
-  try {
-    for (const f of fields) {
-      if (f.field === "create" || !f.entityId) continue;
+  const camps = new Map<string, string | null>();
+  const campaignUuid = async (amazonId: string) => {
+    if (!camps.has(amazonId)) camps.set(amazonId, ((await d.from("ads_campaigns").select("id").eq("campaign_id", amazonId)).data as { id: string }[] | null)?.[0]?.id ?? null);
+    return camps.get(amazonId)!;
+  };
+  for (const { f, id } of applied) {
+    try {
+      if (f.field === "create") {
+        const c = f.change;
+        if (!id || (c.kind !== "create_keyword" && c.kind !== "create_negative")) continue;
+        const campaign = await campaignUuid(c.campaignId);
+        if (!campaign) continue;
+        if (c.kind === "create_keyword") {
+          must(await d.from("ads_keywords").upsert({ keyword_id: id, campaign, ad_group_id: c.adGroupId, keyword_text: c.text, match_type: c.matchType, bid: c.bid, state: "enabled", source: "api" }, { onConflict: "keyword_id" }), "add keyword");
+        } else {
+          const asin = f.entity === "negativeTargets" || f.entity === "campaignNegativeTargets";
+          must(await d.from("ads_negative_keywords").upsert({ keyword_id: id, campaign, ad_group_id: c.adGroupId, keyword_text: asin ? c.text.trim().toUpperCase() : c.text, match_type: c.matchType, state: "enabled", level: c.adGroupId ? "ad group" : "campaign" }, { onConflict: "keyword_id" }), "add negative");
+        }
+        continue;
+      }
+      const eid = f.entityId ?? id;
+      if (!eid) continue;
       if (f.entity === "keywords" || f.entity === "targets") {
         const table = f.entity === "keywords" ? "ads_keywords" : "ads_product_targets", key = f.entity === "keywords" ? "keyword_id" : "target_id";
-        await d.from(table).update(f.field === "bid" ? { bid: Number(f.newValue) } : { state: f.newValue }).eq(key, f.entityId);
+        must(await d.from(table).update(f.field === "bid" ? { bid: Number(f.newValue) } : { state: f.newValue }).eq(key, eid), "update entity");
       } else if (f.entity === "campaigns") {
-        if (f.field === "budget") await d.from("ads_campaigns").update({ budget: Number(f.newValue) }).eq("campaign_id", f.entityId);
-        else if (f.field === "state") await d.from("ads_campaigns").update({ state: f.newValue }).eq("campaign_id", f.entityId);
+        if (f.field === "budget") must(await d.from("ads_campaigns").update({ budget: Number(f.newValue) }).eq("campaign_id", eid), "update budget");
+        else if (f.field === "state") must(await d.from("ads_campaigns").update({ state: f.newValue }).eq("campaign_id", eid), "update campaign state");
         else if (f.field.startsWith("placement:")) {
-          const c = (await d.from("ads_campaigns").select("id").eq("campaign_id", f.entityId)).data as { id: string }[] | null;
-          if (!c?.[0]) continue;
-          const pls = ((await d.from("ads_placements").select("placement").eq("campaign", c[0].id)).data ?? []) as { placement: string }[];
+          const campaign = await campaignUuid(eid);
+          if (!campaign) continue;
+          const pls = ((await d.from("ads_placements").select("placement").eq("campaign", campaign)).data ?? []) as { placement: string }[];
           const row = pls.find((x) => apiPlacement(x.placement) === f.field.slice(10));
-          if (row) await d.from("ads_placements").update({ percentage: Number(f.newValue) }).eq("campaign", c[0].id).eq("placement", row.placement);
+          if (row) must(await d.from("ads_placements").update({ percentage: Number(f.newValue) }).eq("campaign", campaign).eq("placement", row.placement), "update placement");
+          else must(await d.from("ads_placements").insert({ campaign, placement: PLACEMENT_NAME[f.field.slice(10)] ?? f.field.slice(10), percentage: Number(f.newValue) }), "add placement");
         }
       }
-    }
-  } catch (e) { console.error(`Updating the imported account after apply: ${(e as Error).message}`); }
+    } catch (e) { console.error(`Updating the app's copy of the account after apply: ${(e as Error).message}`); }
+  }
+}
+
+const PLACEMENT_NAME: Record<string, string> = { PLACEMENT_TOP: "Top", PLACEMENT_PRODUCT_PAGE: "Product Page", PLACEMENT_REST_OF_SEARCH: "Rest Of Search" };
+
+/** An undo deleted something created: the keyword is archived here too; a negative is gone (rules don't read a negative's state). */
+export async function forgetLocally(entity: SpEntity, id: string) {
+  const d = db();
+  try {
+    if (entity === "keywords") must(await d.from("ads_keywords").update({ state: "archived" }).eq("keyword_id", id), "archive keyword");
+    else if (entity === "targets") must(await d.from("ads_product_targets").update({ state: "archived" }).eq("target_id", id), "archive target");
+    else if (entity !== "campaigns") must(await d.from("ads_negative_keywords").delete().eq("keyword_id", id), "remove negative");
+  } catch (e) { console.error(`Updating the app's copy of the account after undo: ${(e as Error).message}`); }
 }
 
 async function emailRun(runId: string, results: ProposalResult[]): Promise<boolean> {
@@ -380,6 +417,7 @@ export async function undoChange(id: string, opts: Opts = {}): Promise<{ status:
     if (first.kind === "delete") {
       const [r] = await spDelete(ctx, first.entity, [first.id]);
       const ins = await log(r.ok ? "applied" : "error", r.ok ? null : r.error, null);
+      if (r.ok) await forgetLocally(first.entity, first.id);
       return { status: r.ok ? "applied" : "error", message: r.ok ? null : r.error, row: ins };
     }
     const entity = row.entity_type;
@@ -391,7 +429,7 @@ export async function undoChange(id: string, opts: Opts = {}): Promise<{ status:
     if ("error" in plan || plan.kind !== "put") return { status: "blocked", message: "error" in plan ? plan.error : "Can't undo", row: null };
     const [r] = await spWrite(ctx, plan.item.entity, "PUT", [plan.item.body]);
     const ins = await log(r.ok ? "applied" : "error", r.ok ? null : r.error, null);
-    if (r.ok) await followLocally([{ ...plan.item.fields[0], entityId: row.entity_id }]);
+    if (r.ok) await followLocally([{ f: { ...plan.item.fields[0], entityId: row.entity_id }, id: row.entity_id }]);
     return { status: r.ok ? "applied" : "error", message: r.ok ? null : r.error, row: ins };
   } catch (e) {
     if (isTokenRejected(e)) await markNeedsReconnect((e as Error).message);

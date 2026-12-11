@@ -6,6 +6,7 @@ import { stalledHunts } from "@/lib/server/plHunt";
 import { stalledRuns } from "@/lib/server/watchdog";
 import { advanceSync } from "@/lib/server/amazonSync";
 import { advanceAdsPulls } from "@/lib/server/adsApiPulls";
+import { advanceReviewRequests } from "@/lib/server/reviewRequests";
 
 /**
  * Restart processing chains that have died (Supabase pg_cron calls this every minute; see
@@ -22,5 +23,7 @@ export const GET = handle(async (req: NextRequest) => {
   const sync = await advanceSync().catch((e: Error) => ({ error: e.message }));
   // Amazon Ads: the daily pull (from 06:30 UK) and the pending reports, one tick a minute (nothing when not connected).
   const ads = await advanceAdsPulls().catch((e: Error) => ({ error: e.message.slice(0, 200) }));
-  return Response.json({ restarted: stalled, hunts, sync, ads });
+  // Request a Review: the daily run from 10:00 UK, a batch of orders a tick (nothing while switched off).
+  const reviews = await advanceReviewRequests().catch((e: Error) => ({ error: e.message.slice(0, 200) }));
+  return Response.json({ restarted: stalled, hunts, sync, ads, reviews });
 });

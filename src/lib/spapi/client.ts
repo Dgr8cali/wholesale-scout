@@ -60,7 +60,26 @@ const RATE_LIMITS: Record<string, { rate: number; burst: number }> = {
   getReport: { rate: 2, burst: 15 },
   getReportDocument: { rate: 0.0167, burst: 15 },
   inventory: { rate: 2, burst: 2 }, // getInventorySummaries
+  orders: { rate: 0.0167, burst: 20 }, // getOrders
+  orderItems: { rate: 0.5, burst: 30 }, // getOrderItems
+  // Solicitations: Amazon allows 1/s with a burst of 5; a burst of 1 keeps at least a second between calls.
+  solicitations: { rate: 1, burst: 1 },
 };
+
+/** Retry-After as milliseconds (seconds, or an HTTP date), at most a minute; null when absent. */
+export function retryAfterMs(h: string | null, now = Date.now()): number | null {
+  if (!h) return null;
+  const n = Number(h);
+  const ms = Number.isFinite(n) ? n * 1000 : Date.parse(h) - now;
+  return Number.isFinite(ms) && ms >= 0 ? Math.min(60_000, ms) : null;
+}
+
+/** Amazon refused the app's refresh token or access token itself: stop and reconnect, don't retry. */
+export function isSpTokenRejected(e: unknown): boolean {
+  return e instanceof SpApiError && (/^LWA token exchange failed/.test(e.message) || e.status === 401 || (e.status === 403 && /token/i.test(e.message)));
+}
+
+export interface ShippedOrder { orderId: string; purchaseDate: string | null; latestDeliveryDate: string | null }
 
 interface Bucket {
   tokens: number;
@@ -163,7 +182,8 @@ export class SpApiClient {
         },
         body: opts.body === undefined ? undefined : JSON.stringify(opts.body),
       });
-      if (res.ok) return (await res.json()) as T;
+      // A POST may answer 201 with no body (Solicitations).
+      if (res.ok) { const text = await res.text(); return (text ? JSON.parse(text) : {}) as T; }
       const retryable = res.status === 429 || res.status >= 500;
       if (res.status === 429) this.drain(op);
       if (res.status === 401 || res.status === 403) this.token = null;
@@ -172,8 +192,44 @@ export class SpApiClient {
         const msg = (body as { errors?: { message?: string }[] } | undefined)?.errors?.[0]?.message;
         throw new SpApiError(`SP-API ${op} ${res.status}${msg ? `: ${msg}` : ""}`, res.status, body);
       }
-      await this.sleep(2 ** attempt * 1000);
+      await this.sleep(retryAfterMs(res.headers.get("retry-after")) ?? 2 ** attempt * 1000);
     }
+  }
+
+  /**
+   * Shipped orders created since a date, one page (getOrders). Only the order ID, purchase date and
+   * latest delivery date are read: nothing about the buyer.
+   */
+  async shippedOrders(createdAfter: Date, nextToken?: string | null): Promise<{ orders: ShippedOrder[]; nextToken: string | null }> {
+    const query: Record<string, string> = nextToken
+      ? { MarketplaceIds: this.config.marketplaceId, NextToken: nextToken }
+      : { MarketplaceIds: this.config.marketplaceId, CreatedAfter: createdAfter.toISOString(), OrderStatuses: "Shipped" };
+    const r = await this.request<{ payload?: { Orders?: { AmazonOrderId: string; PurchaseDate?: string; LatestDeliveryDate?: string }[]; NextToken?: string } }>("orders", "GET", "/orders/v0/orders", { query });
+    return {
+      orders: (r.payload?.Orders ?? []).map((o) => ({ orderId: o.AmazonOrderId, purchaseDate: o.PurchaseDate ?? null, latestDeliveryDate: o.LatestDeliveryDate ?? null })),
+      nextToken: r.payload?.NextToken || null,
+    };
+  }
+
+  /** The ASINs in an order (getOrderItems; only the ASIN is read). */
+  async orderAsins(orderId: string): Promise<string[]> {
+    const r = await this.request<{ payload?: { OrderItems?: { ASIN?: string }[] } }>("orderItems", "GET", `/orders/v0/orders/${encodeURIComponent(orderId)}/orderItems`);
+    return (r.payload?.OrderItems ?? []).map((i) => i.ASIN).filter((a): a is string => !!a);
+  }
+
+  /** The solicitation actions Amazon offers for an order now (getSolicitationActionsForOrder): their names. */
+  async solicitationActions(orderId: string): Promise<string[]> {
+    const r = await this.request<{ _links?: { actions?: { name?: string; href?: string }[] }; _embedded?: { actions?: { name?: string; _links?: { self?: { href?: string; name?: string } } }[] } }>(
+      "solicitations", "GET", `/solicitations/v1/orders/${encodeURIComponent(orderId)}`, { query: { marketplaceIds: this.config.marketplaceId } });
+    const names = new Set<string>();
+    for (const a of r._links?.actions ?? []) { if (a.name) names.add(a.name); if (a.href) names.add(a.href.split("?")[0].split("/").pop()!); }
+    for (const a of r._embedded?.actions ?? []) { if (a.name) names.add(a.name); const h = a._links?.self; if (h?.name) names.add(h.name); if (h?.href) names.add(h.href.split("?")[0].split("/").pop()!); }
+    return [...names];
+  }
+
+  /** Amazon's own Request a Review for an order (createProductReviewAndSellerFeedbackSolicitation): no text of ours. */
+  async requestReview(orderId: string): Promise<void> {
+    await this.request("solicitations", "POST", `/solicitations/v1/orders/${encodeURIComponent(orderId)}/solicitations/productReviewAndSellerFeedback`, { query: { marketplaceIds: this.config.marketplaceId } });
   }
 
   /** Ask Amazon for a report over [start, end]; it's generated in the background (see getReport). */

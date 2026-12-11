@@ -313,6 +313,53 @@ describe("undo", () => {
   });
 });
 
+describe("the app's copy of the account follows each apply and undo", () => {
+  it("created keyword and negative are inserted under Amazon's IDs; an undo archives the keyword and removes the negative", async () => {
+    const a = amazon();
+    await applyProposals(["p-harvest"], { f: a.f, sleep: noSleep });
+    expect(db.tables.ads_keywords.find((k) => k.keyword_id === "NEW1")).toMatchObject({ campaign: "u1", ad_group_id: "G1", keyword_text: "pill case", match_type: "Exact", bid: 0.45, state: "enabled", source: "api" });
+    expect(db.tables.ads_negative_keywords.find((k) => k.keyword_id === "NEW2")).toMatchObject({ campaign: "u2", ad_group_id: "G2", keyword_text: "pill case", match_type: "Negative exact", level: "ad group" });
+    const kw = log().find((r) => r.entity_type === "keywords")!, neg = log().find((r) => r.entity_type === "negativeKeywords")!;
+    await undoChange(neg.id as string, { f: a.f, sleep: noSleep });
+    expect(db.tables.ads_negative_keywords.find((k) => k.keyword_id === "NEW2")).toBeUndefined();
+    await undoChange(kw.id as string, { f: a.f, sleep: noSleep });
+    expect(db.tables.ads_keywords.find((k) => k.keyword_id === "NEW1")!.state).toBe("archived");
+  });
+
+  it("an ASIN negative is kept with the negatives, under the target ID Amazon returned", async () => {
+    db.tables.ads_proposals.push(proposal("p-asin", [{ kind: "create_negative", campaignId: "C2", adGroupId: "G2", text: "b0abcdefgh", matchType: "Negative exact" }], { rule: "negative" }));
+    const a = amazon();
+    await applyProposals(["p-asin"], { f: a.f, sleep: noSleep });
+    expect(a.writes()[0]).toMatchObject({ path: "/sp/negativeTargets", body: { negativeTargetingClauses: [{ expression: [{ type: "ASIN_SAME_AS", value: "B0ABCDEFGH" }] }] } });
+    expect(db.tables.ads_negative_keywords.find((k) => k.keyword_text === "B0ABCDEFGH")).toMatchObject({ keyword_id: "NEW1", campaign: "u2" });
+  });
+
+  it("re-enable, budget and placement are written back; the next proposal on the same keyword isn't stale", async () => {
+    await saveApplySettings({ products: [{ asin: ASIN, budgetCap: 30 }] });
+    db.tables.ads_placements = [{ campaign: "u1", placement: "Top", percentage: 0 }];
+    db.tables.ads_proposals.push(proposal("p-place", [{ kind: "placement", campaignId: "C1", biddingStrategy: "Dynamic bids - down only", placement: "Placement Top", percentage: 20 }], { rule: "placement" }));
+    const a = amazon();
+    const run = await applyProposals(["p-enable", "p-budget", "p-place", "p-bid"], { f: a.f, sleep: noSleep });
+    expect(run.results.map((r) => r.status)).toEqual(["applied", "applied", "applied", "applied"]);
+    expect(db.tables.ads_keywords.find((k) => k.keyword_id === "K2")).toMatchObject({ state: "enabled", bid: 0.35 });
+    expect(db.tables.ads_campaigns.find((c) => c.campaign_id === "C1")!.budget).toBe(12);
+    expect(db.tables.ads_placements[0].percentage).toBe(20);
+    // Amazon now has K1 at 0.55, and so does the app: a new proposal from 0.55 goes.
+    a.account.keywords.set("K1", { keywordId: "K1", bid: 0.55, state: "ENABLED" });
+    db.tables.ads_proposals.push(proposal("p-bid2", [{ kind: "keyword_bid", campaignId: "C1", adGroupId: "G1", keywordId: "K1", bid: 0.6 }]));
+    const next = await applyProposals(["p-bid2"], { f: a.f, sleep: noSleep });
+    expect(next.results[0].status).toBe("applied");
+  });
+
+  it("an undo of a bid puts the old bid back here too", async () => {
+    const a = amazon();
+    await applyProposals(["p-bid"], { f: a.f, sleep: noSleep });
+    a.account.keywords.set("K1", { keywordId: "K1", bid: 0.55, state: "ENABLED" });
+    await undoChange(log()[0].id as string, { f: a.f, sleep: noSleep });
+    expect(db.tables.ads_keywords.find((k) => k.keyword_id === "K1")!.bid).toBe(0.5);
+  });
+});
+
 describe("settings", () => {
   it("validates limits, and a blank cap clears it", async () => {
     await expect(saveApplySettings({ floor: 0.9, ceiling: 0.5 })).rejects.toThrow(/floor can't be above/);
