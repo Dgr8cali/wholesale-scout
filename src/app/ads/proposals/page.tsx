@@ -1,6 +1,6 @@
 "use client";
 
-import { CheckIcon, ClockIcon, DownloadIcon, LightbulbIcon, Undo2Icon, XIcon } from "lucide-react";
+import { CheckIcon, ClockIcon, DownloadIcon, HistoryIcon, LightbulbIcon, SendIcon, Undo2Icon, XIcon } from "lucide-react";
 import Link from "next/link";
 import { Suspense, useCallback, useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
@@ -8,6 +8,8 @@ import { ErrorState } from "@/components/States";
 import { Button } from "@/components/ui/button";
 import { DataTable, type DataColumn } from "@/components/ui/data-table";
 import { ExportsTab } from "@/components/ads/ExportsTab";
+import { ChangeLogTab } from "@/components/ads/ChangeLogTab";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useTab } from "@/lib/ui/useTab";
 import { PageHeader } from "@/components/ui/page-header";
@@ -26,6 +28,12 @@ interface Row {
   current_value: string | null; proposed_value: string | null; reason: string; confidence: Confidence; effect: string | null; grp: string | null;
   clicks: number; orders: number; status: "open" | "approved";
 }
+type ItemStatus = "applied" | "stale" | "blocked" | "waiting" | "error" | "not sent";
+interface ApplyResult { proposalId: string; asin: string | null; rule: string; status: ItemStatus; message: string | null; items: { what: string; status: ItemStatus; error: string | null; note: string | null }[] }
+interface ApplyRun { runId: string | null; enabled: boolean; results: ApplyResult[]; emailed: boolean }
+const RESULT_TONE: Record<ItemStatus, Tone> = { applied: "good", stale: "warn", blocked: "warn", waiting: "neutral", error: "bad", "not sent": "neutral" };
+const RESULT_LABEL: Record<ItemStatus, string> = { applied: "Applied", stale: "Stale", blocked: "Blocked by limit", waiting: "Waiting", error: "Error", "not sent": "Not sent" };
+
 interface Data { proposals: Row[]; notes: Partial<Record<RuleId, string[]>>; held: { skipped: number; snoozed: number }; batchesAwaitingUpload: number }
 
 const CONF_TONE: Record<Confidence, Tone> = { high: "good", medium: "warn", low: "neutral" };
@@ -39,7 +47,7 @@ export default function AdsProposalsPage() {
   return <Suspense><AdsProposals /></Suspense>;
 }
 
-const TABS = ["review", "exports"] as const;
+const TABS = ["review", "exports", "log"] as const;
 type Tab = (typeof TABS)[number];
 
 function AdsProposals() {
@@ -53,6 +61,11 @@ function AdsProposals() {
   const [busy, setBusy] = useState<string | null>(null);
   const productIds = useMemo(() => [...new Set((data?.proposals ?? []).map((p) => p.asin).filter((a): a is string => !!a))].sort(), [data]);
   const [pick, setPick] = useAdsProduct(productIds, { ready: !!data });
+
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [run, setRun] = useState<{ at: string; run: ApplyRun; labels: Record<string, string> } | null>(null);
+  const [applyOn, setApplyOn] = useState<boolean | null>(null);
+  useEffect(() => { api<{ enabled: boolean }>("/api/ads/apply/settings").then((s) => setApplyOn(s.enabled)).catch(() => setApplyOn(false)); }, []);
 
   const [grams, setGrams] = useState<NgramData | null>(null);
   const load = useCallback(() => api<Data>("/api/ads/proposals").then(setData).catch((e: Error) => setError(e.message)), []);
@@ -98,10 +111,39 @@ function AdsProposals() {
       setBusy(null);
     }
   };
+  const applyable = (p: Row) => !noDestination(p);
+  const apply = async (ids: string[]) => {
+    if (!ids.length) return;
+    setBusy(ids.length > 1 ? "apply" : `apply:${ids[0]}`);
+    const labels = Object.fromEntries(data.proposals.filter((p) => ids.includes(p.id)).map((p) => [p.id, `${p.entity.label} · ${RULE_LABEL[p.rule]}`]));
+    try {
+      const r = await api<ApplyRun>("/api/ads/apply", { method: "POST", json: { ids } });
+      setRun({ at: new Date().toISOString(), run: r, labels });
+      const n = r.results.filter((x) => x.status === "applied").length;
+      if (n === r.results.length) toast.success(`${n} proposal${n === 1 ? "" : "s"} applied to Amazon Ads`);
+      else toast.warning(`${n} of ${r.results.length} applied: see the results above the table`);
+      setSelected(new Set());
+      await load();
+    } catch (e) {
+      toast.error((e as Error).message);
+    } finally {
+      setBusy(null);
+    }
+  };
+  const selectedIds = [...selected].filter((id) => data.proposals.some((p) => p.id === id && applyable(p)));
+  const shownApplyable = rows.filter(applyable);
+  const allShown = shownApplyable.length > 0 && shownApplyable.every((p) => selected.has(p.id));
+  const toggle = (id: string, on: boolean) => setSelected((cur) => { const n = new Set(cur); if (on) n.add(id); else n.delete(id); return n; });
+  const applyOff = applyOn === false ? "Applying is switched off: turn it on in Rules → Ad settings → Apply" : undefined;
   const campaigns = [...new Map(data.proposals.filter((p) => p.campaign).map((p) => [p.campaign!, p.campaign_name ?? ""])).entries()].sort((a, b) => a[1].localeCompare(b[1]));
   const notes = Object.entries(data.notes) as [RuleId, string[]][];
 
   const columns: DataColumn<Row>[] = [
+    {
+      id: "select", className: "w-8",
+      header: <Checkbox aria-label="Select every proposal shown" checked={allShown} disabled={!shownApplyable.length} onCheckedChange={(v) => setSelected((cur) => { const n = new Set(cur); for (const p of shownApplyable) { if (v) n.add(p.id); else n.delete(p.id); } return n; })} />,
+      cell: (p) => <Checkbox aria-label={`Select ${p.entity.label}`} checked={selected.has(p.id)} disabled={!applyable(p)} onCheckedChange={(v) => toggle(p.id, v === true)} />,
+    },
     {
       id: "entity", header: "Entity", mobile: "title", sortValue: (p) => p.entity.label, className: "min-w-[12rem]",
       cell: (p) => (
@@ -119,9 +161,12 @@ function AdsProposals() {
     {
       id: "act", header: <span className="sr-only">Actions</span>, mobile: 3, className: "text-right whitespace-nowrap",
       cell: (p) => p.status === "approved" ? (
-        <span className="inline-flex items-center gap-1"><StatusChip tone="good">Approved</StatusChip><Button size="sm" variant="ghost" disabled={!!busy} onClick={() => act([p.id], "reopen")}><Undo2Icon /> Undo</Button></span>
+        <span className="inline-flex items-center gap-1"><StatusChip tone="good">Approved</StatusChip>
+          <Button size="sm" variant="secondary" loading={busy === `apply:${p.id}`} disabled={!!busy || !!applyOff} title={applyOff ?? "Send this change to Amazon Ads now"} onClick={() => apply([p.id])}><SendIcon /> Apply now</Button>
+          <Button size="sm" variant="ghost" disabled={!!busy} onClick={() => act([p.id], "reopen")}><Undo2Icon /> Undo</Button></span>
       ) : (
         <span className="inline-flex gap-1">
+          <Button size="sm" variant="ghost" loading={busy === `apply:${p.id}`} disabled={!!busy || noDestination(p) || !!applyOff} title={noDestination(p) ? "Nowhere to send it" : applyOff ?? "Approve and send this change to Amazon Ads now"} onClick={() => apply([p.id])}><SendIcon /> Apply now</Button>
           <Button size="sm" variant="secondary" loading={busy === p.id} disabled={!!busy || noDestination(p)} title={noDestination(p) ? "Nowhere to send it: pick a campaign in Harvest into campaign on the dashboard" : undefined} onClick={() => act([p.id], "approve")}><CheckIcon /> Approve</Button>
           <Button size="icon-sm" variant="ghost" disabled={!!busy} onClick={() => act([p.id], "skip")} title="Skip: not raised again for 30 days" aria-label="Skip (30 days)"><XIcon /></Button>
           <Button size="icon-sm" variant="ghost" disabled={!!busy} onClick={() => act([p.id], "snooze")} title="Snooze: not raised again for 14 days" aria-label="Snooze 14 days"><ClockIcon /></Button>
@@ -136,12 +181,14 @@ function AdsProposals() {
       <PageHeader
         title="Proposals"
         crumbs={[{ label: "Ads", href: "/ads/dashboard" }, { label: "Proposals" }]}
-        subtitle={tab === "review" ? "What your rules suggest. Approve what you agree with, then export the bulk sheet." : "Every bulk sheet: download it, mark it uploaded, revert or discard it."}
+        subtitle={tab === "review" ? "What your rules suggest. Apply what you agree with to Amazon Ads, or approve it and export the bulk sheet." : tab === "log" ? "Every change sent to Amazon Ads, with an undo for each." : "Every bulk sheet: download it, mark it uploaded, revert or discard it."}
         info={<>
           <p>Proposals come from your <Link className="link" href="/ads/rules">rules</Link>, run on the imported data. Approve what you agree with, then export the bulk sheet and upload it in Amazon Ads (Campaign manager → Bulk operations).</p>
-          <p>Nothing changes in Amazon Ads until you upload it. Skip keeps a proposal away for 30 days, Snooze for 14. Confidence: low under 10 clicks, medium 10–29, high from 30 clicks or 3 orders.</p>
+          <p><b>Apply now</b> and <b>Apply selected</b> send the change straight to Amazon Ads through the API, held to the limits in Rules → Ad settings → Apply (off until you turn it on). A value Amazon has changed since the import is skipped as stale. Every change is in the Change log, with an undo.</p>
+          <p>A bulk sheet changes nothing in Amazon Ads until you upload it. Skip keeps a proposal away for 30 days, Snooze for 14. Confidence: low under 10 clicks, medium 10–29, high from 30 clicks or 3 orders.</p>
         </>}
         actions={<>
+          <Button variant="secondary" onClick={() => apply(selectedIds)} disabled={!selectedIds.length || !!applyOff} loading={busy === "apply"} title={applyOff ?? (selectedIds.length ? "Send the selected changes to Amazon Ads now" : "Select proposals first")}><SendIcon /> Apply selected ({selectedIds.length})</Button>
           <Button onClick={exportSheet} disabled={!approved.length} loading={busy === "export"} title={approved.length ? undefined : "Approve a proposal first"}><DownloadIcon /> Export bulk sheet ({approved.length})</Button>
         </>}
       />
@@ -150,8 +197,10 @@ function AdsProposals() {
         <TabsList aria-label="Proposals">
           <TabsTrigger value="review" className="px-3"><LightbulbIcon /> To review{data.proposals.some((p) => p.status === "open") && <span className="num text-muted-foreground"> {data.proposals.filter((p) => p.status === "open").length}</span>}</TabsTrigger>
           <TabsTrigger value="exports" className="px-3"><DownloadIcon /> Exports{data.batchesAwaitingUpload ? <span className="text-warn-ink"> <span className="num">{data.batchesAwaitingUpload}</span> to upload</span> : null}</TabsTrigger>
+          <TabsTrigger value="log" className="px-3"><HistoryIcon /> Change log</TabsTrigger>
         </TabsList>
         <TabsContent value="exports"><ExportsTab /></TabsContent>
+        <TabsContent value="log"><ChangeLogTab /></TabsContent>
         <TabsContent value="review" className="space-y-6">
       <div className="flex flex-wrap items-end gap-3">
         {(productIds.length > 1 || (!!pick && !productIds.includes(pick))) && <ProductPicker products={productIds.map((asin) => ({ asin }))} value={pick} onChange={setPick} />}
@@ -174,6 +223,9 @@ function AdsProposals() {
           <CheckIcon /> Approve all high-confidence ({highOpen.length})
         </Button>
       </div>
+
+      {applyOn === false && <p className="text-sm text-muted-foreground">Applying to Amazon Ads is switched off. Turn it on in <Link className="link" href="/ads/rules?tab=settings">Rules → Ad settings → Apply</Link>, or export the bulk sheet.</p>}
+      {run && <ApplyResults run={run.run} labels={run.labels} onClose={() => setRun(null)} />}
 
       <DataTable
         rows={rows}
@@ -198,6 +250,28 @@ function AdsProposals() {
         </TabsContent>
       </Tabs>
     </div>
+  );
+}
+
+/** What the last Apply did, proposal by proposal and item by item. */
+function ApplyResults({ run, labels, onClose }: { run: ApplyRun; labels: Record<string, string>; onClose: () => void }) {
+  return (
+    <section className="panel space-y-3 p-4 text-sm" aria-live="polite" aria-label="Apply results">
+      <div className="flex flex-wrap items-baseline gap-2">
+        <h2 className="font-semibold">Apply results</h2>
+        <span className="text-xs text-muted-foreground">{(["applied", "stale", "blocked", "waiting", "error"] as ItemStatus[]).map((s) => [s, run.results.filter((r) => r.status === s).length] as const).filter(([, n]) => n).map(([s, n]) => `${n} ${RESULT_LABEL[s].toLowerCase()}`).join(", ")}{run.runId ? (run.emailed ? " · summary emailed" : " · no email (not set up)") : ""}</span>
+        <Button size="sm" variant="ghost" className="ml-auto" onClick={onClose}>Dismiss</Button>
+      </div>
+      <ul className="space-y-2">{run.results.map((r) => (
+        <li key={r.proposalId} className="space-y-1">
+          <div className="flex flex-wrap items-center gap-2"><StatusChip tone={RESULT_TONE[r.status]}>{RESULT_LABEL[r.status]}</StatusChip><b>{labels[r.proposalId] ?? r.proposalId}</b>{r.asin && <span className="num text-muted-foreground">{r.asin}</span>}</div>
+          {r.message && <p className={r.status === "error" ? "text-danger" : "text-muted-foreground"}>{r.message}</p>}
+          {r.items.length > 0 && <ul className="ml-4 list-disc space-y-0.5 text-muted-foreground">{r.items.map((i, n) => (
+            <li key={n}><span className="text-foreground">{i.what}</span>: {RESULT_LABEL[i.status].toLowerCase()}{i.error ? <span className="text-danger"> ({i.error})</span> : null}{i.note ? <span> · limited: {i.note}</span> : null}</li>
+          ))}</ul>}
+        </li>
+      ))}</ul>
+    </section>
   );
 }
 

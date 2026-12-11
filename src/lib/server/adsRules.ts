@@ -203,7 +203,7 @@ export async function refreshProposals(): Promise<{ notes: Partial<Record<RuleId
     // Approved, but its destination has since gone: back to review, as there's nothing to export.
     const reopen = live?.status === "approved" && !p.changes.length ? { status: "open", decided_at: null } : {};
     if (live) { must(await d.from("ads_proposals").update({ ...fields(p), ...reopen }).eq("id", live.id), "refresh proposal"); continue; }
-    const held = rows.some((r) => r.status === "exported" || (["skipped", "snoozed", "uploaded"].includes(r.status) && r.hold_until && Date.parse(r.hold_until) > now));
+    const held = rows.some((r) => r.status === "exported" || (["skipped", "snoozed", "uploaded", "applied"].includes(r.status) && r.hold_until && Date.parse(r.hold_until) > now));
     if (!held) inserts.push({ rule: p.rule, entity_key: p.key, status: "open", ...fields(p) });
   }
   for (const c of chunks(inserts, 200)) if (c.length) must(await d.from("ads_proposals").insert(c), "add proposals");

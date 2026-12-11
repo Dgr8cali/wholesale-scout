@@ -215,10 +215,10 @@ export async function guardsByAsin(): Promise<Record<string, { label: string; re
   const rows = res.data as { entity_key: string; asin: string | null; status: string; before: BulkChange[] | null; batch_id: string | null; updated_at: string }[];
   const batches = must(await d.from("ads_export_batches").select("id, label"), "batches") as { id: string; label: string }[];
   const out: Record<string, { label: string; restores: BulkChange[]; at: string }> = {};
-  for (const r of rows.filter((x) => x.status === "uploaded" && x.entity_key.startsWith("stock:") && x.asin)) {
-    const restored = rows.some((x) => x.entity_key === `stock-restore:${r.asin}` && ["exported", "uploaded"].includes(x.status) && x.updated_at > r.updated_at);
+  for (const r of rows.filter((x) => ["uploaded", "applied"].includes(x.status) && x.entity_key.startsWith("stock:") && x.asin)) {
+    const restored = rows.some((x) => x.entity_key === `stock-restore:${r.asin}` && ["exported", "uploaded", "applied"].includes(x.status) && x.updated_at > r.updated_at);
     if (restored) continue;
-    const cur = out[r.asin!] ?? { label: batches.find((b) => b.id === r.batch_id)?.label ?? "a stock-guard batch", restores: [], at: r.updated_at };
+    const cur = out[r.asin!] ?? { label: batches.find((b) => b.id === r.batch_id)?.label ?? (r.status === "applied" ? "applied through the API" : "a stock-guard batch"), restores: [], at: r.updated_at };
     cur.restores.push(...(r.before ?? []));
     out[r.asin!] = cur;
   }

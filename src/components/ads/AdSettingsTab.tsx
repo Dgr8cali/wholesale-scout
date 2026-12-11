@@ -14,6 +14,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { costTxt, type AiModel } from "@/lib/ads/ai";
 import { api } from "@/lib/ui/client";
 import { useDirty } from "@/lib/ui/useDirty";
+import { ApplySettingsBox } from "./ApplySettings";
 
 /** The Ads workspace's settings: the target ACoS, with what break-even means. */
 export function AdsSettingsTab() {
@@ -98,6 +99,7 @@ export function AdsSettingsTab() {
         Each rule&apos;s thresholds, on/off and mode are on the <Link className="link" href="/ads/rules">Rules</Link> tab.
       </p>
       <AiSettings />
+      <ApplySettingsBox />
     </section>
   );
 }

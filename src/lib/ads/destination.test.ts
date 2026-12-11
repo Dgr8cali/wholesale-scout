@@ -68,3 +68,29 @@ describe("where harvested terms go", () => {
     expect(harvest(i).entity.destination).toBeNull();
   });
 });
+
+describe("a term already in the destination", () => {
+  const live = camp("new", { startDate: "2026-11-16" });
+  const withKw = (state: string) => {
+    const i = input([live]);
+    i.keywords.push({ ...kw("new", "Exact", "blue box"), keywordId: "k-blue", state, bid: 0.3 });
+    return harvest(i);
+  };
+
+  it("enabled: covered, so only the negative where it was found", () => {
+    const p = withKw("enabled");
+    expect(p.proposed).toBe("already exact in new + negative exact in broad");
+    expect(p.changes).toEqual([expect.objectContaining({ kind: "create_negative", campaignId: "amz-broad", text: "blue box" })]);
+  });
+
+  it("paused: re-enabled at the proposed bid, with no negative", () => {
+    const p = withKw("paused");
+    expect(p.proposed).toBe("re-enable exact in new at £0.55");
+    expect(p.changes).toEqual([{ kind: "keyword_state", campaignId: "amz-new", adGroupId: "g-new", keywordId: "k-blue", state: "enabled", bid: 0.55 }]);
+    expect(p.reason).toMatch(/paused exact keyword \(bid £0\.30\)/);
+  });
+
+  it("archived: counts as absent, so a new keyword and the negative", () => {
+    expect(withKw("archived").changes.map((c) => c.kind)).toEqual(["create_keyword", "create_negative"]);
+  });
+});

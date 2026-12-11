@@ -59,7 +59,9 @@ function restoreOne(c: BulkChange, s: EntityState): BulkChange | null {
     case "keyword_bid": case "keyword_state": {
       const k = s.keywords.find((x) => x.keywordId === c.keywordId);
       if (!k) return null;
-      return c.kind === "keyword_bid" ? (k.bid == null ? null : { ...c, bid: k.bid }) : { ...c, state: st(k.state) };
+      if (c.kind === "keyword_bid") return k.bid == null ? null : { ...c, bid: k.bid };
+      const { bid, ...rest } = c;
+      return { ...rest, state: st(k.state), ...(bid != null && k.bid != null ? { bid: k.bid } : {}) };
     }
     case "target_bid": case "target_state": {
       const t = s.targets.find((x) => x.targetId === c.targetId);

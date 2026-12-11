@@ -500,7 +500,24 @@ winner and the keyword bank's Add as exact share `harvestDestination` (`src/lib/
 campaign (Price, costs and target; an Amazon campaign ID), else its newest enabled Exact campaign (by start date, then first seen).
 Paused and archived ones are never used. The choice is stored on the proposal (`entity.destination`) and shown as "Goes to"; with
 none, or when the chosen one is paused, the proposal says "No destination", has no changes and can't be approved. This replaces
-Harvest's "create an Exact campaign" proposal: new Exact campaigns come from Ads → Launch.
+Harvest's "create an Exact campaign" proposal: new Exact campaigns come from Ads → Launch. A destination that has the term as a
+**paused** exact keyword gets a re-enable (`keyword_state` enabled with the proposed `bid`) and no negative; archived counts as absent.
+**Apply through the Ads API** (12 Dec 2026, migration 20261212000100: `ads_change_log`, `ads_products.apply_bid_floor/apply_bid_ceiling/apply_budget_cap`,
+`ads_proposals.status` gains `applied`): Proposals has **Apply now** per row, a selection column and **Apply selected**, beside Export
+bulk sheet (kept as the fallback), a per-item results panel, and a **Change log** tab (`?tab=log`) with a two-step Undo per applied row.
+`src/lib/adsapi/sp.ts` is the SP v3 layer (keywords, targets, campaigns, negativeKeywords, campaignNegativeKeywords, negativeTargets:
+list by id, PUT/POST/delete in chunks of 100, 207 multi-status read per item, retry only on 429/5xx honouring Retry-After, at most
+3 tries and 30 s a wait). `src/lib/ads/apply.ts` is the pure safety plan: stale check (live vs imported value), bid move ≤ maxMovePct
+of the live bid then floor/ceiling, ≤ maxChanges per product per run (rest "waiting"), budget cap (blank blocks budget changes; a
+rise over the cap blocked; cuts go), all-or-nothing per proposal; then API items (updates merged per entity; placements merged into
+the live `dynamicBidding`; ASIN-text negatives → negativeTargets `ASIN_SAME_AS`). `src/lib/server/adsApply.ts` runs it: kill switch
+(`ads_settings.applyEnabled`, absent = off) checked first with no API call, live re-read, phase 1 then negatives only for proposals
+whose phase 1 went through, every sent item logged (applied/error, Amazon's message, Amazon's new id for creates), fully applied
+proposals → `applied` (held 30 days, `before` saved; stock guard's restore reads it), the local import updated to the applied values,
+summary email (`sendEmail`; not sent while Resend isn't configured). Undo: old value via the same PUT (creates: `/delete`), stale if
+Amazon's value moved, needs the kill switch on, ignores the bid limits, logged as its own row (`undo_of`/`undone_by`). Not sent through
+the API (bulk sheet only): ad-group bids, create_campaign, negative_state, Amazon Business placement, campaign-level ASIN negatives.
+Limits UI: Ads → Rules → Ad settings → **Apply**. No rule runs in Auto; Auto still proposes.
 The product picker on Dashboard, Proposals, Keywords, N-grams and Launch reads `?asin=` (the URL is the
 source of truth; picking rewrites it; `useAdsProduct` in `src/components/ads/ProductPicker.tsx`); an `?asin=`
 with no ads data is listed as "no ads data yet" rather than the picker showing another product. Keywords
@@ -565,7 +582,7 @@ The HTTP Basic `APP_PASSWORD` gate is gone. `src/proxy.ts` is the one gate on ev
 
 ## Backlog (priority order)
 
-1. **Ads: Phase 3, the Ads API connector**, continued (connection, profile choice and automatic read-only report pulls are built; see Settings → Amazon Ads): pull entities (campaign settings), apply approved proposals (rules in Auto mode), hourly data for budget timing, impression share, keyword-level days.
+1. **Ads: Phase 3, the Ads API connector**, continued (connection, profile choice and automatic read-only report pulls are built; see Settings → Amazon Ads): pull entities (campaign settings), rules in Auto mode (applying approved proposals by hand is built), hourly data for budget timing, impression share, keyword-level days.
 2. **Ads: keyword and competitor research** (the old Phase 4 idea: feeding the rules and the launcher; the AI layer now covers narrative, targets and the monthly review).
 3. **Stock: TikTok/eBay sales recording in use** (record real sales so demand, cover and reorder points mean something; a faster entry path or imports from TikTok Shop/eBay order exports).
 4. **General: move pg_net out of the public schema** (Supabase advisor: extension in public).
@@ -575,7 +592,7 @@ The HTTP Basic `APP_PASSWORD` gate is gone. `src/proxy.ts` is the one gate on ev
 
 ## Known rough edges
 
-- **Harvest treats a paused exact keyword as already there**: if the destination has the term as a paused keyword, only the negative is proposed.
+- **Ads API apply not yet run against the live account** (written 12 Dec 2026 against mocked responses; the kill switch is off): unverified are the exact 207 body (`{<key>: {success:[{index, <id>}], error:[{index, errors}]}}`), the list filters and default state filter (an archived entity missing from a list reads as stale), the success id field for campaign negatives and negative targets, the `/delete` endpoints' bodies, `dynamicBidding` merge semantics on PUT, the negativeTargets expression casing, Retry-After as seconds, and whether PUT state works on an archived keyword. Created keywords and negatives are not inserted locally; the next bulk import brings them in.
 - **Amazon Ads pulls not yet run against the live account** (written 24 Nov 2026 against mocked responses): the exact column names Amazon accepts per report, the shape of the 425 duplicate message (the report id is read from it), the search-term report's keyword fields, and whether the targeting report has product-target expressions in `targeting` are unverified. Search-term daily API rows replace overlapping older imported ranges whole in the dashboard's newest-range logic (known caveat). The advertised-products report has no ad id, so API product ads get a made-up `api:<adGroup>:<asin>:<sku>` id beside the bulk file's rows.
 - **Amazon Ads `state_mismatch` on the first live connect (24 Nov 2026) is not root-caused**: in a local Chromium the cookie survives a cross-site return (302 and POST→302) and the compare is correct, so the live cause is outside the app code (reverse proxy, a second Connect in another tab, or the 10 minutes). The callback now reports `state_cookie_missing` vs `state_mismatch` to tell them apart.
 

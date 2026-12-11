@@ -1,11 +1,11 @@
 ---
 title: "Ads: rules and proposals"
-summary: The thirteen Ads rules, how proposals are raised, approved, skipped and snoozed, and how to export the approved changes as a bulk sheet and upload it in Amazon Ads.
-synonyms: [ads rules, proposals, discard, never uploaded, delete batch, smoothed conversion, smoothing, bayesian, lookback, window, whitelist, blacklist, keyword lists, listing health, tacos mode, n-gram, ngram, stock guard, days of cover, inventory, organic rank, revert, rollback, snapshot, restore, harvest, negative keywords, negative exact, negative phrase, bid down, bid up, pause keyword, placement adjustment, budget, revive, bulk sheet, bulk upload, bulk operations, approve, snooze]
+summary: The thirteen Ads rules, how proposals are raised, approved, skipped and snoozed, how to apply them through the Amazon Ads API (with limits, a change log and undo), and how to export them as a bulk sheet instead.
+synonyms: [apply now, apply selected, change log, undo, kill switch, bid floor, bid ceiling, budget cap, stale, ads api, ads rules, proposals, discard, never uploaded, delete batch, smoothed conversion, smoothing, bayesian, lookback, window, whitelist, blacklist, keyword lists, listing health, tacos mode, n-gram, ngram, stock guard, days of cover, inventory, organic rank, revert, rollback, snapshot, restore, harvest, negative keywords, negative exact, negative phrase, bid down, bid up, pause keyword, placement adjustment, budget, revive, bulk sheet, bulk upload, bulk operations, approve, snooze]
 workspace: ads
 order: 2
 ---
-**Ads → Rules** turns the data you've imported (see [Ads: importing reports](/help/howto/ads-importing-reports)) into proposed changes on **Ads → Proposals**. Nothing changes in Amazon Ads until you upload the bulk sheet yourself.
+**Ads → Rules** turns the data you've imported (see [Ads: importing reports](/help/howto/ads-importing-reports)) into proposed changes on **Ads → Proposals**. Nothing changes in Amazon Ads until you apply a proposal (see [Applying through the Amazon Ads API](#applying-through-the-amazon-ads-api)) or upload the bulk sheet yourself.
 
 ## The rules
 
@@ -19,7 +19,7 @@ Each product's **target ACoS** is its own (launch or steady, on the dashboard), 
 
 **Listing health** (on each product on the dashboard) compares the product's ad CTR and conversion with its niche. While it says the listing is the problem, **Bid up** is held back for the product, and its note says why. See [Ads: TACoS mode](/help/howto/ads-tacos-mode#listing-health).
 
-1. **Harvest.** A search term with 2+ orders at or under the target ACoS, found by an auto, broad or phrase target, becomes an exact keyword in the product's harvest campaign (bid = the term's CPC × 1.1, capped at target ACoS × price × smoothed conversion), plus a negative exact where it was found. It goes to the product's newest enabled Exact campaign, never a paused or archived one. To choose it yourself, set **Harvest into campaign** (Ads → Dashboard → Price, costs and target). Each proposal says where it **Goes to**. **No destination** means the product has no enabled Exact campaign, or the one you set has since been paused: nothing can be approved until you enable, launch or pick one.
+1. **Harvest.** A search term with 2+ orders at or under the target ACoS, found by an auto, broad or phrase target, becomes an exact keyword in the product's harvest campaign (bid = the term's CPC × 1.1, capped at target ACoS × price × smoothed conversion), plus a negative exact where it was found. It goes to the product's newest enabled Exact campaign, never a paused or archived one. To choose it yourself, set **Harvest into campaign** (Ads → Dashboard → Price, costs and target). Each proposal says where it **Goes to**. If that campaign has the term as a **paused** exact keyword, the proposal re-enables it at the proposed bid instead, with no negative where it was found; an archived one counts as absent, so a new keyword is proposed. (N-gram winner works the same way.) **No destination** means the product has no enabled Exact campaign, or the one you set has since been paused: nothing can be approved until you enable, launch or pick one.
 2. **Negative.** A search term with 15+ clicks and no order, or no order after spending half the price, becomes a negative exact in its campaign. (Words that waste money across several terms are Rule 9's.)
 3. **Bid down.** A keyword or target with 10+ clicks and ACoS over 1.2 × the target gets the bid that would hit the target: target ACoS × price × its smoothed conversion, at least £0.10.
 4. **Bid up.** A keyword under 0.7 × the target with 2+ orders, in a campaign out of budget on 3 of the last 7 days or with impressions down 10%+ week on week (daily Campaign report), gets +15%, up to £1.50 and never over the bid for the target at its smoothed conversion. Held back while the product's listing health is poor.
@@ -49,7 +49,7 @@ From the daily rows the rules work out:
 
 Then **Bid up** fires for a keyword under 0.7 × the target when its campaign was out of budget on 3+ of the last 7 days, or its impressions fell 10%+ week on week (impression share itself needs the Amazon Ads API, so these stand in). **Budget** raises a campaign out of budget on 3+ days at or under target, and cuts one over 1.5 × target for 14 days. **Revive** raises an exact keyword with 3+ lifetime orders when its running campaign had no impressions in the last 14 days (a keyword gone quiet inside a busy campaign needs keyword-level daily data, which needs the API). Daily data whose last day is more than 10 days old isn't acted on: the rule says so. With daily data in, **What the rules couldn't check** lists only what needs the Amazon Ads API (impression share, hourly data, keyword-level days).
 
-On **Ads → Rules**, each rule has its thresholds, an on/off switch and a mode. **Propose** (the default) waits for your approval. **Auto** applies automatically once the Amazon Ads API is connected; until then it proposes like Propose. **Dry run** shows how many proposals each rule would make now, per product, with the settings on screen, before you save.
+On **Ads → Rules**, each rule has its thresholds, an on/off switch and a mode. **Propose** (the default) waits for your approval. **Auto** isn't wired to apply anything yet: it proposes like Propose, and applying is done by hand from Proposals. **Dry run** shows how many proposals each rule would make now, per product, with the settings on screen, before you save.
 
 ## N-grams
 
@@ -76,6 +76,35 @@ They're grouped by product, then rule, and filtered by rule, confidence or campa
 - **Approve**: queued for the next bulk sheet. **Approve all high-confidence** approves every high-confidence proposal shown.
 - **Skip**: not raised again for 30 days.
 - **Snooze 14d**: not raised again for 14 days.
+
+## Applying through the Amazon Ads API
+
+With Amazon Ads connected (Settings → Amazon Ads, the UK profile), a proposal can go straight to Amazon:
+
+- **Apply now** on a proposal sends it at once. Pressing it approves the proposal.
+- Tick proposals and press **Apply selected** to send a batch.
+- **Export bulk sheet** still works as the fallback.
+
+Applying is **off** until you turn it on: **Ads → Rules → Ad settings → Apply → Allow applying to Amazon Ads**. While it's off, Apply and Undo send nothing.
+
+Before anything is sent, the server checks every change against these limits, whatever the rule proposed:
+
+| Limit | Default | What happens |
+|---|---|---|
+| **Bid floor and ceiling** (per product, else the defaults) | £0.20 and £0.80 | A bid outside them is set at the floor or ceiling. |
+| **Largest bid move** | 25% of the live bid | A bid moves at most this far in one run (£0.40 can go to £0.30–£0.50). A bigger move is applied at the limit, and the result says "limited". A bid the limits can't move towards the proposal is **blocked**. |
+| **Changes per product per run** | 25 | Proposals past the limit are **waiting**: apply them again next run. |
+| **Daily budget cap** (per product) | not set | With no cap, budget changes for the product are **blocked**. With a cap, a rise that takes the product's enabled campaigns' total over it is **blocked**. A cut always goes. |
+
+Just before applying, the app reads each value from Amazon again. If it differs from the value the proposal was built on (the import), the change is **stale** and isn't sent. A proposal goes whole or not at all: one stale or blocked change holds all of it.
+
+Each result shows per change: **applied**, **stale**, **blocked by limit**, **waiting**, or **error** with Amazon's own message. A harvest's negative is sent only after its keyword went through. A change Amazon refused stays approved: apply it again once the cause is fixed. Changes that already went through aren't sent twice. A fully applied proposal isn't raised again for 30 days.
+
+After each run the app emails you a summary, once email is set up on the server.
+
+**Proposals → Change log** lists every change sent, with its old and new value and Amazon's answer. **Undo** sends the old value back through the same call, and deletes anything that was created. An undo works only while applying is on, and only if Amazon still has the value that was applied; otherwise it's stale and nothing is sent. The bid limits don't apply to an undo, because it puts back what was there. Each undo is its own row in the log.
+
+Not yet sent through the API, so use the bulk sheet for these: ad-group default bids, new campaigns from the launcher, archiving negatives, and Amazon Business placements. Applying is always by hand: no rule applies by itself.
 
 ## Exporting and uploading the bulk sheet
 

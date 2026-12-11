@@ -440,7 +440,22 @@ export function runRules(input: RulesInput, config: RulesConfig = DEFAULT_RULES)
       return;
     }
     const target = dest.campaign;
-    const exists = input.keywords.some((k) => k.campaign === target.id && isExact(k.matchType) && k.text.trim().toLowerCase() === term.term);
+    // Covered only by a running exact keyword. A paused one is re-enabled (no negative: the term keeps
+    // selling where it was found until the keyword runs again); an archived one counts as absent.
+    const same = input.keywords.filter((k) => k.campaign === target.id && isExact(k.matchType) && notArchived(k.state) && k.text.trim().toLowerCase() === term.term);
+    const exists = same.some((k) => live(k.state));
+    const paused = exists ? null : same[0] ?? null;
+    if (paused) {
+      harvested.add(key);
+      out.push({
+        ...row, entity: { ...entity, destination: dest.to },
+        proposed: `re-enable exact in ${target.name} at ${gbp(bid)}`,
+        reason: `${why} ${target.name} has it as a paused exact keyword${paused.bid != null ? ` (bid ${gbp(paused.bid)})` : ""}: re-enabled, with no negative where it was found. Bid: the term's ${gbp(cpc)} CPC × ${t.cpcMultiplier}, capped at ${pct(p.targetAcos, 0)} × ${gbp(p.price!)} × ${pct(conv)} smoothed conversion = ${gbp(cap)} (${sm.txt}).`,
+        effect: "The term gets its exact bid back",
+        changes: [{ kind: "keyword_state", campaignId: target.campaignId!, adGroupId: paused.adGroupId, keywordId: paused.keywordId, state: "enabled", bid }],
+      });
+      return;
+    }
     // Found in the destination itself: a negative there would block the new keyword.
     const negate = target.id !== c.id && !negatedExact(c.id, term.term) && !w;
     if (exists && !negate) return;

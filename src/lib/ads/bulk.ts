@@ -180,7 +180,7 @@ export function parseBulk(data: ArrayBuffer | Uint8Array, opts: { fileName?: str
  */
 export type BulkChange =
   | { kind: "keyword_bid"; campaignId: string; adGroupId: string; keywordId: string; bid: number }
-  | { kind: "keyword_state"; campaignId: string; adGroupId: string; keywordId: string; state: "enabled" | "paused" | "archived" }
+  | { kind: "keyword_state"; campaignId: string; adGroupId: string; keywordId: string; state: "enabled" | "paused" | "archived"; /** Set with the state (re-enabling at a bid). */ bid?: number }
   | { kind: "ad_group_bid"; campaignId: string; adGroupId: string; defaultBid: number }
   | { kind: "campaign_budget"; campaignId: string; dailyBudget: number }
   | { kind: "campaign_state"; campaignId: string; state: "enabled" | "paused" | "archived" }
@@ -270,7 +270,7 @@ function bulkRow(c: Exclude<BulkChange, { kind: "create_campaign" }>): BulkRow {
     case "keyword_bid":
       return { ...base, Entity: "Keyword", Operation: "Update", "Ad group ID": c.adGroupId, "Keyword ID": c.keywordId, Bid: money(c.bid) };
     case "keyword_state":
-      return { ...base, Entity: "Keyword", Operation: "Update", "Ad group ID": c.adGroupId, "Keyword ID": c.keywordId, State: c.state };
+      return { ...base, Entity: "Keyword", Operation: "Update", "Ad group ID": c.adGroupId, "Keyword ID": c.keywordId, State: c.state, ...(c.bid != null ? { Bid: money(c.bid) } : {}) };
     case "ad_group_bid":
       return { ...base, Entity: "Ad group", Operation: "Update", "Ad group ID": c.adGroupId, "Ad Group Default Bid": money(c.defaultBid) };
     case "campaign_budget":
@@ -321,7 +321,7 @@ export const writeBulkFile = (changes: BulkChange[]): Uint8Array => XLSX.write(w
 export function describeChange(c: BulkChange): string {
   switch (c.kind) {
     case "keyword_bid": return `Keyword ${c.keywordId}: bid £${c.bid.toFixed(2)}`;
-    case "keyword_state": return `Keyword ${c.keywordId}: ${c.state}`;
+    case "keyword_state": return `Keyword ${c.keywordId}: ${c.state}${c.bid != null ? ` at £${money(c.bid)}` : ""}`;
     case "target_bid": return `Target ${c.targetId}: bid £${c.bid.toFixed(2)}`;
     case "target_state": return `Target ${c.targetId}: ${c.state}`;
     case "ad_group_bid": return `Ad group ${c.adGroupId}: default bid £${c.defaultBid.toFixed(2)}`;
