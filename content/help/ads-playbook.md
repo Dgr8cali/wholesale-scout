@@ -18,6 +18,7 @@ On the [Dashboard](/ads/dashboard), open the product and click **Price, costs an
 - **Sale price.** Blank uses Keepa's Buy Box, else the ads' average sale price. For the 2-pack, type **£13.99**: there are no ad sales yet to average.
 - **Landed cost a unit** (what each one costs you delivered to Amazon). Without it there's no break-even and no profit figure: the 2-pack has none yet, so set it first.
 - **Package size and weight** (or **Size and weight from Keepa**, 1 token) for the FBA fee.
+- **Harvest into campaign.** Where harvested terms go. Automatic is the product's newest enabled Exact campaign; pick another if you run several.
 
 **Break-even ACoS** = margin before ads ÷ price: spend more than that on ads per ad sale and each one loses money. As an example (your figures will differ), fees of £5.50 and a £3.00 landed cost leave a £5.49 margin on £13.99: break-even 39%. See [Ads: importing reports](/help/howto/ads-importing-reports#the-dashboard).
 

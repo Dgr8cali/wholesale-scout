@@ -20,6 +20,7 @@ import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select"
 import { Sparkline } from "@/components/results/Sparkline";
 import { ProductPicker, useAdsProduct } from "@/components/ads/ProductPicker";
 import { ProductThumb } from "@/components/ProductThumb";
+import { canTakeKeywords } from "@/lib/ads/destination";
 import type { Ratios, TermStatus, Totals } from "@/lib/ads/metrics";
 import { api } from "@/lib/ui/client";
 import { cn } from "@/lib/utils";
@@ -46,9 +47,9 @@ interface Insights {
   breakEvenTacos: number | null; optimise: "acos" | "tacos"; targetTacos: number | null; acosForTacos: { acos: number; adShare: number | null; capped: boolean } | null;
   health: { status: "ok" | "problem" | "not enough data"; message: string; problems: string[] };
 }
-interface AsinRow { asin: string; title: string | null; campaigns: number; totals: Totals; ratios: Ratios; economics: Economics; phase: "launch" | "steady"; targetAcos: number; profitAfterAds: number | null; from: string | null; to: string | null; insights?: Insights }
+interface AsinRow { asin: string; title: string | null; campaigns: number; totals: Totals; ratios: Ratios; economics: Economics; phase: "launch" | "steady"; targetAcos: number; profitAfterAds: number | null; from: string | null; to: string | null; insights?: Insights; harvestCampaignId: string | null }
 interface CampaignRow {
-  id: string; name: string; state: string | null; targeting: string | null; asin: string | null; asin_source: string | null;
+  id: string; campaign_id: string | null; name: string; state: string | null; targeting: string | null; asin: string | null; asin_source: string | null;
   totals: Totals | null; ratios: Ratios | null; source: string | null; from: string | null; to: string | null; breakEvenAcos: number | null; targetAcos: number; profitAfterAds: number | null;
   bidding_strategy: string | null; budget: number | null; keywords: number; negatives: number; advertised: string[];
   placements: { placement: string; percentage: number | null; totals: Totals; ratios: Ratios; from: string | null; to: string | null }[];
@@ -169,7 +170,7 @@ function Dashboard({ d, load }: { d: Dash; load: () => void }) {
       {d.asins.filter((a) => shown(a.asin)).map((a) => (
         <ProductSection key={a.asin} asin={a.asin} look={d.looks?.[a.asin]} stock={d.stock[a.asin]} plan={d.plans.find((p) => p.asin === a.asin)} onSaved={load}
           sub={`${a.campaigns} campaign${a.campaigns === 1 ? "" : "s"} · ${day(a.from)} – ${day(a.to)} · ${a.phase} · target ACoS ${pct(a.targetAcos, 0)}`}>
-          <AsinTile a={a} onSaved={load} />
+          <AsinTile a={a} campaigns={d.campaigns.filter((c) => c.asin === a.asin)} onSaved={load} />
           {a.insights && <ListingHealth h={a.insights.health} />}
           <ExplainPanel asin={a.asin} />
           <KeywordBankPanel asin={a.asin} />
@@ -395,7 +396,7 @@ function PlanLine({ plan }: { plan: Plan }) {
 }
 
 /** The product's figures and its "Price, costs and target" panel. */
-function AsinTile({ a, onSaved }: { a: AsinRow; onSaved: () => void }) {
+function AsinTile({ a, campaigns, onSaved }: { a: AsinRow; campaigns: CampaignRow[]; onSaved: () => void }) {
   const [open, setOpen] = useState(false);
   const e = a.economics;
   const t = a.totals, r = a.ratios;
@@ -423,17 +424,17 @@ function AsinTile({ a, onSaved }: { a: AsinRow; onSaved: () => void }) {
       <TextButton aria-expanded={open} className="text-meta font-medium" onClick={() => setOpen((v) => !v)}>
         <ChevronRightIcon className={cn("size-3.5 transition-transform", open && "rotate-90")} /> Price, costs and target
       </TextButton>
-      {open && <EconEditor a={a} onSaved={onSaved} />}
+      {open && <EconEditor a={a} campaigns={campaigns} onSaved={onSaved} />}
     </div>
   );
 }
 
-function EconEditor({ a, onSaved }: { a: AsinRow; onSaved: () => void }) {
+function EconEditor({ a, campaigns, onSaved }: { a: AsinRow; campaigns: CampaignRow[]; onSaved: () => void }) {
   const e = a.economics;
   const ins = a.insights;
   const [f, setF] = useState({
     price: e.priceSource === "manual" ? String(e.price) : "", landed: e.landed != null ? String(e.landed) : "", fba: "",
-    weight: "", l: "", w: "", h: "", phase: a.phase, launch: "", steady: "",
+    weight: "", l: "", w: "", h: "", phase: a.phase, launch: "", steady: "", harvest: a.harvestCampaignId ?? "",
     optimise: ins?.optimise ?? "acos", tacos: ins?.optimise === "tacos" && ins.targetTacos != null && ins.targetTacos !== ins.breakEvenTacos ? String(Math.round(ins.targetTacos * 1000) / 10) : "",
   });
   // As opened (the panel reopens with the saved values): Save waits for a change.
@@ -447,6 +448,7 @@ function EconEditor({ a, onSaved }: { a: AsinRow; onSaved: () => void }) {
       if (f.fba.trim()) product.fba_fee = num(f.fba);
       if (f.weight.trim()) product.weight_g = num(f.weight);
       if (f.l && f.w && f.h) product.dims = { l: Number(f.l), w: Number(f.w), h: Number(f.h) };
+      if (f.harvest !== (a.harvestCampaignId ?? "")) product.harvest_campaign_id = f.harvest || null;
       const body: Record<string, unknown> = { product };
       if (f.launch || f.steady) body.target = { launch: num(f.launch), steady: num(f.steady) };
       await api(`/api/ads/products/${a.asin}`, { method: "PUT", json: body });
@@ -470,6 +472,10 @@ function EconEditor({ a, onSaved }: { a: AsinRow; onSaved: () => void }) {
       setBusy(null);
     }
   };
+  const targets = campaigns.filter((c) => canTakeKeywords({ campaignId: c.campaign_id, targeting: c.targeting, state: c.state }, c.keywords));
+  // The saved one stays listed when it's since been paused, so it can be seen and changed.
+  const saved = a.harvestCampaignId && !targets.some((c) => c.campaign_id === a.harvestCampaignId) ? a.harvestCampaignId : null;
+  const savedRow = campaigns.find((c) => c.campaign_id === saved);
   const field = (k: keyof typeof f, label: string, placeholder?: string, hint?: string) => (
     <label className="space-y-1">
       <span className="field-label">{label}</span>
@@ -497,6 +503,15 @@ function EconEditor({ a, onSaved }: { a: AsinRow; onSaved: () => void }) {
         </label>
         {field("launch", "Target ACoS, launch (%)", undefined, "Blank: Ads → Rules → Ad settings")}
         {field("steady", "Target ACoS, steady (%)", undefined, "Blank: Ads → Rules → Ad settings")}
+        <label className="space-y-1 sm:col-span-3 lg:col-span-4">
+          <span className="field-label">Harvest into campaign</span>
+          <NativeSelect className="w-full" value={f.harvest} onChange={(ev) => setF({ ...f, harvest: ev.target.value })}>
+            <NativeSelectOption value="">Automatic: the newest enabled Exact campaign</NativeSelectOption>
+            {saved && <NativeSelectOption value={saved}>{savedRow ? `${savedRow.name} (${savedRow.state?.toLowerCase() ?? "can't take keywords"})` : `Campaign ${saved} (no longer this product's)`}</NativeSelectOption>}
+            {targets.map((c) => <NativeSelectOption key={c.id} value={c.campaign_id!}>{c.name}</NativeSelectOption>)}
+          </NativeSelect>
+          <span className="block text-xs text-muted-foreground">Where Harvest, N-gram winner and Add as exact put new exact keywords. Enabled keyword campaigns only: auto and product-targeting ones can&apos;t hold them.</span>
+        </label>
       </div>
       <div className="grid items-start gap-3 rounded-lg bg-subtle p-3 sm:grid-cols-[12rem_12rem_1fr]">
         <label className="space-y-1">

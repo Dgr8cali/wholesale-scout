@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 import { buildBank, headTermsFromBank } from "./bank";
-import { bulkRows } from "./bulk";
 import { buildLaunch } from "./launch";
 import { listsFor, normTerm, parseList, whitelistHit } from "./lists";
 import { DEFAULT_RULES, mergeRules, runRules, type RuleCampaign, type RulesInput, type RuleTerm } from "./rules";
@@ -104,7 +103,7 @@ describe("the rules: windows, lists, TACoS, listing health", () => {
     expect(DEFAULT_RULES.stock_guard.lookbackDays).toBeNull();
   });
 
-  it("2. a whitelisted term is never negatived or paused, and the note says so; the blacklist goes into broad campaigns and new ones", () => {
+  it("2. a whitelisted term is never negatived or paused, and the note says so; the blacklist goes into broad campaigns", () => {
     const lists = { whitelist: ["acme"], blacklist: ["free", "used"] };
     const r = runRules(input({
       products: { B000000001: { asin: "B000000001", price: 20, targetAcos: 0.3, sku: "SKU1", lists } },
@@ -118,10 +117,6 @@ describe("the rules: windows, lists, TACoS, listing health", () => {
     const bl = r.proposals.find((p) => p.key === "blacklist:c1")!;
     expect(bl).toMatchObject({ proposed: 'negative phrase: "free"', confidence: "high" });
     expect(bl.changes).toEqual([{ kind: "create_negative", campaignId: "111", adGroupId: null, text: "free", matchType: "Negative phrase" }]);
-    // Harvest's new Exact campaign starts with the blacklist.
-    const h = runRules(input({ products: { B000000001: { asin: "B000000001", price: 20, targetAcos: 0.3, sku: "SKU1", lists } }, terms: [term("blue box", 20, 3, { cost: 10, sales: 60, matchTypes: ["Phrase"] })] })).proposals.find((p) => p.key === "exact-campaign:B000000001")!;
-    expect(h.changes[0]).toMatchObject({ kind: "create_campaign", negatives: [{ text: "free", matchType: "Negative phrase" }, { text: "used", matchType: "Negative phrase" }] });
-    expect(bulkRows(h.changes[0]).filter((x) => x.Entity === "Negative keyword").map((x) => [x["Keyword text"], x["Match type"]])).toEqual([["free", "Negative phrase"], ["used", "Negative phrase"]]);
   });
 
   it("4. TACoS mode: the reasons say so, and Ranked eases off 25%", () => {

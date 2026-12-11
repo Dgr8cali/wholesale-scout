@@ -1,7 +1,7 @@
 # Wholesale Scout: status
 
 Read this first in a new session. Keep it current: every commit that changes a feature updates
-it (what's built, the backlog, the rough edges). Last updated: 28 Oct 2026 (passkey sign-in replaces the Basic-auth password gate).
+it (what's built, the backlog, the rough edges). Last updated: 11 Dec 2026 (Ads: harvest destination).
 
 Wholesale Scout is a single-user Amazon UK seller's workbench: Next.js 16 (App Router, `proxy.ts`
 sign-in gate: passkeys, email links, extension tokens), self-hosted Supabase (Postgres, RLS on, service-role access from the server only),
@@ -495,6 +495,12 @@ narrative per product), Recommend targets (launch and steady ACoS, Apply writes 
 monthly review on Ads → Review (per product, account-wide, did applied batches work, three ranked
 recommendations mapped to rules; optional schedule on the 1st, off by default). Every call is
 logged in `ads_ai_calls` with tokens and £ cost; answers are cached per data hash.
+**Harvest destination** (11 Dec 2026, migration 20261211000100, additive: `ads_products.harvest_campaign_id`): Harvest, N-gram
+winner and the keyword bank's Add as exact share `harvestDestination` (`src/lib/ads/destination.ts`): the product's Harvest into
+campaign (Price, costs and target; an Amazon campaign ID), else its newest enabled Exact campaign (by start date, then first seen).
+Paused and archived ones are never used. The choice is stored on the proposal (`entity.destination`) and shown as "Goes to"; with
+none, or when the chosen one is paused, the proposal says "No destination", has no changes and can't be approved. This replaces
+Harvest's "create an Exact campaign" proposal: new Exact campaigns come from Ads → Launch.
 The product picker on Dashboard, Proposals, Keywords, N-grams and Launch reads `?asin=` (the URL is the
 source of truth; picking rewrites it; `useAdsProduct` in `src/components/ads/ProductPicker.tsx`); an `?asin=`
 with no ads data is listed as "no ads data yet" rather than the picker showing another product. Keywords
@@ -569,6 +575,7 @@ The HTTP Basic `APP_PASSWORD` gate is gone. `src/proxy.ts` is the one gate on ev
 
 ## Known rough edges
 
+- **Harvest treats a paused exact keyword as already there**: if the destination has the term as a paused keyword, only the negative is proposed.
 - **Amazon Ads pulls not yet run against the live account** (written 24 Nov 2026 against mocked responses): the exact column names Amazon accepts per report, the shape of the 425 duplicate message (the report id is read from it), the search-term report's keyword fields, and whether the targeting report has product-target expressions in `targeting` are unverified. Search-term daily API rows replace overlapping older imported ranges whole in the dashboard's newest-range logic (known caveat). The advertised-products report has no ad id, so API product ads get a made-up `api:<adGroup>:<asin>:<sku>` id beside the bulk file's rows.
 - **Amazon Ads `state_mismatch` on the first live connect (24 Nov 2026) is not root-caused**: in a local Chromium the cookie survives a cross-site return (302 and POST→302) and the compare is correct, so the live cause is outside the app code (reverse proxy, a second Connect in another tab, or the 10 minutes). The callback now reports `state_cookie_missing` vs `state_mismatch` to tell them apart.
 

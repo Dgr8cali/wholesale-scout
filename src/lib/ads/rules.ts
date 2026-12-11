@@ -6,6 +6,7 @@
  * pill box account's bulk export.
  */
 import type { BulkChange } from "./bulk";
+import { harvestDestination, type HarvestDestination } from "./destination";
 import { dailySignals, windowOf, type DailyRow, type DailySignals } from "./daily";
 import { chooseRanges } from "./metrics";
 import { ngramTable, termHasGram, type GramTerm } from "./ngrams";
@@ -29,7 +30,7 @@ export const LOOKBACKS = [7, 14, 30, 60] as const;
 export const RULES: RuleMeta[] = [
   {
     id: "harvest", label: "Harvest",
-    summary: "A search term with orders at or under the target ACoS, found by an auto, broad or phrase target, becomes an exact keyword in the product's Exact campaign, and a negative exact where it was found.",
+    summary: "A search term with orders at or under the target ACoS, found by an auto, broad or phrase target, becomes an exact keyword in the product's newest enabled Exact campaign (or the one set in its Harvest into campaign), and a negative exact where it was found.",
     thresholds: [
       { key: "minOrders", label: "Orders at least", unit: "count", default: 2 },
       { key: "cpcMultiplier", label: "Bid = the term's CPC ×", unit: "times", default: 1.1 },
@@ -211,10 +212,12 @@ export interface RuleProduct {
   tacos?: { targetTacos: number; adShare: number | null; capped: boolean } | null;
   /** Listing health says the listing, not the bids, is the problem: Bid up waits (the message says why). */
   listingProblem?: string | null;
+  /** "Harvest into campaign": the Amazon campaign ID harvested terms go to; null picks the newest enabled Exact one. */
+  harvestCampaignId?: string | null;
 }
 export interface RuleCampaign extends Perf {
   id: string; campaignId: string | null; name: string; asin: string | null; targeting: string | null; state: string | null;
-  budget: number | null; biddingStrategy: string | null;
+  budget: number | null; biddingStrategy: string | null; startDate?: string | null; firstSeen?: string | null;
   /** Daily rows (from a daily campaign report), for the budget rules; usually empty. */
   daily: DailyRow[];
 }
@@ -261,7 +264,9 @@ export interface Proposal {
   key: string;
   asin: string | null;
   campaign: string; campaignName: string; campaignState: string | null;
-  entity: { type: "keyword" | "target" | "search term" | "word" | "gram" | "placement" | "campaign" | "product"; label: string; campaignId: string | null; adGroupId: string | null; keywordId: string | null; targetId: string | null };
+  entity: { type: "keyword" | "target" | "search term" | "word" | "gram" | "placement" | "campaign" | "product"; label: string; campaignId: string | null; adGroupId: string | null; keywordId: string | null; targetId: string | null;
+    /** Harvest and N-gram winner: the campaign the term goes to; null is "no destination" (nothing to export). */
+    destination?: HarvestDestination | null };
   current: string; proposed: string; reason: string; confidence: Confidence; effect: string | null;
   changes: BulkChange[];
   /** "word-level" negatives are listed apart from term-level ones. */
@@ -401,14 +406,10 @@ export function runRules(input: RulesInput, config: RulesConfig = DEFAULT_RULES)
 
   /* ---- Harvest (Rule 1), and Rule 10's candidates through the same path ---- */
   const kwIn = (cid: string) => input.keywords.filter((k) => k.campaign === cid && notArchived(k.state));
-  const exactCampaign = (asin: string, not: string) => input.campaigns
-    .filter((c) => c.asin === asin && c.id !== not && notArchived(c.state) && !/auto/i.test(c.targeting ?? "") && kwIn(c.id).length > 0 && kwIn(c.id).every((k) => isExact(k.matchType)))
-    .sort((a, b) => kwIn(b.id).length - kwIn(a.id).length)[0] ?? null;
-  const newCampaigns = new Map<string, { p: RuleProduct; c: RuleCampaign; items: { term: RuleTerm; c: RuleCampaign; bid: number; rule: RuleId }[] }>();
   const harvested = new Set<string>();
   const fromNonExact = (term: RuleTerm, c: RuleCampaign) => /auto/i.test(c.targeting ?? "") || term.matchTypes.some((m) => !isExact(m))
     || (term.matchTypes.length === 0 && kwIn(c.id).some((k) => !isExact(k.matchType)));
-  /** A term into the product's Exact campaign, and a negative exact where it was found. */
+  /** A term into the product's harvest destination, and a negative exact where it was found. */
   const harvestTerm = (rule: "harvest" | "ngram_winner", term: RuleTerm, c: RuleCampaign, p: RuleProduct, lead: string) => {
     const t = th("harvest");
     const key = `term:${c.id}:${term.term}`;
@@ -421,36 +422,41 @@ export function runRules(input: RulesInput, config: RulesConfig = DEFAULT_RULES)
     const bid = Math.max(0.02, round2(Math.min(cpc * t.cpcMultiplier, cap)));
     const found = term.matchTypes.length ? [...new Set(term.matchTypes.map((m) => (m ? m.toLowerCase() : "auto targeting")))].join("/") : (c.targeting ?? "").toLowerCase();
     const why = `${lead}"${term.term}": ${perfTxt(term)} = ${acosTxt(a)}${rule === "harvest" ? `, at or under the ${pct(p.targetAcos, 0)} target` : ""}${rangeTxt}, found by ${found} in ${c.name}.`;
-    const target = exactCampaign(p.asin, c.id);
     const w = white(p.asin, term.term);
-    if (w) note(rule, `"${term.term}" is on the whitelist ("${w}"): harvested without the negative where it was found`);
-    const negate = !negatedExact(c.id, term.term) && !w;
-    if (!target) {
-      if (!p.sku) { note(rule, `${p.asin} has no Exact campaign, and no SKU from a product ad to create one with`); return; }
-      const g = newCampaigns.get(p.asin) ?? { p, c, items: [] };
-      g.items.push({ term, c, bid, rule });
-      newCampaigns.set(p.asin, g);
+    const row = {
+      ...base(rule, c), key,
+      current: `${found} in ${c.name}`, confidence: confidence(term.clicks, term.orders), clicks: term.clicks, orders: term.orders,
+    };
+    const entity = { type: "search term" as const, label: term.term, campaignId: c.campaignId, adGroupId: term.adGroupIds[0] ?? null, keywordId: null, targetId: null };
+    const dest = harvestDestination(p.asin, input, p.harvestCampaignId);
+    if (!dest.campaign) {
+      // No negative either: it would stop the term where it sells, with nowhere else to run.
       harvested.add(key);
+      out.push({
+        ...row, entity: { ...entity, destination: null }, proposed: "no destination",
+        reason: `${why} ${dest.why}, so there's nowhere to send it: enable or launch an Exact campaign, or pick one in "Harvest into campaign" (Ads → Dashboard → Price, costs and target).`,
+        effect: null, changes: [],
+      });
       return;
     }
-    const group = input.adGroups.find((g) => g.campaign === target.id && notArchived(g.state));
+    const target = dest.campaign;
     const exists = input.keywords.some((k) => k.campaign === target.id && isExact(k.matchType) && k.text.trim().toLowerCase() === term.term);
-    if ((exists || !group || !target.campaignId) && !negate) return;
+    // Found in the destination itself: a negative there would block the new keyword.
+    const negate = target.id !== c.id && !negatedExact(c.id, term.term) && !w;
+    if (exists && !negate) return;
+    if (w) note(rule, `"${term.term}" is on the whitelist ("${w}"): harvested without the negative where it was found`);
     const changes: BulkChange[] = [];
-    if (!exists && group && target.campaignId) changes.push({ kind: "create_keyword", campaignId: target.campaignId, adGroupId: group.adGroupId, text: term.term, matchType: "Exact", bid });
+    if (!exists) changes.push({ kind: "create_keyword", campaignId: target.campaignId!, adGroupId: dest.adGroupId, text: term.term, matchType: "Exact", bid });
     if (negate) changes.push({ kind: "create_negative", campaignId: c.campaignId!, adGroupId: term.adGroupIds.length === 1 ? term.adGroupIds[0] : null, text: term.term, matchType: "Negative exact" });
     harvested.add(key);
     out.push({
-      ...base(rule, c), key,
-      entity: { type: "search term", label: term.term, campaignId: c.campaignId, adGroupId: term.adGroupIds[0] ?? null, keywordId: null, targetId: null },
-      current: `${found} in ${c.name}`,
-      proposed: [changes.some((x) => x.kind === "create_keyword") ? `exact in ${target.name} at ${gbp(bid)}` : `already exact in ${target.name}`, negate ? `negative exact in ${c.name}` : null].filter(Boolean).join(" + "),
-      reason: changes.some((x) => x.kind === "create_keyword")
-        ? `${why} Bid: the term's ${gbp(cpc)} CPC × ${t.cpcMultiplier}, capped at ${pct(p.targetAcos, 0)} × ${gbp(p.price!)} × ${pct(conv)} smoothed conversion = ${gbp(cap)} (${sm.txt}).`
-        : `${why} ${target.name} already has it as an exact keyword, so only the negative is needed.`,
-      confidence: confidence(term.clicks, term.orders),
+      ...row, entity: { ...entity, destination: dest.to },
+      proposed: [exists ? `already exact in ${target.name}` : `exact in ${target.name} at ${gbp(bid)}`, negate ? `negative exact in ${c.name}` : null].filter(Boolean).join(" + "),
+      reason: exists
+        ? `${why} ${target.name} already has it as an exact keyword, so only the negative is needed.`
+        : `${why} Bid: the term's ${gbp(cpc)} CPC × ${t.cpcMultiplier}, capped at ${pct(p.targetAcos, 0)} × ${gbp(p.price!)} × ${pct(conv)} smoothed conversion = ${gbp(cap)} (${sm.txt}).`,
       effect: "The term gets its own exact bid; the negative stops the broader target buying the same clicks",
-      changes, clicks: term.clicks, orders: term.orders,
+      changes,
     });
   };
   if (on("harvest")) {
@@ -513,24 +519,6 @@ export function runRules(input: RulesInput, config: RulesConfig = DEFAULT_RULES)
         .slice(0, t.topTerms);
       for (const term of cands) harvestTerm("ngram_winner", term, campaign.get(term.campaign)!, p, `"${g.gram}" sells across ${g.convertingTerms} terms (${plural(g.orders, "order")}, ${acosTxt(g.acos)}, target ${pct(p.targetAcos, 0)}). `);
     }
-  }
-
-  for (const [asin, g] of newCampaigns) {
-    const name = `${asin} Exact`;
-    const clicks = g.items.reduce((a, x) => a + x.term.clicks, 0), orders = g.items.reduce((a, x) => a + x.term.orders, 0);
-    out.push({
-      ...base(g.items.some((x) => x.rule === "harvest") ? "harvest" : "ngram_winner", g.c), key: `exact-campaign:${asin}`,
-      entity: { type: "campaign", label: name, campaignId: null, adGroupId: null, keywordId: null, targetId: null },
-      current: `no Exact campaign for ${asin}`, proposed: `create "${name}" with ${plural(g.items.length, "exact keyword")}`,
-      reason: `${g.items.map((x) => `"${x.term.term}" (${plural(x.term.orders, "order")}, ${acosTxt(acosOf(x.term))} in ${x.c.name})`).join("; ")} qualify for harvest, and ${asin} has no campaign of exact keywords to put them in.${g.p.lists?.blacklist.length ? ` The new campaign starts with the blacklist as negative phrases (${g.p.lists.blacklist.map((b) => `"${b}"`).join(", ")}).` : ""}`,
-      confidence: confidence(clicks, orders), effect: "Converting terms get their own exact bids",
-      changes: [
-        { kind: "create_campaign", name, dailyBudget: g.c.budget ?? 5, biddingStrategy: "Dynamic bids - down only", startDate: input.today, adGroupName: "Exact", defaultBid: Math.max(...g.items.map((x) => x.bid)), sku: g.p.sku!, keywords: g.items.map((x) => ({ text: x.term.term, matchType: "Exact" as const, bid: x.bid })),
-          negatives: (g.p.lists?.blacklist ?? []).map((text) => ({ text, matchType: "Negative phrase" as const })) },
-        ...g.items.filter((x) => !negatedExact(x.c.id, x.term.term) && x.c.campaignId && !white(asin, x.term.term)).map((x): BulkChange => ({ kind: "create_negative", campaignId: x.c.campaignId!, adGroupId: x.term.adGroupIds.length === 1 ? x.term.adGroupIds[0] : null, text: x.term.term, matchType: "Negative exact" })),
-      ],
-      clicks, orders,
-    });
   }
 
   /* ---- Pause ---- */

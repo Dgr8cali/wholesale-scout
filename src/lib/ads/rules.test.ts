@@ -33,6 +33,12 @@ function fromBulk(b: ParsedBulk, price: number, targetAcos = 0.3): RulesInput {
 const bulk = parseBulk(new Uint8Array(readFileSync(join(__dirname, "../../../docs/samples/ads/bulk-template.xlsx"))), { dateFrom: "2026-08-10", dateTo: "2026-10-02" });
 const AD_READY = "97105648594138", EXACT_HERO = "73527101425940";
 const pill = runRules(fromBulk(bulk, 8.99));
+/** The same account with EXACT HERO (paused in the export) running. */
+const heroOn = () => {
+  const i = fromBulk(bulk, 8.99);
+  i.campaigns.find((c) => c.id === EXACT_HERO)!.state = "enabled";
+  return i;
+};
 const find = (rule: string, label: string, campaign?: string) => pill.proposals.find((p) => p.rule === rule && p.entity.label.startsWith(label) && (!campaign || p.campaign === campaign));
 
 describe("runRules on the pill box account (target 30%, price £8.99)", () => {
@@ -63,7 +69,9 @@ describe("runRules on the pill box account (target 30%, price £8.99)", () => {
   });
 
   it("harvest: pill box from AD_READY (broad, 2 orders, 27.6% ACoS); EXACT HERO already has it, so only the negative", () => {
-    const p = find("harvest", "pill box", AD_READY)!;
+    // Paused, as exported: never the destination.
+    expect(find("harvest", "pill box", AD_READY)).toMatchObject({ proposed: "no destination", changes: [] });
+    const p = runRules(heroOn()).proposals.find((x) => x.rule === "harvest" && x.entity.label === "pill box" && x.campaign === AD_READY)!;
     expect(p.entity.label).toBe("pill box");
     expect(p.reason).toMatch(/8 clicks, 2 orders, £4\.97 spent, £17\.98 sales = 27\.6% ACoS, at or under the 30% target .* found by broad/);
     expect(p.proposed).toBe("already exact in PILL EXACT HERO + negative exact in AD_READY: B0H9ZKYYHZ");
@@ -72,7 +80,7 @@ describe("runRules on the pill box account (target 30%, price £8.99)", () => {
   });
 
   it("harvest creates the exact keyword when the Exact campaign lacks it", () => {
-    const input = fromBulk(bulk, 8.99);
+    const input = heroOn();
     input.keywords = input.keywords.filter((k) => !(k.campaign === EXACT_HERO && k.text === "pill box"));
     const p = runRules(input).proposals.find((x) => x.rule === "harvest" && x.entity.label === "pill box")!;
     expect(p.changes[0]).toMatchObject({ kind: "create_keyword", campaignId: EXACT_HERO, text: "pill box", matchType: "Exact" });
@@ -138,10 +146,9 @@ describe("rules on made-up data", () => {
     // Each term has 1–2 orders: under Rule 1's 2-order bar for some, but "blue" has 6 orders at 25% ACoS.
     const terms = [term("blue box", 4, 2), term("blue tray", 4, 2), term("blue case", 4, 1), term("blue lid", 4, 1), term("red box", 10, 0)];
     const r = runRules(input({ terms }), mergeRules({ harvest: { enabled: false } }));
-    // No Exact campaign yet: one proposal creates it with the gram's terms.
+    // No Exact campaign: each term is flagged, with nothing to export.
     const w = r.proposals.filter((p) => p.rule === "ngram_winner");
-    expect(w.map((p) => p.key)).toEqual(["exact-campaign:B000000001"]);
-    expect(w[0].changes[0]).toMatchObject({ kind: "create_campaign", keywords: [{ text: "blue box" }, { text: "blue tray" }, { text: "blue case" }, { text: "blue lid" }] });
+    expect(w.map((p) => [p.entity.label, p.proposed, p.changes.length])).toEqual(["blue box", "blue tray", "blue case", "blue lid"].map((x) => [x, "no destination", 0]));
     // With an Exact campaign, each term is its own proposal.
     const exact = camp({ id: "c2", campaignId: "222", name: "Exact" });
     const r2 = runRules(input({ terms, campaigns: [camp(), exact], adGroups: [{ adGroupId: "g1", campaign: "c1", defaultBid: 0.5, state: "enabled" }, { adGroupId: "g9", campaign: "c2", defaultBid: 0.5, state: "enabled" }], keywords: [kw({ keywordId: "k9", campaign: "c2", adGroupId: "g9", text: "other", matchType: "Exact" })] }), mergeRules({ harvest: { enabled: false } }));
@@ -182,14 +189,6 @@ describe("rules on made-up data", () => {
     const r = runRules(input({ products, keywords: [kw({ clicks: 12, cost: 6 })], terms: [term("waste term", 20)] }));
     expect(r.proposals.map((p) => p.rule)).toEqual(["negative"]);
     expect(r.notes.bid_down?.[0]).toMatch(/launch weeks 1–2/);
-  });
-
-  it("harvest with no Exact campaign proposes creating one", () => {
-    const r = runRules(input({ terms: [{ campaign: "c1", term: "blue box", adGroupIds: ["g1"], matchTypes: ["Phrase"], impressions: null, clicks: 20, cost: 10, orders: 3, sales: 60 }] }));
-    const p = r.proposals.find((x) => x.rule === "harvest")!;
-    expect(p.key).toBe("exact-campaign:B000000001");
-    expect(p.changes[0]).toMatchObject({ kind: "create_campaign", sku: "SKU1", keywords: [{ text: "blue box", matchType: "Exact", bid: 0.55 }] });
-    expect(p.changes[1]).toMatchObject({ kind: "create_negative", text: "blue box", matchType: "Negative exact" });
   });
 
   /** Daily rows ending 30 Sept (input's today is 1 Oct). */

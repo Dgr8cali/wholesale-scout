@@ -37,7 +37,7 @@ Every column sorts.
 
 Tick terms, then:
 
-- **Add as exact**: an exact keyword in the product's Exact campaign, at the bid for the target ACoS at the term's smoothed conversion (its own clicks and orders, pulled towards the product's; see [Ads: rules and proposals](/help/howto/ads-rules-and-proposals#the-rules)).
+- **Add as exact**: an exact keyword in the product's newest enabled Exact campaign (or the one set in **Harvest into campaign** on the dashboard), at the bid for the target ACoS at the term's smoothed conversion (its own clicks and orders, pulled towards the product's; see [Ads: rules and proposals](/help/howto/ads-rules-and-proposals#the-rules)).
 - **Add as negative**: a campaign-level negative exact in each of the product's broad and auto campaigns that lack it.
 - **Track rank**: added to the [rank checks](/help/howto/ads-rank-checks).
 

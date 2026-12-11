@@ -1,6 +1,7 @@
 import "server-only";
 import { asinFromName, dateFromFileName, parseReport, placementName, REPORT_LABEL, type AdsRow, type ParsedReport, type ReportType } from "../ads/parse";
 import { parseBulk, type ParsedBulk, type Perf } from "../ads/bulk";
+import { canTakeKeywords } from "../ads/destination";
 import { insightsFor, type Insights } from "./adsInsights";
 import { add, breakEvenAcos, campaignTotals, newestRanges, marginBeforeAds, profitAfterAds, ratios, termStatus, ZERO, type Range, type Totals, type UnitEconomics } from "../ads/metrics";
 import { computeFees, DEFAULT_FEE_ASSUMPTIONS, referralCategoryFor } from "../fees/engine";
@@ -63,9 +64,9 @@ export async function saveAdsSettings(input: Partial<AdsSettings>): Promise<AdsS
 interface CampaignRow {
   id: string; campaign_id: string | null; console_id: string | null; name: string; type: string | null; targeting: string | null;
   state: string | null; budget: number | null; start_date: string | null; end_date: string | null; asin: string | null; asin_source: string | null;
-  bidding_strategy: string | null; archived: boolean;
+  bidding_strategy: string | null; archived: boolean; first_seen: string | null;
 }
-const CAMPAIGN_COLS = "id, campaign_id, console_id, name, type, targeting, state, budget, start_date, end_date, asin, asin_source, bidding_strategy, archived";
+const CAMPAIGN_COLS = "id, campaign_id, console_id, name, type, targeting, state, budget, start_date, end_date, asin, asin_source, bidding_strategy, archived, first_seen";
 
 /** Reports give a numeric ID; the Campaign Manager export a console ID ("A0…"). */
 const isConsoleId = (id: string) => /[A-Za-z]/.test(id);
@@ -377,6 +378,8 @@ export interface AdsProduct {
   /** Optimise for ACoS (default) or TACoS, with the target TACoS (%). */
   optimise?: "acos" | "tacos"; target_tacos?: number | null;
   pl_candidate_id?: string | null;
+  /** "Harvest into campaign": an Amazon campaign ID, or null for the newest enabled Exact one. */
+  harvest_campaign_id?: string | null;
 }
 
 export interface AsinEconomics extends UnitEconomics {
@@ -428,7 +431,7 @@ export async function adsDashboard(lookAsins: string[] = []) {
   const settings = await adsSettings();
   const figs = campaignFigures(all);
   const [products, targets, placementsRes, adsRes, kwRes, negRes] = await Promise.all([
-    db().from("ads_products").select("asin, title, image, price, landed_cost, referral_category, weight_g, dims, fba_fee, phase, pl_candidate_id, optimise, target_tacos"),
+    db().from("ads_products").select("asin, title, image, price, landed_cost, referral_category, weight_g, dims, fba_fee, phase, pl_candidate_id, optimise, target_tacos, harvest_campaign_id"),
     db().from("ads_targets").select("asin, target_acos_launch, target_acos_steady"),
     selectAll<Record<string, unknown>>("ads_placements", "campaign, placement, percentage, date_from, date_to, impressions, clicks, cost, orders, sales, units", ["campaign", "placement"]),
     selectAll<{ campaign: string; sku: string | null; asin: string | null; state: string | null }>("ads_product_ads", "campaign, sku, asin, state", ["ad_id"]),
@@ -457,6 +460,7 @@ export async function adsDashboard(lookAsins: string[] = []) {
     phase: "launch" | "steady"; targetAcos: number; profitAfterAds: ReturnType<typeof profitAfterAds>; from: string | null; to: string | null;
     /** TACoS, organic share, TACoS mode and listing health. */
     insights?: Insights;
+    harvestCampaignId: string | null;
   }[] = [];
   const econByAsin = new Map<string, AsinEconomics>();
   for (const asin of asins) {
@@ -468,7 +472,7 @@ export async function adsDashboard(lookAsins: string[] = []) {
     const { phase, target } = targetFor(asin);
     asinRows.push({
       asin, title: prod.get(asin)?.title ?? null, campaigns: mine.length, totals: t, ratios: ratios(t), economics: e, phase, targetAcos: target,
-      profitAfterAds: profitAfterAds(t, e),
+      profitAfterAds: profitAfterAds(t, e), harvestCampaignId: prod.get(asin)?.harvest_campaign_id ?? null,
       from: mine.map((f) => f.from).filter(Boolean).sort()[0] ?? null, to: mine.map((f) => f.to).filter(Boolean).sort().at(-1) ?? null,
     });
   }
@@ -604,6 +608,15 @@ export async function saveAdsProduct(asin: string, patch: Partial<Omit<AdsProduc
     const v = patch.target_tacos == null || (patch.target_tacos as unknown) === "" ? null : Number(patch.target_tacos);
     if (v != null && !(v > 0 && v < 100)) throw new Error("Target TACoS must be between 0 and 100%");
     row.target_tacos = v;
+  }
+  if (patch.harvest_campaign_id !== undefined) {
+    const id = patch.harvest_campaign_id || null;
+    if (id) {
+      const c = (must(await db().from("ads_campaigns").select("id, campaign_id, targeting, state, archived").eq("campaign_id", id).eq("asin", asin), "campaign") as { id: string; campaign_id: string; targeting: string | null; state: string | null; archived: boolean }[])[0];
+      const kws = c ? must(await db().from("ads_keywords").select("keyword_id").eq("campaign", c.id).limit(1), "keywords") as unknown[] : [];
+      if (!c || c.archived || !canTakeKeywords({ campaignId: c.campaign_id, targeting: c.targeting, state: c.state }, kws.length)) throw new Error("Harvest into campaign: pick one of this product's enabled keyword campaigns");
+    }
+    row.harvest_campaign_id = id;
   }
   must(await db().from("ads_products").upsert(row, { onConflict: "asin" }), "save product");
 }

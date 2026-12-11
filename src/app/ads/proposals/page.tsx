@@ -14,6 +14,7 @@ import { PageHeader } from "@/components/ui/page-header";
 import { StatusChip, type Tone } from "@/components/ui/status-chip";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import { RULE_IDS, RULE_LABEL, type Confidence, type RuleId } from "@/lib/ads/rules";
+import type { HarvestDestination } from "@/lib/ads/destination";
 import { ProductPicker, useAdsProduct } from "@/components/ads/ProductPicker";
 import { api } from "@/lib/ui/client";
 import type { NgramData } from "@/components/ads/NgramsTab";
@@ -21,7 +22,7 @@ import { TableSkeleton } from "@/components/ui/skeletons";
 
 interface Row {
   id: string; rule: RuleId; asin: string | null; campaign: string | null; campaign_name: string | null; campaign_state: string | null;
-  entity: { type: string; label: string; keywordId: string | null; targetId: string | null; adGroupId: string | null; campaignId: string | null };
+  entity: { type: string; label: string; keywordId: string | null; targetId: string | null; adGroupId: string | null; campaignId: string | null; destination?: HarvestDestination | null };
   current_value: string | null; proposed_value: string | null; reason: string; confidence: Confidence; effect: string | null; grp: string | null;
   clicks: number; orders: number; status: "open" | "approved";
 }
@@ -29,6 +30,9 @@ interface Data { proposals: Row[]; notes: Partial<Record<RuleId, string[]>>; hel
 
 const CONF_TONE: Record<Confidence, Tone> = { high: "good", medium: "warn", low: "neutral" };
 const CONF_RANK: Record<Confidence, number> = { high: 3, medium: 2, low: 1 };
+
+/** A harvest whose product has no enabled campaign to send the term to: nothing to export, so not approvable. */
+const noDestination = (p: Row) => p.entity.destination === null;
 
 /** Ads → Proposals: what the rules suggest, to approve, skip or snooze, and export as a bulk sheet. */
 export default function AdsProposalsPage() {
@@ -75,7 +79,7 @@ function AdsProposals() {
     }
   };
   const approved = data.proposals.filter((p) => p.status === "approved");
-  const highOpen = shown.filter((p) => p.status === "open" && p.confidence === "high");
+  const highOpen = shown.filter((p) => p.status === "open" && p.confidence === "high" && !noDestination(p));
   const exportSheet = async () => {
     setBusy("export");
     try {
@@ -108,7 +112,8 @@ function AdsProposals() {
       ),
     },
     { id: "rule", header: "Rule", sortValue: (p) => RULE_IDS.indexOf(p.rule), cell: (p) => <span className="whitespace-nowrap">{RULE_LABEL[p.rule]}{p.grp === "word-level" && <span className="block text-meta text-muted-foreground">word-level</span>}</span> },
-    { id: "change", header: "Change", mobile: 1, sortValue: (p) => p.proposed_value, cell: (p) => <span className="whitespace-nowrap"><span className="text-muted-foreground">{p.current_value}</span> → <b>{p.proposed_value}</b></span> },
+    { id: "change", header: "Change", mobile: 1, sortValue: (p) => p.proposed_value, cell: (p) => <><span className="whitespace-nowrap"><span className="text-muted-foreground">{p.current_value}</span> → {noDestination(p) ? <StatusChip tone="warn">No destination</StatusChip> : <b>{p.proposed_value}</b>}</span>
+      {p.entity.destination && <span className="block text-meta text-muted-foreground">Goes to <b className="text-foreground">{p.entity.destination.name}</b> ({p.entity.destination.by === "you" ? "set by you" : "automatic"})</span>}</> },
     { id: "reason", header: "Reason", sortValue: (p) => p.reason, className: "min-w-[18rem]", cell: (p) => <><p>{p.reason}</p>{p.effect && <p className="text-meta text-muted-foreground">{p.effect}</p>}</> },
     { id: "confidence", header: "Confidence", mobile: 2, sortValue: (p) => CONF_RANK[p.confidence], cell: (p) => <StatusChip tone={CONF_TONE[p.confidence]} title="Low under 10 clicks, medium 10–29, high from 30 clicks or 3 orders">{p.confidence}</StatusChip> },
     {
@@ -117,7 +122,7 @@ function AdsProposals() {
         <span className="inline-flex items-center gap-1"><StatusChip tone="good">Approved</StatusChip><Button size="sm" variant="ghost" disabled={!!busy} onClick={() => act([p.id], "reopen")}><Undo2Icon /> Undo</Button></span>
       ) : (
         <span className="inline-flex gap-1">
-          <Button size="sm" variant="secondary" loading={busy === p.id} disabled={!!busy} onClick={() => act([p.id], "approve")}><CheckIcon /> Approve</Button>
+          <Button size="sm" variant="secondary" loading={busy === p.id} disabled={!!busy || noDestination(p)} title={noDestination(p) ? "Nowhere to send it: pick a campaign in Harvest into campaign on the dashboard" : undefined} onClick={() => act([p.id], "approve")}><CheckIcon /> Approve</Button>
           <Button size="icon-sm" variant="ghost" disabled={!!busy} onClick={() => act([p.id], "skip")} title="Skip: not raised again for 30 days" aria-label="Skip (30 days)"><XIcon /></Button>
           <Button size="icon-sm" variant="ghost" disabled={!!busy} onClick={() => act([p.id], "snooze")} title="Snooze: not raised again for 14 days" aria-label="Snooze 14 days"><ClockIcon /></Button>
         </span>

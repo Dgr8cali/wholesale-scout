@@ -83,6 +83,7 @@ async function rulesInput(): Promise<RulesInput> {
       stock: stock[a.asin] ?? null, guard: guards[a.asin] ?? null, launchStart: plans.find((p) => p.asin === a.asin)?.start_date ?? null,
       lists: lists[a.asin],
       tacos: i?.acosForTacos && i.targetTacos != null ? { targetTacos: i.targetTacos, adShare: i.acosForTacos.adShare, capped: i.acosForTacos.capped } : null,
+      harvestCampaignId: a.harvestCampaignId,
       listingProblem: i?.health.status === "problem" ? i.health.message : null,
     };
   }
@@ -106,7 +107,7 @@ async function rulesInput(): Promise<RulesInput> {
       const b = bulkRanges.find((r) => r.campaign === c.id && range && r.date_from === range.from && r.date_to === range.to);
       const t = b ? perf(b) : c.totals ? { impressions: c.totals.impressions, clicks: c.totals.clicks, cost: c.totals.cost, orders: c.totals.orders, sales: c.totals.sales } : { impressions: null, clicks: 0, cost: 0, orders: 0, sales: 0 };
       return {
-        id: c.id, campaignId: c.campaign_id, name: c.name, asin: c.asin, targeting: c.targeting, state: c.state, budget: n(c.budget), biddingStrategy: c.bidding_strategy, ...t,
+        id: c.id, campaignId: c.campaign_id, name: c.name, asin: c.asin, targeting: c.targeting, state: c.state, budget: n(c.budget), biddingStrategy: c.bidding_strategy, startDate: c.start_date, firstSeen: c.first_seen, ...t,
         daily: dailyRows.filter((r) => r.campaign === c.id).map((r) => ({ date: r.date as string, impressions: n(r.impressions), clicks: Number(r.clicks), cost: Number(r.cost), orders: Number(r.orders), sales: Number(r.sales) })),
       };
     }),
@@ -199,7 +200,9 @@ export async function refreshProposals(): Promise<{ notes: Partial<Record<RuleId
     seen.add(k);
     const rows = byKey.get(k) ?? [];
     const live = rows.find((r) => r.status === "open" || r.status === "approved");
-    if (live) { must(await d.from("ads_proposals").update(fields(p)).eq("id", live.id), "refresh proposal"); continue; }
+    // Approved, but its destination has since gone: back to review, as there's nothing to export.
+    const reopen = live?.status === "approved" && !p.changes.length ? { status: "open", decided_at: null } : {};
+    if (live) { must(await d.from("ads_proposals").update({ ...fields(p), ...reopen }).eq("id", live.id), "refresh proposal"); continue; }
     const held = rows.some((r) => r.status === "exported" || (["skipped", "snoozed", "uploaded"].includes(r.status) && r.hold_until && Date.parse(r.hold_until) > now));
     if (!held) inserts.push({ rule: p.rule, entity_key: p.key, status: "open", ...fields(p) });
   }
@@ -222,6 +225,13 @@ const DAY = 86_400_000;
 /** Approve, skip (not raised again for 30 days), snooze (14 days) or reopen. */
 export async function decide(ids: string[], action: "approve" | "skip" | "snooze" | "reopen") {
   if (!ids.length) return;
+  if (action === "approve") {
+    // "No destination" proposals have no change to export.
+    const rows: { id: string; changes: BulkChange[] }[] = [];
+    for (const c of chunks(ids)) rows.push(...(must(await db().from("ads_proposals").select("id, changes").in("id", c), "proposals") as typeof rows));
+    ids = rows.filter((r) => r.changes?.length).map((r) => r.id);
+    if (!ids.length) throw new Error("No destination: pick a campaign in Harvest into campaign (Ads → Dashboard → Price, costs and target) first");
+  }
   const now = new Date();
   const patch = action === "approve" ? { status: "approved", hold_until: null }
     : action === "skip" ? { status: "skipped", hold_until: new Date(now.getTime() + 30 * DAY).toISOString() }

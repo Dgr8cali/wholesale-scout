@@ -208,7 +208,7 @@ function KeywordListsEditor() {
     <div className="space-y-3 border-t border-divider pt-4" id="keyword-lists">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="space-y-1">
-          <div className="flex items-center gap-1"><h3 className="text-sm font-semibold">Keyword lists</h3><InfoTip label="More about Keyword lists"><b>Whitelist</b>: terms never negatived or paused (your brand name, the product&apos;s exact head terms); the rules skip them and say so. <b>Blacklist</b>: words or phrases always added as negative phrase to a product&apos;s new campaigns (the launcher and harvest&apos;s new Exact campaign), and proposed for its broad and auto campaigns. One term a line.</InfoTip></div>
+          <div className="flex items-center gap-1"><h3 className="text-sm font-semibold">Keyword lists</h3><InfoTip label="More about Keyword lists"><b>Whitelist</b>: terms never negatived or paused (your brand name, the product&apos;s exact head terms); the rules skip them and say so. <b>Blacklist</b>: words or phrases always added as negative phrase to a product&apos;s new campaigns (the launcher&apos;s), and proposed for its broad and auto campaigns. One term a line.</InfoTip></div>
         </div>
         <Button variant="secondary" onClick={save} disabled={!dirty}>Save lists</Button>
       </div>
