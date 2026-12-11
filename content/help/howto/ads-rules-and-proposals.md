@@ -49,7 +49,7 @@ From the daily rows the rules work out:
 
 Then **Bid up** fires for a keyword under 0.7 × the target when its campaign was out of budget on 3+ of the last 7 days, or its impressions fell 10%+ week on week (impression share itself needs the Amazon Ads API, so these stand in). **Budget** raises a campaign out of budget on 3+ days at or under target, and cuts one over 1.5 × target for 14 days. **Revive** raises an exact keyword with 3+ lifetime orders when its running campaign had no impressions in the last 14 days (a keyword gone quiet inside a busy campaign needs keyword-level daily data, which needs the API). Daily data whose last day is more than 10 days old isn't acted on: the rule says so. With daily data in, **What the rules couldn't check** lists only what needs the Amazon Ads API (impression share, hourly data, keyword-level days).
 
-On **Ads → Rules**, each rule has its thresholds, an on/off switch and a mode. **Propose** (the default) waits for your approval. **Auto** isn't wired to apply anything yet: it proposes like Propose, and applying is done by hand from Proposals. **Dry run** shows how many proposals each rule would make now, per product, with the settings on screen, before you save.
+On **Ads → Rules**, each rule has its thresholds, an on/off switch and a mode. **Propose** (the default) waits for your approval. **Auto** also proposes, and its proposals are applied by the scheduled run for products with Auto-apply on (see **Automatic applying** below). With Auto-apply off they wait for review like Propose's. **Dry run** shows how many proposals each rule would make now, per product, with the settings on screen, before you save.
 
 ## N-grams
 
@@ -104,7 +104,27 @@ After each run the app emails you a summary, once email is set up on the server.
 
 **Proposals → Change log** lists every change sent, with its old and new value and Amazon's answer. **Undo** sends the old value back through the same call, and deletes anything that was created. An undo works only while applying is on, and only if Amazon still has the value that was applied; otherwise it's stale and nothing is sent. The bid limits don't apply to an undo, because it puts back what was there. Each undo is its own row in the log.
 
-Not yet sent through the API, so use the bulk sheet for these: ad-group default bids, new campaigns from the launcher, archiving negatives, and Amazon Business placements. Applying is always by hand: no rule applies by itself.
+Not yet sent through the API, so use the bulk sheet for these: ad-group default bids, new campaigns from the launcher, archiving negatives, and Amazon Business placements.
+
+## Automatic applying
+
+Off by default, at every level. A scheduled run needs all of these:
+
+1. **The kill switch** on: **Ads → Rules → Ad settings → Apply → Allow applying to Amazon Ads**. Off blocks everything, manual and automatic.
+2. **Auto-apply** on, the switch just below it. Off stops only the scheduled runs: **Apply now** still works.
+3. **Auto-apply for this product** on, in the product's **Price, costs and target** panel (Ads → Dashboard), with its **days** (Saturday unless you pick others).
+4. The rule set to **Auto** on Ads → Rules. Rules in Propose keep making proposals for you to review.
+
+On a product's day, after the daily Ads pull (06:30 UK), the rules run again at about 06:45, and at 07:00 UK (British Summer Time in summer) the run applies the open and approved proposals from Auto rules for that product. It goes through exactly the same path as **Apply now**: the same limits (bid floor and ceiling, 25% move, 25 changes per product, budget cap, the stale check), the same change log (source **auto**), the same Undo and the same refresh of the app's records. With no budget cap set, budget changes are skipped.
+
+Two more guards apply to automatic runs:
+
+- **Changed elsewhere.** If Amazon's value differs from what WS last recorded (another tool such as AdPilotPro or Adspirer, or a hand edit), it's skipped, never overwritten.
+- **Cooling off.** A keyword, target or campaign WS changed in the last 7 days (applied or undone) is left alone, so the same thing isn't moved every run.
+
+**Proposals → Auto runs** lists each run: when, each product, what was applied and what was skipped (stale, changed elsewhere, cooling off, limit, budget cap) or failed, with a link to that run's change-log rows. The summary is emailed too, once email is set up on the server (RESEND_API_KEY and ALERT_EMAIL_TO); until then the page says it isn't.
+
+If a run hits **3 or more API errors**, or Amazon rejects the token, the run stops and **Auto-apply switches itself off**. The reason shows in Ad settings and on Auto runs. Fix the cause, then switch it on again.
 
 ## Exporting and uploading the bulk sheet
 

@@ -12,6 +12,7 @@ import { InfoTip, SectionTitle } from "@/components/ui/info-tip";
 import { Kpi } from "@/components/ui/kpi";
 import { PageHeader } from "@/components/ui/page-header";
 import { StatusChip, type Tone } from "@/components/ui/status-chip";
+import { Switch } from "@/components/ui/switch";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useTab } from "@/lib/ui/useTab";
@@ -47,7 +48,7 @@ interface Insights {
   breakEvenTacos: number | null; optimise: "acos" | "tacos"; targetTacos: number | null; acosForTacos: { acos: number; adShare: number | null; capped: boolean } | null;
   health: { status: "ok" | "problem" | "not enough data"; message: string; problems: string[] };
 }
-interface AsinRow { asin: string; title: string | null; campaigns: number; totals: Totals; ratios: Ratios; economics: Economics; phase: "launch" | "steady"; targetAcos: number; profitAfterAds: number | null; from: string | null; to: string | null; insights?: Insights; harvestCampaignId: string | null }
+interface AsinRow { asin: string; title: string | null; campaigns: number; totals: Totals; ratios: Ratios; economics: Economics; phase: "launch" | "steady"; targetAcos: number; profitAfterAds: number | null; from: string | null; to: string | null; insights?: Insights; harvestCampaignId: string | null; autoApply?: boolean; autoApplyDays?: number[] }
 interface CampaignRow {
   id: string; campaign_id: string | null; name: string; state: string | null; targeting: string | null; asin: string | null; asin_source: string | null;
   totals: Totals | null; ratios: Ratios | null; source: string | null; from: string | null; to: string | null; breakEvenAcos: number | null; targetAcos: number; profitAfterAds: number | null;
@@ -429,18 +430,23 @@ function AsinTile({ a, campaigns, onSaved }: { a: AsinRow; campaigns: CampaignRo
   );
 }
 
+const WEEKDAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+
 function EconEditor({ a, campaigns, onSaved }: { a: AsinRow; campaigns: CampaignRow[]; onSaved: () => void }) {
   const e = a.economics;
   const ins = a.insights;
   const [f, setF] = useState({
     price: e.priceSource === "manual" ? String(e.price) : "", landed: e.landed != null ? String(e.landed) : "", fba: "",
     weight: "", l: "", w: "", h: "", phase: a.phase, launch: "", steady: "", harvest: a.harvestCampaignId ?? "",
+    autoApply: a.autoApply === true, autoDays: (a.autoApplyDays ?? [6]).join(","),
     optimise: ins?.optimise ?? "acos", tacos: ins?.optimise === "tacos" && ins.targetTacos != null && ins.targetTacos !== ins.breakEvenTacos ? String(Math.round(ins.targetTacos * 1000) / 10) : "",
   });
   // As opened (the panel reopens with the saved values): Save waits for a change.
   const [opened] = useState(() => JSON.stringify(f));
   const [busy, setBusy] = useState<string | null>(null);
   const num = (s: string) => (s.trim() === "" ? null : Number(s));
+  const days = f.autoDays ? f.autoDays.split(",").map(Number) : [];
+  const toggleDay = (d: number) => setF({ ...f, autoDays: (days.includes(d) ? days.filter((x) => x !== d) : [...days, d]).sort().join(",") });
   const save = async () => {
     setBusy("save");
     try {
@@ -449,6 +455,8 @@ function EconEditor({ a, campaigns, onSaved }: { a: AsinRow; campaigns: Campaign
       if (f.weight.trim()) product.weight_g = num(f.weight);
       if (f.l && f.w && f.h) product.dims = { l: Number(f.l), w: Number(f.w), h: Number(f.h) };
       if (f.harvest !== (a.harvestCampaignId ?? "")) product.harvest_campaign_id = f.harvest || null;
+      if (f.autoApply !== (a.autoApply === true)) product.auto_apply = f.autoApply;
+      if (f.autoDays !== (a.autoApplyDays ?? [6]).join(",")) product.auto_apply_days = days;
       const body: Record<string, unknown> = { product };
       if (f.launch || f.steady) body.target = { launch: num(f.launch), steady: num(f.steady) };
       await api(`/api/ads/products/${a.asin}`, { method: "PUT", json: body });
@@ -476,7 +484,7 @@ function EconEditor({ a, campaigns, onSaved }: { a: AsinRow; campaigns: Campaign
   // The saved one stays listed when it's since been paused, so it can be seen and changed.
   const saved = a.harvestCampaignId && !targets.some((c) => c.campaign_id === a.harvestCampaignId) ? a.harvestCampaignId : null;
   const savedRow = campaigns.find((c) => c.campaign_id === saved);
-  const field = (k: keyof typeof f, label: string, placeholder?: string, hint?: string) => (
+  const field = (k: Exclude<keyof typeof f, "autoApply">, label: string, placeholder?: string, hint?: string) => (
     <label className="space-y-1">
       <span className="field-label">{label}</span>
       <Input className="num" type="number" step="any" value={f[k]} placeholder={placeholder} onChange={(ev) => setF({ ...f, [k]: ev.target.value })} />
@@ -528,8 +536,23 @@ function EconEditor({ a, campaigns, onSaved }: { a: AsinRow; campaigns: Campaign
         {f.optimise === "tacos" ? field("tacos", "Target TACoS (%)", ins?.breakEvenTacos != null ? (ins.breakEvenTacos * 100).toFixed(1) : undefined, `Blank: break-even TACoS ${pct(ins?.breakEvenTacos ?? null)}`) : <span />}
         <p className="text-xs text-muted-foreground sm:self-end sm:pb-2">TACoS = ad spend ÷ all sales (ads and organic){ins?.tacos != null ? `: ${pct(ins.tacos)} ${ins.period}` : ""}.</p>
       </div>
+      <div className="space-y-2 rounded-lg bg-subtle p-3">
+        <label className="flex flex-wrap items-center gap-2 text-sm">
+          <Switch checked={f.autoApply} onCheckedChange={(v) => setF({ ...f, autoApply: v })} aria-describedby={`auto-help-${a.asin}`} />
+          <span className="font-medium">Auto-apply for this product</span>
+          {a.autoApply ? <StatusChip tone="warn">On</StatusChip> : <StatusChip tone="neutral">Off</StatusChip>}
+        </label>
+        <fieldset className="flex flex-wrap items-center gap-1.5">
+          <legend className="sr-only">Auto-apply days for {a.asin}</legend>
+          <span className="field-label mr-1" aria-hidden>Days</span>
+          {WEEKDAYS.map((d, i) => (
+            <Button key={d} type="button" size="sm" variant={days.includes(i + 1) ? "secondary" : "ghost"} aria-pressed={days.includes(i + 1)} onClick={() => toggleDay(i + 1)}>{d}</Button>
+          ))}
+        </fieldset>
+        <p id={`auto-help-${a.asin}`} className="text-xs text-muted-foreground">On the days picked, the 07:00 UK run applies this product&apos;s proposals from rules set to Auto, within the Apply limits. Needs Auto-apply and the kill switch on too (Rules → Ad settings → Apply). Budget changes only with a daily budget cap set there.</p>
+      </div>
       <div className="flex flex-wrap items-center gap-2">
-        <Button size="sm" variant="secondary" onClick={save} disabled={!!busy || JSON.stringify(f) === opened} loading={busy === "save"}>Save</Button>
+        <Button size="sm" variant="secondary" onClick={save} disabled={!!busy || JSON.stringify(f) === opened || !days.length} loading={busy === "save"}>Save</Button>
         {!e.sizeKnown && <Button size="sm" variant="ghost" onClick={keepa} disabled={!!busy} loading={busy === "keepa"}>Size and weight from Keepa (1 token)</Button>}
         <span className="text-xs text-muted-foreground">Referral category: {e.referralCategory}. Fees from the active rate card, VAT and the digital services fee included.</span>
       </div>

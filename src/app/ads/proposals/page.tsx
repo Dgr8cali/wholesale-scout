@@ -1,6 +1,6 @@
 "use client";
 
-import { CheckIcon, ClockIcon, DownloadIcon, HistoryIcon, LightbulbIcon, SendIcon, Undo2Icon, XIcon } from "lucide-react";
+import { BotIcon, CheckIcon, ClockIcon, DownloadIcon, HistoryIcon, LightbulbIcon, SendIcon, Undo2Icon, XIcon } from "lucide-react";
 import Link from "next/link";
 import { Suspense, useCallback, useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
@@ -9,6 +9,7 @@ import { Button } from "@/components/ui/button";
 import { DataTable, type DataColumn } from "@/components/ui/data-table";
 import { ExportsTab } from "@/components/ads/ExportsTab";
 import { ChangeLogTab } from "@/components/ads/ChangeLogTab";
+import { AutoRunsTab } from "@/components/ads/AutoRunsTab";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useTab } from "@/lib/ui/useTab";
@@ -28,11 +29,11 @@ interface Row {
   current_value: string | null; proposed_value: string | null; reason: string; confidence: Confidence; effect: string | null; grp: string | null;
   clicks: number; orders: number; status: "open" | "approved";
 }
-type ItemStatus = "applied" | "stale" | "blocked" | "waiting" | "error" | "not sent";
+type ItemStatus = "applied" | "stale" | "changed_elsewhere" | "cooling" | "blocked" | "waiting" | "error" | "not sent";
 interface ApplyResult { proposalId: string; asin: string | null; rule: string; status: ItemStatus; message: string | null; items: { what: string; status: ItemStatus; error: string | null; note: string | null }[] }
 interface ApplyRun { runId: string | null; enabled: boolean; results: ApplyResult[]; emailed: boolean }
-const RESULT_TONE: Record<ItemStatus, Tone> = { applied: "good", stale: "warn", blocked: "warn", waiting: "neutral", error: "bad", "not sent": "neutral" };
-const RESULT_LABEL: Record<ItemStatus, string> = { applied: "Applied", stale: "Stale", blocked: "Blocked by limit", waiting: "Waiting", error: "Error", "not sent": "Not sent" };
+const RESULT_TONE: Record<ItemStatus, Tone> = { applied: "good", stale: "warn", changed_elsewhere: "warn", cooling: "neutral", blocked: "warn", waiting: "neutral", error: "bad", "not sent": "neutral" };
+const RESULT_LABEL: Record<ItemStatus, string> = { applied: "Applied", stale: "Stale", changed_elsewhere: "Changed elsewhere", cooling: "Cooling off", blocked: "Blocked by limit", waiting: "Waiting", error: "Error", "not sent": "Not sent" };
 
 interface Data { proposals: Row[]; notes: Partial<Record<RuleId, string[]>>; held: { skipped: number; snoozed: number }; batchesAwaitingUpload: number }
 
@@ -47,7 +48,7 @@ export default function AdsProposalsPage() {
   return <Suspense><AdsProposals /></Suspense>;
 }
 
-const TABS = ["review", "exports", "log"] as const;
+const TABS = ["review", "exports", "log", "auto"] as const;
 type Tab = (typeof TABS)[number];
 
 function AdsProposals() {
@@ -181,7 +182,7 @@ function AdsProposals() {
       <PageHeader
         title="Proposals"
         crumbs={[{ label: "Ads", href: "/ads/dashboard" }, { label: "Proposals" }]}
-        subtitle={tab === "review" ? "What your rules suggest. Apply what you agree with to Amazon Ads, or approve it and export the bulk sheet." : tab === "log" ? "Every change sent to Amazon Ads, with an undo for each." : "Every bulk sheet: download it, mark it uploaded, revert or discard it."}
+        subtitle={tab === "review" ? "What your rules suggest. Apply what you agree with to Amazon Ads, or approve it and export the bulk sheet." : tab === "log" ? "Every change sent to Amazon Ads, with an undo for each." : tab === "auto" ? "Each scheduled auto-apply run: what was applied, what was skipped and why." : "Every bulk sheet: download it, mark it uploaded, revert or discard it."}
         info={<>
           <p>Proposals come from your <Link className="link" href="/ads/rules">rules</Link>, run on the imported data. Approve what you agree with, then export the bulk sheet and upload it in Amazon Ads (Campaign manager → Bulk operations).</p>
           <p><b>Apply now</b> and <b>Apply selected</b> send the change straight to Amazon Ads through the API, held to the limits in Rules → Ad settings → Apply (off until you turn it on). A value Amazon has changed since the import is skipped as stale. Every change is in the Change log, with an undo.</p>
@@ -198,9 +199,11 @@ function AdsProposals() {
           <TabsTrigger value="review" className="px-3"><LightbulbIcon /> To review{data.proposals.some((p) => p.status === "open") && <span className="num text-muted-foreground"> {data.proposals.filter((p) => p.status === "open").length}</span>}</TabsTrigger>
           <TabsTrigger value="exports" className="px-3"><DownloadIcon /> Exports{data.batchesAwaitingUpload ? <span className="text-warn-ink"> <span className="num">{data.batchesAwaitingUpload}</span> to upload</span> : null}</TabsTrigger>
           <TabsTrigger value="log" className="px-3"><HistoryIcon /> Change log</TabsTrigger>
+          <TabsTrigger value="auto" className="px-3"><BotIcon /> Auto runs</TabsTrigger>
         </TabsList>
         <TabsContent value="exports"><ExportsTab /></TabsContent>
         <TabsContent value="log"><ChangeLogTab /></TabsContent>
+        <TabsContent value="auto"><AutoRunsTab /></TabsContent>
         <TabsContent value="review" className="space-y-6">
       <div className="flex flex-wrap items-end gap-3">
         {(productIds.length > 1 || (!!pick && !productIds.includes(pick))) && <ProductPicker products={productIds.map((asin) => ({ asin }))} value={pick} onChange={setPick} />}

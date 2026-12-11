@@ -7,6 +7,7 @@ import { stalledRuns } from "@/lib/server/watchdog";
 import { advanceSync } from "@/lib/server/amazonSync";
 import { advanceAdsPulls } from "@/lib/server/adsApiPulls";
 import { advanceReviewRequests } from "@/lib/server/reviewRequests";
+import { advanceAutoApply } from "@/lib/server/adsAuto";
 
 /**
  * Restart processing chains that have died (Supabase pg_cron calls this every minute; see
@@ -25,5 +26,7 @@ export const GET = handle(async (req: NextRequest) => {
   const ads = await advanceAdsPulls().catch((e: Error) => ({ error: e.message.slice(0, 200) }));
   // Request a Review: the daily run from 10:00 UK, a batch of orders a tick (nothing while switched off).
   const reviews = await advanceReviewRequests().catch((e: Error) => ({ error: e.message.slice(0, 200) }));
-  return Response.json({ restarted: stalled, hunts, sync, ads, reviews });
+  // Ads auto-apply: the rules again after the daily pull (06:45), the run at 07:00 UK on each product's days (nothing while switched off).
+  const autoApply = await advanceAutoApply().catch((e: Error) => ({ error: e.message.slice(0, 200) }));
+  return Response.json({ restarted: stalled, hunts, sync, ads, reviews, autoApply });
 });

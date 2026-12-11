@@ -1,6 +1,8 @@
 "use client";
 
 import { HistoryIcon, Undo2Icon } from "lucide-react";
+import Link from "next/link";
+import { useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
 import { toast } from "sonner";
 import { ErrorState } from "@/components/States";
@@ -35,7 +37,9 @@ export function ChangeLogTab() {
   const [error, setError] = useState<string | null>(null);
   const [confirm, setConfirm] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
-  const load = useCallback(() => api<{ rows: LogRow[] }>("/api/ads/change-log").then((r) => setRows(r.rows)).catch((e: Error) => setError(e.message)), []);
+  // ?run=: one run's rows (from Auto runs).
+  const run = useSearchParams().get("run");
+  const load = useCallback(() => api<{ rows: LogRow[] }>(`/api/ads/change-log${run ? `?run=${encodeURIComponent(run)}` : ""}`).then((r) => setRows(r.rows)).catch((e: Error) => setError(e.message)), [run]);
   useEffect(() => { load(); }, [load]);
   if (error) return <ErrorState title="Couldn't load the change log" message={error} />;
   if (!rows) return <TableSkeleton rows={6} columns={6} />;
@@ -62,7 +66,7 @@ export function ChangeLogTab() {
       cell: (r) => (
         <div className="min-w-0">
           <div className="font-medium">{r.undo_of ? "Undo: " : ""}{ENTITY[r.entity_type] ?? r.entity_type} {r.field === "create" ? "created" : fieldName(r.field)}</div>
-          <div className="text-meta text-muted-foreground">{r.product_asin && <span className="num">{r.product_asin}</span>} · {r.rule.replace(/_/g, " ")}{r.entity_id && <> · <span className="num">{r.entity_id}</span></>}</div>
+          <div className="text-meta text-muted-foreground">{r.product_asin && <span className="num">{r.product_asin}</span>} · {r.rule.replace(/_/g, " ")}{r.source === "auto" && " · auto"}{r.entity_id && <> · <span className="num">{r.entity_id}</span></>}</div>
         </div>
       ),
     },
@@ -87,6 +91,7 @@ export function ChangeLogTab() {
   ];
   return (
     <div className="space-y-3">
+      {run && <p role="status" className="text-sm">Showing one automatic run&apos;s changes. <Link className="link" href="/ads/proposals?tab=log">Show every change</Link></p>}
       <p className="max-w-3xl text-sm text-muted-foreground">Every change sent to Amazon Ads through the API, item by item. Undo sends the old value back through the same call (something created is deleted), only while applying is switched on and only if Amazon still has the value that was applied. Each undo is its own row.</p>
       <DataTable
         rows={rows}

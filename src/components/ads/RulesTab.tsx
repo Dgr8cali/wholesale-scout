@@ -105,7 +105,7 @@ function RuleCard({ meta, cfg, changed, dry, running, onEdit, onSave, onReset }:
             <NativeSelectOption value="propose">Propose</NativeSelectOption>
             <NativeSelectOption value="auto">Auto</NativeSelectOption>
           </NativeSelect></label>
-        <span className="text-xs text-muted-foreground">{cfg.mode === "auto" ? "Applies automatically once the Amazon Ads API is connected. Until then it proposes, like Propose." : "Each change waits for your approval."}</span>
+        <span className="text-xs text-muted-foreground">{cfg.mode === "auto" ? "Applied by the scheduled run (07:00 UK) for products with Auto-apply on, within the Apply limits. Otherwise it waits for review, like Propose." : "Each change waits for your approval."}</span>
         {changed && <span className="ml-auto flex gap-1"><Button size="sm" variant="ghost" onClick={onReset}>Reset</Button><Button size="sm" variant="secondary" onClick={onSave}>Save</Button></span>}
       </div>
       <div className="rounded-lg bg-subtle px-3 py-2 text-sm">

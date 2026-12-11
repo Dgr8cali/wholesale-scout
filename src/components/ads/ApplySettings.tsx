@@ -12,12 +12,12 @@ import { api } from "@/lib/ui/client";
 import { useDirty } from "@/lib/ui/useDirty";
 
 interface Product { asin: string; title: string | null; floor: number | null; ceiling: number | null; budgetCap: number | null; budgetNow: number }
-interface Settings { enabled: boolean; floor: number; ceiling: number; maxMovePct: number; maxChanges: number; products: Product[] }
+interface Settings { enabled: boolean; autoEnabled: boolean; autoOffReason: string | null; autoOffAt: string | null; emailConfigured: boolean; floor: number; ceiling: number; maxMovePct: number; maxChanges: number; products: Product[] }
 type ProductForm = { asin: string; floor: string; ceiling: string; budgetCap: string };
-interface Form { enabled: boolean; floor: string; ceiling: string; maxMovePct: string; maxChanges: string; products: ProductForm[] }
+interface Form { enabled: boolean; autoEnabled: boolean; floor: string; ceiling: string; maxMovePct: string; maxChanges: string; products: ProductForm[] }
 
 const toForm = (s: Settings): Form => ({
-  enabled: s.enabled, floor: s.floor.toFixed(2), ceiling: s.ceiling.toFixed(2), maxMovePct: String(s.maxMovePct), maxChanges: String(s.maxChanges),
+  enabled: s.enabled, autoEnabled: s.autoEnabled, floor: s.floor.toFixed(2), ceiling: s.ceiling.toFixed(2), maxMovePct: String(s.maxMovePct), maxChanges: String(s.maxChanges),
   products: s.products.map((p) => ({ asin: p.asin, floor: p.floor?.toFixed(2) ?? "", ceiling: p.ceiling?.toFixed(2) ?? "", budgetCap: p.budgetCap?.toFixed(2) ?? "" })),
 });
 
@@ -44,7 +44,7 @@ export function ApplySettingsBox() {
     setBusy(true);
     try {
       take(await api<Settings>("/api/ads/apply/settings", { method: "PUT", json: { ...form, floor: Number(form.floor), ceiling: Number(form.ceiling), maxMovePct: Number(form.maxMovePct), maxChanges: Number(form.maxChanges) } }));
-      toast.success(form.enabled ? "Apply settings saved: applying is on" : "Apply settings saved: applying is off");
+      toast.success(`Apply settings saved: applying is ${form.enabled ? "on" : "off"}, Auto-apply ${form.autoEnabled ? "on" : "off"}`);
     } catch (e) {
       toast.error((e as Error).message);
     } finally {
@@ -55,7 +55,7 @@ export function ApplySettingsBox() {
     <section className="space-y-4 border-t pt-4">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <SectionTitle title="Apply">
-          Proposals you apply go straight to Amazon Ads through the API. These limits are checked on the server before anything is sent, whatever a rule proposes. No rule applies by itself: every rule stays in Propose mode.
+          Proposals you apply go straight to Amazon Ads through the API. These limits are checked on the server before anything is sent, whatever a rule proposes, for Apply now and for automatic runs alike.
         </SectionTitle>
         <Button onClick={save} disabled={!dirty} loading={busy}>Save</Button>
       </div>
@@ -64,7 +64,18 @@ export function ApplySettingsBox() {
         <span className="font-medium">Allow applying to Amazon Ads</span>
         {data.enabled ? <StatusChip tone="warn">On</StatusChip> : <StatusChip tone="neutral">Off: nothing can be applied</StatusChip>}
       </label>
-      <p id="apply-switch-help" className="text-xs text-muted-foreground">The kill switch. While it&apos;s off, Apply and Undo send nothing to Amazon. Export bulk sheet still works.</p>
+      <p id="apply-switch-help" className="text-xs text-muted-foreground">The kill switch. While it&apos;s off, Apply, Undo and automatic runs send nothing to Amazon. Export bulk sheet still works.</p>
+      <label className="flex flex-wrap items-center gap-2 text-sm">
+        <Switch checked={form.autoEnabled} onCheckedChange={(v) => set({ autoEnabled: v })} aria-describedby="auto-switch-help" />
+        <span className="font-medium">Auto-apply</span>
+        {data.autoEnabled ? <StatusChip tone="warn">On</StatusChip> : <StatusChip tone="neutral">Off: no scheduled runs</StatusChip>}
+      </label>
+      <div id="auto-switch-help" className="space-y-1 text-xs text-muted-foreground">
+        <p>Scheduled runs: after the daily Ads pull the rules run again (about 06:45 UK), then at 07:00 UK proposals from rules set to Auto are applied, only for products with &ldquo;Auto-apply for this product&rdquo; on (Dashboard → the product&apos;s Price, costs and target panel) and only on their days (Saturday unless you pick others). Off stops only the scheduled runs: Apply now still works while the kill switch is on.</p>
+        <p>A run skips anything changed outside WS since WS last recorded it (another tool or a hand edit) and anything WS changed in the last 7 days. 3 or more API errors, or a rejected token, stop the run and switch Auto-apply off. Each run is listed in Proposals → Auto runs.</p>
+      </div>
+      {data.autoOffReason && !data.autoEnabled && <p role="status" className="rounded-lg bg-warn-soft px-3 py-2 text-sm text-warn-ink">Auto-apply switched itself off{data.autoOffAt ? ` on ${new Date(data.autoOffAt).toLocaleString("en-GB", { timeZone: "Europe/London", dateStyle: "medium", timeStyle: "short" })}` : ""}: {data.autoOffReason}</p>}
+      {!data.emailConfigured && <p className="text-xs text-muted-foreground">Run summaries aren&apos;t emailed yet: email isn&apos;t set up (RESEND_API_KEY and ALERT_EMAIL_TO on the server). They&apos;re still listed in Proposals → Auto runs.</p>}
       <div className="flex flex-wrap items-end gap-4">
         <label className="block w-36 space-y-1.5"><span className="field-label">Bid floor (£)</span>
           <Input className="num" type="number" step="0.01" min={0.02} value={form.floor} onChange={(e) => set({ floor: e.target.value })} /></label>

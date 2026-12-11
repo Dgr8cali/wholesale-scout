@@ -380,6 +380,8 @@ export interface AdsProduct {
   pl_candidate_id?: string | null;
   /** "Harvest into campaign": an Amazon campaign ID, or null for the newest enabled Exact one. */
   harvest_campaign_id?: string | null;
+  /** "Auto-apply for this product" (off by default) and its days, ISO weekdays (1 = Monday; Saturday by default). */
+  auto_apply?: boolean; auto_apply_days?: number[];
 }
 
 export interface AsinEconomics extends UnitEconomics {
@@ -431,7 +433,7 @@ export async function adsDashboard(lookAsins: string[] = []) {
   const settings = await adsSettings();
   const figs = campaignFigures(all);
   const [products, targets, placementsRes, adsRes, kwRes, negRes] = await Promise.all([
-    db().from("ads_products").select("asin, title, image, price, landed_cost, referral_category, weight_g, dims, fba_fee, phase, pl_candidate_id, optimise, target_tacos, harvest_campaign_id"),
+    db().from("ads_products").select("asin, title, image, price, landed_cost, referral_category, weight_g, dims, fba_fee, phase, pl_candidate_id, optimise, target_tacos, harvest_campaign_id, auto_apply, auto_apply_days"),
     db().from("ads_targets").select("asin, target_acos_launch, target_acos_steady"),
     selectAll<Record<string, unknown>>("ads_placements", "campaign, placement, percentage, date_from, date_to, impressions, clicks, cost, orders, sales, units", ["campaign", "placement"]),
     selectAll<{ campaign: string; sku: string | null; asin: string | null; state: string | null }>("ads_product_ads", "campaign, sku, asin, state", ["ad_id"]),
@@ -461,6 +463,7 @@ export async function adsDashboard(lookAsins: string[] = []) {
     /** TACoS, organic share, TACoS mode and listing health. */
     insights?: Insights;
     harvestCampaignId: string | null;
+    autoApply: boolean; autoApplyDays: number[];
   }[] = [];
   const econByAsin = new Map<string, AsinEconomics>();
   for (const asin of asins) {
@@ -473,6 +476,7 @@ export async function adsDashboard(lookAsins: string[] = []) {
     asinRows.push({
       asin, title: prod.get(asin)?.title ?? null, campaigns: mine.length, totals: t, ratios: ratios(t), economics: e, phase, targetAcos: target,
       profitAfterAds: profitAfterAds(t, e), harvestCampaignId: prod.get(asin)?.harvest_campaign_id ?? null,
+      autoApply: prod.get(asin)?.auto_apply === true, autoApplyDays: (prod.get(asin)?.auto_apply_days ?? [6]).map(Number),
       from: mine.map((f) => f.from).filter(Boolean).sort()[0] ?? null, to: mine.map((f) => f.to).filter(Boolean).sort().at(-1) ?? null,
     });
   }
@@ -617,6 +621,15 @@ export async function saveAdsProduct(asin: string, patch: Partial<Omit<AdsProduc
       if (!c || c.archived || !canTakeKeywords({ campaignId: c.campaign_id, targeting: c.targeting, state: c.state }, kws.length)) throw new Error("Harvest into campaign: pick one of this product's enabled keyword campaigns");
     }
     row.harvest_campaign_id = id;
+  }
+  if (patch.auto_apply !== undefined) {
+    if (typeof patch.auto_apply !== "boolean") throw new Error("Auto-apply for this product is on or off");
+    row.auto_apply = patch.auto_apply;
+  }
+  if (patch.auto_apply_days !== undefined) {
+    const days = Array.isArray(patch.auto_apply_days) ? [...new Set(patch.auto_apply_days.map(Number))].sort() : [];
+    if (!days.length || days.some((d) => !Number.isInteger(d) || d < 1 || d > 7)) throw new Error("Auto-apply days: pick at least one day of the week");
+    row.auto_apply_days = days;
   }
   must(await db().from("ads_products").upsert(row, { onConflict: "asin" }), "save product");
 }

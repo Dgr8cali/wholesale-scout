@@ -1,7 +1,7 @@
 # Wholesale Scout: status
 
 Read this first in a new session. Keep it current: every commit that changes a feature updates
-it (what's built, the backlog, the rough edges). Last updated: 11 Dec 2026 (Ads: harvest destination).
+it (what's built, the backlog, the rough edges). Last updated: 14 Dec 2026 (Ads: automatic applying).
 
 Wholesale Scout is a single-user Amazon UK seller's workbench: Next.js 16 (App Router, `proxy.ts`
 sign-in gate: passkeys, email links, extension tokens), self-hosted Supabase (Postgres, RLS on, service-role access from the server only),
@@ -517,11 +517,26 @@ proposals → `applied` (held 30 days, `before` saved; stock guard's restore rea
 summary email (`sendEmail`; not sent while Resend isn't configured). Undo: old value via the same PUT (creates: `/delete`), stale if
 Amazon's value moved, needs the kill switch on, ignores the bid limits, logged as its own row (`undo_of`/`undone_by`). Not sent through
 the API (bulk sheet only): ad-group bids, create_campaign, negative_state, Amazon Business placement, campaign-level ASIN negatives.
-Limits UI: Ads → Rules → Ad settings → **Apply**. No rule runs in Auto; Auto still proposes.
+Limits UI: Ads → Rules → Ad settings → **Apply**.
 After a successful apply, the app's own rows follow Amazon (`followLocally`): bid/state/budget/placement updated (a missing placement row
 is inserted), and created keywords (`ads_keywords`, `source='api'`), negatives and ASIN negatives (`ads_negative_keywords`, the ASIN as
 text, Amazon's target id as `keyword_id`) inserted under the ID Amazon returned. An undo puts values back the same way; undoing a create
 archives the keyword here and removes the negative (`forgetLocally`).
+**Automatic applying** (14 Dec 2026, migration 20261214000100: `ads_products.auto_apply` (default false) and `auto_apply_days`
+(ISO weekdays, default `{6}` Saturday), `ads_auto_state` (one row: `rules_refreshed_on`, `last_run_on`, `off_reason`, lease), `ads_auto_runs`).
+Everything off by default. Three switches: the kill switch (`applyEnabled`, blocks manual and auto), master **Auto-apply**
+(`ads_settings.autoApplyEnabled`, Ad settings → Apply; off stops only scheduled runs) and per product **Auto-apply for this product** with
+day toggles (Dashboard → Price, costs and target). Only rules in Auto mode are applied. `src/lib/server/adsAuto.ts`: `advanceAutoApply`
+(watchdog, every minute) on a due day refreshes the rules from 06:45 UK (waits while the day's daily `ads_api_reports` are pending, until
+08:00) and runs from 07:00 UK (`ukMinutes`/`ukWeekday` via Intl Europe/London, so BST is handled), once a UK day, not after 12:00.
+`runAuto` calls `applyProposals` per product with `source:'auto'`, a shared `runId`, no per-call email, and guards: `changedElsewhere`
+(live ≠ WS's record → `changed_elsewhere`, never sent) and a 7-day cool-off (`coolingSet`: keywords/targets/campaigns with an applied
+change-log row in 7 days → `cooling`). Auto doesn't move unsent open proposals to approved. 3+ API errors (failed items, plus distinct
+failures before sending) or a rejected token stop the run (later products "not run", phase 2 skipped via `stopAfterErrors`), switch
+Auto-apply off and record `off_reason` (shown in Ad settings and Auto runs; switching on clears it). Each run → `ads_auto_runs` (per
+product counts: applied, stale, changed_elsewhere, cooling, limit, cap, other, errors, and each proposal's result) and one summary email.
+Proposals → **Auto runs** tab (`?tab=auto`, `GET /api/ads/auto-runs`) links each run to its change-log rows (`?tab=log&run=<id>`,
+`GET /api/ads/change-log?run=`). Tests: `adsAuto.test.ts` (mocked Ads API in `src/test/adsAmazonMock.ts`).
 The product picker on Dashboard, Proposals, Keywords, N-grams and Launch reads `?asin=` (the URL is the
 source of truth; picking rewrites it; `useAdsProduct` in `src/components/ads/ProductPicker.tsx`); an `?asin=`
 with no ads data is listed as "no ads data yet" rather than the picker showing another product. Keywords
@@ -602,7 +617,7 @@ The HTTP Basic `APP_PASSWORD` gate is gone. `src/proxy.ts` is the one gate on ev
 
 ## Backlog (priority order)
 
-1. **Ads: Phase 3, the Ads API connector**, continued (connection, profile choice and automatic read-only report pulls are built; see Settings → Amazon Ads): pull entities (campaign settings), rules in Auto mode (applying approved proposals by hand is built), hourly data for budget timing, impression share, keyword-level days.
+1. **Ads: Phase 3, the Ads API connector**, continued (connection, profile choice and automatic read-only report pulls are built; see Settings → Amazon Ads): pull entities (campaign settings), hourly data for budget timing, impression share, keyword-level days.
 2. **Ads: keyword and competitor research** (the old Phase 4 idea: feeding the rules and the launcher; the AI layer now covers narrative, targets and the monthly review).
 3. **Stock: TikTok/eBay sales recording in use** (record real sales so demand, cover and reorder points mean something; a faster entry path or imports from TikTok Shop/eBay order exports).
 4. **General: move pg_net out of the public schema** (Supabase advisor: extension in public).
@@ -614,6 +629,7 @@ The HTTP Basic `APP_PASSWORD` gate is gone. `src/proxy.ts` is the one gate on ev
 
 - **Review requests not yet run against Amazon** (written 13 Dec 2026 against mocked responses; the switch is off): unverified are the solicitation actions body (the action's name is read from `_links.actions[].name` or its href, and from `_embedded.actions`), whether the request answers 201 with an empty body, the wording Amazon uses when an order's request is no longer available (matched by /expired|no longer|not available|not eligible|outside/), whether getOrders returns `LatestDeliveryDate` for FBA orders, and whether getOrderItems is allowed without the PII role (it's best effort: ASIN stays empty if not).
 
+- **Ads auto-apply not yet run for real** (written 14 Dec 2026 against mocked responses; every switch is off). "Changed elsewhere" compares Amazon with the app's own rows, which only the bulk import and WS's own applies update: a bid moved elsewhere and then imported again reads as WS's record, so it isn't flagged. The rules refresh only on days a product is due, and only while Auto-apply is on.
 - **Ads API apply not yet run against the live account** (written 12 Dec 2026 against mocked responses; the kill switch is off): unverified are the exact 207 body (`{<key>: {success:[{index, <id>}], error:[{index, errors}]}}`), the list filters and default state filter (an archived entity missing from a list reads as stale), `dynamicBidding` merge semantics on PUT, the negativeTargets expression casing, Retry-After as seconds, and whether PUT state works on an archived keyword. Created keywords and negatives are not inserted locally; the next bulk import brings them in.
 - **Amazon Ads pulls not yet run against the live account** (written 24 Nov 2026 against mocked responses): the exact column names Amazon accepts per report, the shape of the 425 duplicate message (the report id is read from it), the search-term report's keyword fields, and whether the targeting report has product-target expressions in `targeting` are unverified. Search-term daily API rows replace overlapping older imported ranges whole in the dashboard's newest-range logic (known caveat). The advertised-products report has no ad id, so API product ads get a made-up `api:<adGroup>:<asin>:<sku>` id beside the bulk file's rows.
 - **Amazon Ads `state_mismatch` on the first live connect (24 Nov 2026) is not root-caused**: in a local Chromium the cookie survives a cross-site return (302 and POST→302) and the compare is correct, so the live cause is outside the app code (reverse proxy, a second Connect in another tab, or the 10 minutes). The callback now reports `state_cookie_missing` vs `state_mismatch` to tell them apart.

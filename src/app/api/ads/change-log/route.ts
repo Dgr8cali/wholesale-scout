@@ -1,4 +1,11 @@
+import type { NextRequest } from "next/server";
 import { handle } from "@/lib/server/http";
 import { changeLog } from "@/lib/server/adsApply";
 
-export const GET = handle(async () => Response.json({ rows: await changeLog() }));
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** ?run=<uuid>: only that run's rows (an auto run's link). */
+export const GET = handle(async (req: NextRequest) => {
+  const run = req.nextUrl.searchParams.get("run");
+  return Response.json({ rows: await changeLog(300, run && UUID.test(run) ? run : undefined) });
+});

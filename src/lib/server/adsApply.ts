@@ -9,14 +9,14 @@ import { describeChange, type BulkChange } from "../ads/bulk";
 import { restoresFor } from "../ads/snapshot";
 import {
   apiPlacement, buildItems, canon, DEFAULT_LIMITS, liveFromApi, liveValue, planApply, sameValue, undoPlan,
-  type ApiItem, type ApplyLimits, type ApplyProposal, type FieldChange, type LiveState, type LogRow, type PlanStatus,
+  type ApiItem, type ApplyLimits, type ApplyProposal, type FieldChange, type LiveState, type LogRow, type PlanGuards, type PlanStatus,
 } from "../ads/apply";
 import { isTokenRejected } from "../adsapi/client";
 import { spDelete, spList, spWrite, type SpContext, type SpEntity } from "../adsapi/sp";
 import { adsSession, markNeedsReconnect } from "./adsConnection";
 import { entityState } from "./adsOps";
 import { chunks, db, must } from "./db";
-import { appUrl, escapeHtml, sendEmail } from "./email";
+import { appUrl, emailConfigured, escapeHtml, sendEmail } from "./email";
 
 const DAY = 86_400_000;
 const num = (v: unknown) => (v == null || v === "" ? null : Number(v));
@@ -29,9 +29,16 @@ export interface ApplySettings {
   enabled: boolean;
   floor: number; ceiling: number; maxMovePct: number; maxChanges: number;
   products: ApplyProductSetting[];
+  /** The master Auto-apply switch: scheduled runs only (Apply now works without it). Off by default. */
+  autoEnabled: boolean;
+  /** Why auto-apply switched itself off (3+ API errors, a rejected token), if it did. */
+  autoOffReason: string | null;
+  autoOffAt: string | null;
+  /** Whether run emails can go (RESEND_API_KEY and ALERT_EMAIL_TO set). */
+  emailConfigured: boolean;
 }
 
-const KEYS = { enabled: "applyEnabled", floor: "applyBidFloor", ceiling: "applyBidCeiling", maxMovePct: "applyMaxMovePct", maxChanges: "applyMaxChanges" } as const;
+const KEYS = { autoEnabled: "autoApplyEnabled", enabled: "applyEnabled", floor: "applyBidFloor", ceiling: "applyBidCeiling", maxMovePct: "applyMaxMovePct", maxChanges: "applyMaxChanges" } as const;
 
 export async function applySettings(): Promise<ApplySettings> {
   const d = db();
@@ -39,12 +46,16 @@ export async function applySettings(): Promise<ApplySettings> {
   const v = Object.fromEntries(((res.data ?? []) as { key: string; value: number }[]).map((r) => [r.key, Number(r.value)]));
   const prods = await d.from("ads_products").select("asin, title, apply_bid_floor, apply_bid_ceiling, apply_budget_cap");
   const camps = await d.from("ads_campaigns").select("asin, budget, state, archived");
+  const auto = (await d.from("ads_auto_state").select("off_reason, off_at").eq("id", 1).maybeSingle()).data as { off_reason: string | null; off_at: string | null } | null;
   const budgets = new Map<string, number>();
   for (const c of ((camps.data ?? []) as { asin: string | null; budget: number | null; state: string | null; archived: boolean | null }[])) {
     if (c.asin && !c.archived && !/paused|archived/i.test(c.state ?? "")) budgets.set(c.asin, (budgets.get(c.asin) ?? 0) + Number(c.budget ?? 0));
   }
   return {
     enabled: (v[KEYS.enabled] ?? 0) >= 1,
+    autoEnabled: (v[KEYS.autoEnabled] ?? 0) >= 1,
+    autoOffReason: auto?.off_reason ?? null, autoOffAt: auto?.off_at ?? null,
+    emailConfigured: emailConfigured(),
     floor: v[KEYS.floor] ?? DEFAULT_LIMITS.floor, ceiling: v[KEYS.ceiling] ?? DEFAULT_LIMITS.ceiling,
     maxMovePct: v[KEYS.maxMovePct] ?? DEFAULT_LIMITS.maxMovePct, maxChanges: v[KEYS.maxChanges] ?? DEFAULT_LIMITS.maxChanges,
     products: ((prods.data ?? []) as { asin: string; title: string | null; apply_bid_floor: number | null; apply_bid_ceiling: number | null; apply_budget_cap: number | null }[])
@@ -60,10 +71,11 @@ const money = (v: unknown, what: string, max = 100) => {
 };
 const blankOr = (v: unknown, f: (x: unknown) => number) => (v == null || v === "" ? null : f(v));
 
-export async function saveApplySettings(input: Partial<Omit<ApplySettings, "products">> & { products?: { asin: string; floor?: unknown; ceiling?: unknown; budgetCap?: unknown }[] }): Promise<ApplySettings> {
+export async function saveApplySettings(input: Partial<Pick<ApplySettings, "enabled" | "autoEnabled" | "floor" | "ceiling" | "maxMovePct" | "maxChanges">> & { products?: { asin: string; floor?: unknown; ceiling?: unknown; budgetCap?: unknown }[] }): Promise<ApplySettings> {
   const cur = await applySettings();
   const rows: { key: string; value: number }[] = [];
   if (input.enabled !== undefined) rows.push({ key: KEYS.enabled, value: input.enabled ? 1 : 0 });
+  if (input.autoEnabled !== undefined) rows.push({ key: KEYS.autoEnabled, value: input.autoEnabled ? 1 : 0 });
   const floor = input.floor !== undefined ? money(input.floor, "The bid floor", 20) : cur.floor;
   const ceiling = input.ceiling !== undefined ? money(input.ceiling, "The bid ceiling", 20) : cur.ceiling;
   if (floor > ceiling) throw new Error("The bid floor can't be above the ceiling");
@@ -81,6 +93,8 @@ export async function saveApplySettings(input: Partial<Omit<ApplySettings, "prod
   }
   const now = new Date().toISOString();
   if (rows.length) must(await db().from("ads_settings").upsert(rows.map((r) => ({ ...r, updated_at: now })), { onConflict: "key" }), "save apply settings");
+  // Switching auto-apply on clears why it last switched itself off.
+  if (input.autoEnabled === true) must(await db().from("ads_auto_state").upsert({ id: 1, off_reason: null, off_at: null, updated_at: now }, { onConflict: "id" }), "auto state");
   for (const p of input.products ?? []) {
     if (!cur.products.some((x) => x.asin === p.asin)) throw new Error(`${p.asin} isn't one of your ads products`);
     const patch: Record<string, unknown> = { updated_at: now };
@@ -105,7 +119,7 @@ function limitsFrom(s: ApplySettings): (asin: string | null) => ApplyLimits {
 
 /* ===================== a run ===================== */
 
-export type ItemStatus = "applied" | "stale" | "blocked" | "waiting" | "error" | "not sent";
+export type ItemStatus = "applied" | "stale" | "changed_elsewhere" | "cooling" | "blocked" | "waiting" | "error" | "not sent";
 export interface ProposalResult {
   proposalId: string; asin: string | null; rule: string;
   status: ItemStatus; message: string | null;
@@ -113,7 +127,20 @@ export interface ProposalResult {
 }
 export interface ApplyRun { runId: string | null; enabled: boolean; results: ProposalResult[]; emailed: boolean }
 
-interface Opts { f?: typeof fetch; sleep?: (ms: number) => Promise<void> }
+export interface ApplyOpts {
+  f?: typeof fetch; sleep?: (ms: number) => Promise<void>;
+  /** "approved" (Apply now, the default) or "auto" (a scheduled run). */
+  source?: "approved" | "auto";
+  /** A run ID to log under (a scheduled run shares one across its products). */
+  runId?: string;
+  /** false: no email for this call (a scheduled run sends one summary). */
+  email?: boolean;
+  /** A scheduled run's extra guards: changed elsewhere, cool-off. */
+  guards?: PlanGuards;
+  /** Don't send phase 2 once phase 1 has had this many API errors. */
+  stopAfterErrors?: number;
+}
+type Opts = ApplyOpts;
 
 const COLS = "id, rule, asin, status, changes";
 type Row = { id: string; rule: string; asin: string | null; status: string; changes: BulkChange[] };
@@ -155,13 +182,13 @@ async function send(ctx: SpContext, items: ApiItem[]): Promise<Map<ApiItem, { ok
   return out;
 }
 
-const TOKEN_MSG = "Amazon rejected the token: reconnect Amazon Ads in Settings";
+export const TOKEN_MSG = "Amazon rejected the token: reconnect Amazon Ads in Settings";
 
 /**
  * Apply proposals (open or approved) now. Pressing Apply is the approval: the change log records
  * the source as "approved". Returns each proposal's result, item by item.
  */
-export async function applyProposals(ids: string[], opts: Opts = {}): Promise<ApplyRun> {
+export async function applyProposals(ids: string[], opts: Opts = {}): Promise<ApplyRun & { tokenRejected?: boolean }> {
   const settings = await applySettings();
   const d = db();
   const rows: Row[] = [];
@@ -184,7 +211,7 @@ export async function applyProposals(ids: string[], opts: Opts = {}): Promise<Ap
     ctx = { env: s.env, token: s.token, profileId: s.profileId, f: opts.f, sleep: opts.sleep };
   } catch (e) {
     if (isTokenRejected(e)) await markNeedsReconnect((e as Error).message);
-    return all("error", isTokenRejected(e) ? TOKEN_MSG : (e as Error).message);
+    return { ...all("error", isTokenRejected(e) ? TOKEN_MSG : (e as Error).message), tokenRejected: isTokenRejected(e) };
   }
 
   // The products' campaigns (for the budget cap), and changes already applied in earlier runs.
@@ -202,12 +229,12 @@ export async function applyProposals(ids: string[], opts: Opts = {}): Promise<Ap
   } catch (e) {
     if (isTokenRejected(e)) await markNeedsReconnect((e as Error).message);
     const msg = isTokenRejected(e) ? TOKEN_MSG : `Couldn't read the live values from Amazon: ${(e as Error).message}`;
-    return { runId: null, enabled: true, emailed: false, results: [...results, ...usable.map((p) => ({ proposalId: p.id, asin: p.asin, rule: p.rule, status: "error" as const, message: msg, items: [] }))] };
+    return { runId: null, enabled: true, emailed: false, tokenRejected: isTokenRejected(e), results: [...results, ...usable.map((p) => ({ proposalId: p.id, asin: p.asin, rule: p.rule, status: "error" as const, message: msg, items: [] }))] };
   }
 
-  const plans = planApply(usable.map((p): ApplyProposal => ({ id: p.id, asin: p.asin, rule: p.rule, changes: p.changes ?? [] })), imported, live, limitsFrom(settings), campaignsByAsin, done);
+  const plans = planApply(usable.map((p): ApplyProposal => ({ id: p.id, asin: p.asin, rule: p.rule, changes: p.changes ?? [] })), imported, live, limitsFrom(settings), campaignsByAsin, done, opts.guards);
   const go = plans.filter((p) => p.status === "go");
-  const runId = crypto.randomUUID();
+  const runId = opts.runId ?? crypto.randomUUID();
   const fieldResult = new Map<FieldChange, { status: ItemStatus; id: string | null; error: string | null }>();
   let tokenGone = false;
 
@@ -231,7 +258,10 @@ export async function applyProposals(ids: string[], opts: Opts = {}): Promise<Ap
   const failed = new Set(go.filter((p) => p.fields.some((f) => fieldResult.get(f)?.status === "error")).map((p) => p.proposalId));
   const negs = go.filter((p) => !failed.has(p.proposalId)).flatMap((p) => p.fields);
   for (const p of go.filter((x) => failed.has(x.proposalId))) for (const f of p.fields) if (!fieldResult.has(f)) fieldResult.set(f, { status: "not sent", id: null, error: "Not sent: a change before it in this proposal failed" });
-  await runPhase(2, negs);
+  const phase1Errors = [...fieldResult.values()].filter((r) => r.status === "error").length;
+  if (opts.stopAfterErrors != null && phase1Errors >= opts.stopAfterErrors) {
+    for (const f of negs) if (!fieldResult.has(f)) fieldResult.set(f, { status: "not sent", id: null, error: `Not sent: the run stopped after ${phase1Errors} API errors` });
+  } else await runPhase(2, negs);
 
   // The log: every item sent, applied or not.
   const now = new Date().toISOString();
@@ -240,7 +270,7 @@ export async function applyProposals(ids: string[], opts: Opts = {}): Promise<Ap
     return {
       applied_at: now, run_id: runId, proposal_id: f.proposalId, product_asin: f.asin, rule: f.rule, entity_type: f.entity, entity_id: r.id, field: f.field,
       old_value: f.oldValue, new_value: f.newValue, api_status: r.status === "applied" ? "applied" : "error", api_error: r.error?.slice(0, 1000) ?? null,
-      source: "approved", change: originOf(f, usable),
+      source: opts.source ?? "approved", change: originOf(f, usable),
     };
   });
   for (const c of chunks(logRows, 200)) if (c.length) must(await d.from("ads_change_log").insert(c), "change log");
@@ -251,7 +281,7 @@ export async function applyProposals(ids: string[], opts: Opts = {}): Promise<Ap
     const row = usable.find((x) => x.id === p.proposalId)!;
     if (ok) {
       must(await d.from("ads_proposals").update({ status: "applied", hold_until: new Date(Date.now() + 30 * DAY).toISOString(), before: restoresFor(row.changes, imported).restores, decided_at: now, updated_at: now }).eq("id", p.proposalId), "mark applied");
-    } else if (row.status === "open") {
+    } else if (row.status === "open" && opts.source !== "auto") {
       must(await d.from("ads_proposals").update({ status: "approved", decided_at: now, updated_at: now }).eq("id", p.proposalId), "mark approved");
     }
   }
@@ -263,8 +293,8 @@ export async function applyProposals(ids: string[], opts: Opts = {}): Promise<Ap
     const status: ItemStatus = items.every((i) => i.status === "applied") ? "applied" : "error";
     results.push({ proposalId: p.proposalId, asin: p.asin, rule: p.rule, status, message: status === "applied" ? null : items.find((i) => i.error)?.error ?? null, items });
   }
-  const emailed = await emailRun(runId, results);
-  return { runId, enabled: true, results, emailed };
+  const emailed = opts.email === false ? false : await emailRun(runId, results);
+  return { runId, enabled: true, results, emailed, tokenRejected: tokenGone };
 }
 
 /**
@@ -358,7 +388,7 @@ export async function forgetLocally(entity: SpEntity, id: string) {
 
 async function emailRun(runId: string, results: ProposalResult[]): Promise<boolean> {
   const count = (s: ItemStatus) => results.filter((r) => r.status === s).length;
-  const parts = (["applied", "stale", "blocked", "waiting", "error"] as ItemStatus[]).filter((s) => count(s)).map((s) => `${count(s)} ${s}`);
+  const parts = (["applied", "stale", "changed_elsewhere", "cooling", "blocked", "waiting", "error"] as ItemStatus[]).filter((s) => count(s)).map((s) => `${count(s)} ${s}`);
   const lines = results.map((r) => `${r.asin ?? "—"} · ${r.rule.replace(/_/g, " ")}: ${r.status}${r.message ? ` (${r.message})` : ""}${r.items.length ? `\n${r.items.map((i) => `   - ${i.what}: ${i.status}${i.error ? ` (${i.error})` : ""}${i.note ? ` [${i.note}]` : ""}`).join("\n")}` : ""}`);
   const url = `${appUrl()}/ads/proposals?tab=log`;
   try {
@@ -375,8 +405,11 @@ async function emailRun(runId: string, results: ProposalResult[]): Promise<boole
 
 export interface ChangeLogRow extends LogRow { applied_at: string; run_id: string | null; proposal_id: string | null; product_asin: string | null; rule: string; api_error: string | null; source: string }
 
-export async function changeLog(limit = 300): Promise<ChangeLogRow[]> {
-  return must(await db().from("ads_change_log").select("id, applied_at, run_id, proposal_id, product_asin, rule, entity_type, entity_id, field, old_value, new_value, api_status, api_error, source, undo_of, undone_by").order("applied_at", { ascending: false }).limit(limit), "change log") as ChangeLogRow[];
+/** The newest rows, or one run's (`runId`: an auto run's link). */
+export async function changeLog(limit = 300, runId?: string): Promise<ChangeLogRow[]> {
+  let q = db().from("ads_change_log").select("id, applied_at, run_id, proposal_id, product_asin, rule, entity_type, entity_id, field, old_value, new_value, api_status, api_error, source, undo_of, undone_by");
+  if (runId) q = q.eq("run_id", runId);
+  return must(await q.order("applied_at", { ascending: false }).limit(limit), "change log") as ChangeLogRow[];
 }
 
 /**

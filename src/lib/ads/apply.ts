@@ -60,7 +60,24 @@ export interface FieldChange {
   note: string | null;
 }
 
-export type PlanStatus = "go" | "stale" | "blocked" | "waiting";
+export type PlanStatus = "go" | "stale" | "changed_elsewhere" | "cooling" | "blocked" | "waiting";
+
+/**
+ * A scheduled (automatic) run's extra guards: a live value that differs from WS's record is
+ * "changed elsewhere" (another tool or a hand edit: never overwritten), and an entity WS itself
+ * changed recently is left to cool off ("keywords:<id>", "targets:<id>", "campaigns:<id>").
+ */
+export interface PlanGuards { changedElsewhere?: boolean; cooling?: Set<string>; coolingDays?: number }
+
+/** The existing entity a change moves, as the cool-off set keys it (null for something new). */
+export function entityKeyOf(c: BulkChange): string | null {
+  switch (c.kind) {
+    case "keyword_bid": case "keyword_state": return `keywords:${c.keywordId}`;
+    case "target_bid": case "target_state": return `targets:${c.targetId}`;
+    case "campaign_budget": case "campaign_state": case "placement": return `campaigns:${c.campaignId}`;
+    default: return null;
+  }
+}
 export interface ProposalPlan { proposalId: string; asin: string | null; rule: string; status: PlanStatus; message: string | null; fields: FieldChange[] }
 
 const r2 = (v: number) => Math.round(v * 100) / 100;
@@ -106,6 +123,7 @@ export function planApply(
   limitsFor: (asin: string | null) => ApplyLimits,
   campaignsByAsin: Map<string, string[]>,
   done: Map<string, Set<string>> = new Map(),
+  guards: PlanGuards = {},
 ): ProposalPlan[] {
   const used = new Map<string, number>();
   const budgetNow = new Map<string, number>(); // running live total per product
@@ -123,12 +141,18 @@ export function planApply(
     const todo = p.changes.filter((c) => !skip.has(canon(c)));
     const f = (c: BulkChange, entity: SpEntity, entityId: string | null, field: string, oldValue: string | null, newValue: string, note: string | null = null) =>
       fields.push({ proposalId: p.id, asin: p.asin, rule: p.rule, entity, entityId, field, oldValue, newValue, change: c, note });
-    const stale = (what: string, base: string | null, now: string | null) => { problem ??= { status: "stale", message: `Stale: ${what} is ${now ?? "missing"} at Amazon, ${base ?? "not imported"} when proposed` }; };
+    const stale = (what: string, base: string | null, now: string | null) => {
+      problem ??= guards.changedElsewhere
+        ? { status: "changed_elsewhere", message: `Changed elsewhere: ${what} is ${now ?? "missing"} at Amazon, ${base ?? "not recorded"} as WS last recorded it, so it was left alone` }
+        : { status: "stale", message: `Stale: ${what} is ${now ?? "missing"} at Amazon, ${base ?? "not imported"} when proposed` };
+    };
     const block = (msg: string) => { problem ??= { status: "blocked", message: msg }; };
 
     if (!todo.length) { out.push({ proposalId: p.id, asin: p.asin, rule: p.rule, status: "blocked", message: p.changes.length ? "Already applied" : "Nothing to apply (no destination)", fields: [] }); continue; }
 
     for (const c of todo) {
+      const ek = entityKeyOf(c);
+      if (ek && guards.cooling?.has(ek)) { problem ??= { status: "cooling", message: `Cooling off: WS changed ${ek.replace(":", " ").replace(/s /, " ")} in the last ${guards.coolingDays ?? 7} days` }; continue; }
       switch (c.kind) {
         case "keyword_bid": case "keyword_state": {
           const base = imported.keywords.find((k) => k.keywordId === c.keywordId), now = live.keywords.get(c.keywordId);
