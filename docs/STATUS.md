@@ -1,7 +1,7 @@
 # Wholesale Scout: status
 
 Read this first in a new session. Keep it current: every commit that changes a feature updates
-it (what's built, the backlog, the rough edges). Last updated: 14 Dec 2026 (Ads: automatic applying).
+it (what's built, the backlog, the rough edges). Last updated: 15 Dec 2026 (Ads: profit per order).
 
 Wholesale Scout is a single-user Amazon UK seller's workbench: Next.js 16 (App Router, `proxy.ts`
 sign-in gate: passkeys, email links, extension tokens), self-hosted Supabase (Postgres, RLS on, service-role access from the server only),
@@ -563,6 +563,27 @@ delete and archive, red "negative" chips where a bucket goes below 0, and an aud
 (`stock_audit`, Movements → Audit log). The pill box account's
 StockPilot data is imported (3 items). Ads days of cover and the stock guard count every bucket.
 
+## Profit per order (15 Dec 2026)
+
+**Ads → Profit** (`/ads/profit`), read-only against Amazon. Migration 20261215000100: `fin_order_lines` (one row per order item and
+event: sale or refund, principal/shipping/giftwrap/tax/promotions/referral/FBA/refund admin/other fees/net, Amazon's signs),
+`fin_account_events` (kind: subscription, storage, long_term_storage, inbound, removal, disposal, reimbursement, adjustment, ads,
+coupon_deal, fulfilment, reserve, other, unparsed), `fin_payouts` (settlement groups; no bank digits or trace IDs), `fin_sync` (cursor,
+pass, backfill, daily, reconnect, lease), `profit_settings` (VAT registered + from date, default not registered from 2026-10-21;
+fees_include_vat default true). SP-API **Finances v0** (`listFinancialEvents`, `listFinancialEventGroups`; client buckets finEvents/finGroups
+0.5/s burst 30) rather than the 2024-06-19 transactions API: v0's per-item charge/fee/promotion lists by type are documented and stable,
+every account-level event has its own list, and event groups give the payouts; v2024 carries the ASIN but its breakdown tree is looser. SKU →
+ASIN comes from `amazon_inventory`, `stock_items` and `ads_product_ads`. `src/lib/profit/finances.ts` parses (pure; unknown event lists are
+recorded as "unparsed", amount 0, and shown); `src/lib/profit/calc.ts` computes (pure): VAT treatment, order-line profit, ad spend per product
+per UK day spread over that day's Amazon.co.uk units (`ads_campaign_daily` via `preferApi`, campaign → ASIN; unmapped spend is an account
+cost; days with spend and no orders are loss days), refunds in the week they post (landed cost not given back), product reimbursements to the
+product, account costs, weekly and monthly net profit, proceeds vs payouts. `src/lib/server/profit.ts`: `advanceProfit` (watchdog, every
+minute) backfills 180 days in 7-day windows (each window replaced whole: re-reads never double; the cursor makes it resumable), then from
+06:50 UK re-reads the last 14 days once a day; settlements at the end of each pass; a rejected token sets needs_reconnect until **Refresh
+now**. Page: tiles (net this month, last month, last 30 days, payouts this month), per product per week with drill-down to orders (losses
+red), other channels (marketplace ≠ Amazon.co.uk), account per month and week with reconciliation, account costs per month, landed-cost-missing
+and unparsed notices, VAT setting, CSV export (`/api/profit/export?table=orders|weekly`). Help: `content/help/howto/ads-profit.md`.
+
 ## Review requests (13 Dec 2026)
 
 Settings → **Review requests** (`?tab=reviews`; help: `/help/howto/review-requests`), migration 20261213000100 (`review_requests`,
@@ -629,6 +650,7 @@ The HTTP Basic `APP_PASSWORD` gate is gone. `src/proxy.ts` is the one gate on ev
 
 - **Review requests not yet run against Amazon** (written 13 Dec 2026 against mocked responses; the switch is off): unverified are the solicitation actions body (the action's name is read from `_links.actions[].name` or its href, and from `_embedded.actions`), whether the request answers 201 with an empty body, the wording Amazon uses when an order's request is no longer available (matched by /expired|no longer|not available|not eligible|outside/), whether getOrders returns `LatestDeliveryDate` for FBA orders, and whether getOrderItems is allowed without the PII role (it's best effort: ASIN stays empty if not).
 
+- **Profit not yet run against Amazon** (written 15 Dec 2026 against mocked v0 responses): unverified are whether the fee amounts in the events include the VAT Amazon charges a non-registered seller (read as included; the setting flips it), the marketplace name multi-channel orders carry (anything not "Amazon.co.uk" is "other"), whether MCF fees come as shipment events or service fees, whether events Amazon defers (DD+7) appear only once released and under which posted date (the 14-day re-read may miss a late one), which adjustment types appear (classified by name), and that payouts reconcile with the proceeds. Returned units are assumed unsellable (no FBA returns report is read). Ad spend counts on the ship date's orders (posted date), not the purchase date. Amounts in another currency are added as if GBP (a notice says so).
 - **Ads auto-apply not yet run for real** (written 14 Dec 2026 against mocked responses; every switch is off). "Changed elsewhere" compares Amazon with the app's own rows, which only the bulk import and WS's own applies update: a bid moved elsewhere and then imported again reads as WS's record, so it isn't flagged. The rules refresh only on days a product is due, and only while Auto-apply is on.
 - **Ads API apply not yet run against the live account** (written 12 Dec 2026 against mocked responses; the kill switch is off): unverified are the exact 207 body (`{<key>: {success:[{index, <id>}], error:[{index, errors}]}}`), the list filters and default state filter (an archived entity missing from a list reads as stale), `dynamicBidding` merge semantics on PUT, the negativeTargets expression casing, Retry-After as seconds, and whether PUT state works on an archived keyword. Created keywords and negatives are not inserted locally; the next bulk import brings them in.
 - **Amazon Ads pulls not yet run against the live account** (written 24 Nov 2026 against mocked responses): the exact column names Amazon accepts per report, the shape of the 425 duplicate message (the report id is read from it), the search-term report's keyword fields, and whether the targeting report has product-target expressions in `targeting` are unverified. Search-term daily API rows replace overlapping older imported ranges whole in the dashboard's newest-range logic (known caveat). The advertised-products report has no ad id, so API product ads get a made-up `api:<adGroup>:<asin>:<sku>` id beside the bulk file's rows.

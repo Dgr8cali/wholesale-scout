@@ -64,6 +64,9 @@ const RATE_LIMITS: Record<string, { rate: number; burst: number }> = {
   orderItems: { rate: 0.5, burst: 30 }, // getOrderItems
   // Solicitations: Amazon allows 1/s with a burst of 5; a burst of 1 keeps at least a second between calls.
   solicitations: { rate: 1, burst: 1 },
+  // Finances v0: listFinancialEvents and listFinancialEventGroups, 0.5/s with a burst of 30.
+  finEvents: { rate: 0.5, burst: 30 },
+  finGroups: { rate: 0.5, burst: 30 },
 };
 
 /** Retry-After as milliseconds (seconds, or an HTTP date), at most a minute; null when absent. */
@@ -230,6 +233,28 @@ export class SpApiClient {
   /** Amazon's own Request a Review for an order (createProductReviewAndSellerFeedbackSolicitation): no text of ours. */
   async requestReview(orderId: string): Promise<void> {
     await this.request("solicitations", "POST", `/solicitations/v1/orders/${encodeURIComponent(orderId)}/solicitations/productReviewAndSellerFeedback`, { query: { marketplaceIds: this.config.marketplaceId } });
+  }
+
+  /**
+   * One page of financial events posted in [postedAfter, postedBefore) (Finances v0
+   * listFinancialEvents). The raw payload: the caller reads what it needs (no buyer data is in it
+   * beyond order IDs). With a NextToken, Amazon ignores the dates and returns the next page.
+   */
+  async financialEvents(postedAfter: Date, postedBefore: Date, nextToken?: string | null): Promise<{ events: Record<string, unknown>; nextToken: string | null }> {
+    const query: Record<string, string> = nextToken
+      ? { NextToken: nextToken, MaxResultsPerPage: "100" }
+      : { PostedAfter: postedAfter.toISOString(), PostedBefore: postedBefore.toISOString(), MaxResultsPerPage: "100" };
+    const r = await this.request<{ payload?: { FinancialEvents?: Record<string, unknown>; NextToken?: string } }>("finEvents", "GET", "/finances/v0/financialEvents", { query });
+    return { events: r.payload?.FinancialEvents ?? {}, nextToken: r.payload?.NextToken || null };
+  }
+
+  /** One page of financial event groups (settlements) started after a date (listFinancialEventGroups). */
+  async financialEventGroups(startedAfter: Date, nextToken?: string | null): Promise<{ groups: Record<string, unknown>[]; nextToken: string | null }> {
+    const query: Record<string, string> = nextToken
+      ? { NextToken: nextToken, MaxResultsPerPage: "100" }
+      : { FinancialEventGroupStartedAfter: startedAfter.toISOString(), MaxResultsPerPage: "100" };
+    const r = await this.request<{ payload?: { FinancialEventGroupList?: Record<string, unknown>[]; NextToken?: string } }>("finGroups", "GET", "/finances/v0/financialEventGroups", { query });
+    return { groups: r.payload?.FinancialEventGroupList ?? [], nextToken: r.payload?.NextToken || null };
   }
 
   /** Ask Amazon for a report over [start, end]; it's generated in the background (see getReport). */

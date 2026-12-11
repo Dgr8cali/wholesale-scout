@@ -8,6 +8,7 @@ import { advanceSync } from "@/lib/server/amazonSync";
 import { advanceAdsPulls } from "@/lib/server/adsApiPulls";
 import { advanceReviewRequests } from "@/lib/server/reviewRequests";
 import { advanceAutoApply } from "@/lib/server/adsAuto";
+import { advanceProfit } from "@/lib/server/profit";
 
 /**
  * Restart processing chains that have died (Supabase pg_cron calls this every minute; see
@@ -28,5 +29,7 @@ export const GET = handle(async (req: NextRequest) => {
   const reviews = await advanceReviewRequests().catch((e: Error) => ({ error: e.message.slice(0, 200) }));
   // Ads auto-apply: the rules again after the daily pull (06:45), the run at 07:00 UK on each product's days (nothing while switched off).
   const autoApply = await advanceAutoApply().catch((e: Error) => ({ error: e.message.slice(0, 200) }));
-  return Response.json({ restarted: stalled, hunts, sync, ads, reviews, autoApply });
+  // Profit: SP-API Finances, read-only: the 180-day backfill a window a tick, then the last 14 days again from 06:50 UK.
+  const profit = await advanceProfit().catch((e: Error) => ({ error: e.message.slice(0, 200) }));
+  return Response.json({ restarted: stalled, hunts, sync, ads, reviews, autoApply, profit });
 });

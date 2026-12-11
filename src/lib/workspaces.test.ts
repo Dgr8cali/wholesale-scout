@@ -32,7 +32,7 @@ describe("workspaces", () => {
     expect(more("wholesale")).toEqual(["Sellers", "Brands", "Plan"]);
     expect(main("pl")).toEqual(["Pipeline", "Candidates", "Niches", "Suppliers & quotes"]);
     expect(more("pl")).toEqual([]);
-    expect(main("ads")).toEqual(["Dashboard", "Proposals", "Launch", "Search terms"]);
+    expect(main("ads")).toEqual(["Dashboard", "Proposals", "Launch", "Search terms", "Profit"]);
     expect(more("ads")).toEqual(["Rules", "Review"]);
     expect(main("stock")).toEqual(["Levels", "Purchases", "Reorder"]);
     expect(more("stock")).toEqual(["Movements", "Sales", "Import"]);

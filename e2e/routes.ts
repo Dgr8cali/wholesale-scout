@@ -25,6 +25,7 @@ const STATIC: Route[] = [
   ...["overview", "imports"].map((t) => ({ name: `Ads dashboard · ${t}`, path: `/ads/dashboard?tab=${t}` })),
   ...["review", "exports"].map((t) => ({ name: `Proposals · ${t}`, path: `/ads/proposals?tab=${t}` })),
   { name: "Launch", path: "/ads/launch" },
+  { name: "Profit", path: "/ads/profit" },
   ...["keywords", "ngrams", "all"].map((t) => ({ name: `Search terms · ${t}`, path: `/ads/search-terms?tab=${t}` })),
   ...["rules", "settings"].map((t) => ({ name: `Rules · ${t}`, path: `/ads/rules?tab=${t}` })),
   { name: "Review", path: "/ads/review" },
