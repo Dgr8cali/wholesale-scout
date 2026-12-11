@@ -13,7 +13,7 @@ import { PageHeader } from "@/components/ui/page-header";
 import { TableSkeleton } from "@/components/ui/skeletons";
 import { StatusChip } from "@/components/ui/status-chip";
 import { Switch } from "@/components/ui/switch";
-import type { AccountRow, OrderRow, PeriodRow, WeekRow } from "@/lib/profit/calc";
+import type { AccountRow, OrderRow, PeriodRow, SettlementRow, WeekRow } from "@/lib/profit/calc";
 import { api } from "@/lib/ui/client";
 
 interface Totals { net: number; productProfit: number; accountCosts: number; sales: number; payouts: number; landedMissingUnits: number }
@@ -21,7 +21,7 @@ interface Vat { vatRegistered: boolean; vatFrom: string; feesIncludeVat: boolean
 interface Data {
   tiles: { thisMonth: Totals; lastMonth: Totals; last30: Totals };
   weeks: WeekRow[]; orders: OrderRow[]; lossDays: { asin: string; date: string; adSpend: number }[]; account: AccountRow[];
-  weekly: PeriodRow[]; monthly: PeriodRow[];
+  weekly: PeriodRow[]; monthly: PeriodRow[]; settlements: SettlementRow[];
   missingLanded: { sku: string | null; asin: string | null; units: number }[];
   range: { from: string | null; to: string | null };
   titles: Record<string, string | null>; vat: Vat; currencies: string[]; unparsed: string[];
@@ -36,7 +36,7 @@ const monthName = (m: string) => new Date(`${m}-01T12:00:00Z`).toLocaleDateStrin
 const KIND: Record<string, string> = {
   subscription: "Subscription", storage: "FBA storage", long_term_storage: "Long-term storage", inbound: "Inbound / placement", removal: "Removal", disposal: "Disposal",
   reimbursement: "Reimbursement", adjustment: "Adjustment", ads: "Ad charge (counted from the Ads API)", coupon_deal: "Coupon / deal fee", fulfilment: "Fulfilment",
-  reserve: "Reserve (balance held back)", other: "Other", unparsed: "Not counted", ads_unmapped: "Ad spend, unmapped campaigns",
+  reserve: "Reserve (balance held back)", balance: "Card top-up / transfer (not a cost)", other: "Other", unparsed: "Not counted", ads_unmapped: "Ad spend, unmapped campaigns",
 };
 const Money = ({ v }: { v: number | null }) => <span className={v != null && v < 0 ? "text-danger" : undefined}>{gbp(v)}</span>;
 
@@ -119,9 +119,20 @@ export default function ProfitPage() {
     { id: "pp", header: "Product profit", numeric: true, cell: (r) => <Money v={r.productProfit} /> },
     { id: "ac", header: "Account costs", numeric: true, cell: (r) => gbp(r.accountCosts) },
     { id: "net", header: "Net profit", numeric: true, mobile: 1, cell: (r) => <b><Money v={r.net} /></b> },
-    { id: "proc", header: "Amazon proceeds", numeric: true, cell: (r) => gbp(r.proceeds) },
+    { id: "proc", header: "Proceeds", numeric: true, cell: (r) => gbp(r.proceeds) },
+    { id: "ads", header: "Ad charges deducted", numeric: true, cell: (r) => gbp(r.adCharges) },
+    { id: "tr", header: "Card top-ups / transfers", numeric: true, cell: (r) => gbp(r.transfers) },
     { id: "pay", header: "Payouts", numeric: true, mobile: 2, cell: (r) => gbp(r.payouts) },
-    { id: "diff", header: "Difference", numeric: true, mobile: 3, cell: (r) => gbp(r.difference) },
+    { id: "bal", header: "Unpaid balance change", numeric: true, cell: (r) => gbp(r.balanceChange) },
+    { id: "unx", header: "Unexplained", numeric: true, mobile: 3, cell: (r) => (r.unexplained != null && Math.abs(r.unexplained) >= 0.01 ? <span className="text-warn-ink">{gbp(r.unexplained)}</span> : gbp(r.unexplained)) },
+  ];
+  const settlementCols: DataColumn<SettlementRow>[] = [
+    { id: "p", header: "Settlement", mobile: "title", sortValue: (r) => r.start ?? "", cell: (r) => <span className="num whitespace-nowrap">{day(r.start)} – {r.end ? day(r.end) : "open"}</span> },
+    { id: "beg", header: "Brought forward", numeric: true, cell: (r) => gbp(r.beginning) },
+    { id: "ev", header: "Events", numeric: true, cell: (r) => gbp(r.events) },
+    { id: "exp", header: "Expected", numeric: true, cell: (r) => gbp(r.expected) },
+    { id: "amz", header: "Amazon's total", numeric: true, mobile: 1, cell: (r) => <>{gbp(r.amazonTotal)}{r.amazonTotal != null && !r.paid && r.end && <StatusChip tone="warn" className="ml-1">Not paid out</StatusChip>}</> },
+    { id: "diff", header: "Difference", numeric: true, mobile: 2, cell: (r) => (r.difference != null && Math.abs(r.difference) >= 0.01 ? <span className="text-warn-ink">{gbp(r.difference)}</span> : gbp(r.difference)) },
   ];
   const amazonWeeks = data.weeks.filter((w) => w.channel === "amazon");
   const otherWeeks = data.weeks.filter((w) => w.channel === "other");
@@ -198,13 +209,20 @@ export default function ProfitPage() {
       )}
 
       <section className="space-y-3">
-        <SectionTitle title="Account per month">Net profit = product profit − account costs. Amazon proceeds = everything Amazon&apos;s events add to or take from your balance; payouts are what reached the bank in the month (settlements run every two weeks, so a month seldom matches to the penny).</SectionTitle>
+        <SectionTitle title="Account per month">Net profit = product profit − account costs. The rest checks the money: proceeds (orders, fees, account costs, reimbursements) + ad charges Amazon took from your balance + card top-ups or transfers − payouts to your bank − the change in what Amazon still holds = unexplained. Unexplained is blank where no settlement covers the month&apos;s start or end.</SectionTitle>
         <DataTable rows={data.monthly} columns={periodCols} getRowId={(r) => r.period} caption="Account per month" dense paged={false} empty={{ title: "Nothing yet" }} />
         <details className="text-sm">
           <summary className="cursor-pointer">Per week</summary>
           <div className="mt-2"><DataTable rows={data.weekly} columns={[{ ...periodCols[0], header: "Week of", cell: (r) => day(r.period) }, ...periodCols.slice(1)]} getRowId={(r) => r.period} caption="Account per week" dense paged={false} /></div>
         </details>
       </section>
+
+      {!!data.settlements?.length && (
+        <section className="space-y-3">
+          <SectionTitle title="Settlements">Each settlement checked: the balance brought forward + the events in its period should equal Amazon&apos;s total. A negative total isn&apos;t paid out: it&apos;s carried into the next settlement or charged to your card.</SectionTitle>
+          <DataTable rows={data.settlements} columns={settlementCols} getRowId={(r) => r.groupId} caption="Settlements" dense paged={false} />
+        </section>
+      )}
 
       <section className="space-y-3">
         <SectionTitle title="Account costs">Costs not tied to an order, per month. VAT as set below.</SectionTitle>

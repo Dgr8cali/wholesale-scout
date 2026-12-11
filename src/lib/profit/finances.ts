@@ -9,6 +9,10 @@
  * - Account events: everything not tied to an order line (subscription, storage, inbound, removal,
  *   disposal, adjustments and reimbursements, ad charges, coupon and deal fees, reserves…).
  * - A list this parser doesn't know is recorded as "unparsed" (amount 0) so the page can say so.
+ *
+ * Some v0 events carry no date of their own (ServiceFeeEvent: subscription, storage, inbound, disposal,
+ * coupon fees; DebtRecoveryEvent): they take `undatedAt`, a time inside the window that was asked for
+ * (the pull asks a day at a time, so they land on the right day).
  */
 
 type Money = { CurrencyAmount?: number | string; CurrencyCode?: string } | null | undefined;
@@ -46,7 +50,7 @@ export interface OrderLine {
 
 export type AccountKind =
   | "subscription" | "storage" | "long_term_storage" | "inbound" | "removal" | "disposal"
-  | "reimbursement" | "adjustment" | "ads" | "coupon_deal" | "fulfilment" | "reserve" | "other" | "unparsed";
+  | "reimbursement" | "adjustment" | "ads" | "coupon_deal" | "fulfilment" | "reserve" | "balance" | "other" | "unparsed";
 
 export interface AccountEvent {
   postedAt: string;
@@ -61,6 +65,8 @@ export interface AccountEvent {
 
 export interface Payout {
   groupId: string;
+  /** What the settlement started from (a negative balance carried over, or 0). */
+  beginning: number | null;
   status: string | null;
   transferStatus: string | null;
   start: string | null; end: string | null;
@@ -95,13 +101,13 @@ function fee(line: OrderLine, type: string, amount: number) {
 }
 
 /** One order event (shipment, refund, guarantee claim, chargeback) as its lines. */
-function orderLines(e: Obj, kind: OrderLine["kind"]): OrderLine[] {
+function orderLines(e: Obj, kind: OrderLine["kind"], undatedAt: string): OrderLine[] {
   const items = kind === "sale" ? arr(e.ShipmentItemList) : arr(e.ShipmentItemAdjustmentList).length ? arr(e.ShipmentItemAdjustmentList) : arr(e.ShipmentItemList);
   const orderId = String(e.AmazonOrderId ?? "");
   const out: OrderLine[] = [];
   for (const it of items) {
     const line: OrderLine = {
-      kind, orderId, postedAt: String(e.PostedDate ?? ""), marketplace: str(e.MarketplaceName),
+      kind, orderId, postedAt: (str(e.PostedDate) ?? undatedAt), marketplace: str(e.MarketplaceName),
       sku: str(it.SellerSKU), orderItemId: str(it.OrderItemId ?? it.OrderAdjustmentItemId), quantity: Math.abs(Number(it.QuantityShipped ?? 0)) || 0,
       principal: 0, shipping: 0, giftwrap: 0, tax: 0, taxWithheld: 0, promotions: 0, referral: 0, fbaFee: 0, refundAdmin: 0, otherFees: 0, fees: {}, net: 0, currency: null,
     };
@@ -130,6 +136,7 @@ export function feeKind(type: string): AccountKind {
   if (/subscription/i.test(type)) return "subscription";
   if (/LongTerm/i.test(type)) return "long_term_storage";
   if (/storage/i.test(type)) return "storage";
+  if (/coupon|deal|lightning|vine/i.test(type)) return "coupon_deal";
   if (/inbound|placement|Transportation|LabelingFee|PrepFee|Polybag|Bubblewrap|Taping/i.test(type)) return "inbound";
   if (/removal/i.test(type)) return "removal";
   if (/disposal/i.test(type)) return "disposal";
@@ -148,23 +155,23 @@ const KNOWN = new Set([
   "ShipmentEventList", "RefundEventList", "GuaranteeClaimEventList", "ChargebackEventList", "ServiceFeeEventList", "AdjustmentEventList",
   "ProductAdsPaymentEventList", "RemovalShipmentEventList", "RemovalShipmentAdjustmentEventList", "FBALiquidationEventList", "CouponPaymentEventList",
   "SellerDealPaymentEventList", "SAFETReimbursementEventList", "RetrochargeEventList", "DebtRecoveryEventList", "ImagingServicesFeeEventList",
-  "SellerReviewEnrollmentPaymentEventList", "ShipmentSettleEventList",
+  "SellerReviewEnrollmentPaymentEventList", "ShipmentSettleEventList", "AdhocDisbursementEventList",
 ]);
 
 /** One page of listFinancialEvents' FinancialEvents. */
-export function parseFinancialEvents(ev: Obj): { lines: OrderLine[]; events: AccountEvent[] } {
+export function parseFinancialEvents(ev: Obj, undatedAt = ""): { lines: OrderLine[]; events: AccountEvent[] } {
   const lines: OrderLine[] = [];
   const events: AccountEvent[] = [];
   const add = (e: Partial<AccountEvent> & Pick<AccountEvent, "postedAt" | "kind" | "description" | "amount">) =>
     events.push({ sku: null, asin: null, orderId: null, quantity: null, currency: null, ...e, amount: r2(e.amount) });
 
-  for (const e of arr(ev.ShipmentEventList)) lines.push(...orderLines(e, "sale"));
-  for (const e of [...arr(ev.RefundEventList), ...arr(ev.GuaranteeClaimEventList), ...arr(ev.ChargebackEventList)]) lines.push(...orderLines(e, "refund"));
+  for (const e of arr(ev.ShipmentEventList)) lines.push(...orderLines(e, "sale", undatedAt));
+  for (const e of [...arr(ev.RefundEventList), ...arr(ev.GuaranteeClaimEventList), ...arr(ev.ChargebackEventList)]) lines.push(...orderLines(e, "refund", undatedAt));
 
   for (const e of arr(ev.ServiceFeeEventList)) {
     for (const f of arr(e.FeeList)) {
       const type = String(f.FeeType ?? "ServiceFee");
-      add({ postedAt: String(e.PostedDate ?? ""), kind: feeKind(type), description: [type, str(e.FeeReason), str(e.FeeDescription)].filter(Boolean).join(" · "), amount: num(f.FeeAmount as Money), sku: str(e.SellerSKU), asin: str(e.ASIN), orderId: str(e.AmazonOrderId), currency: str((f.FeeAmount as Obj | undefined)?.CurrencyCode) });
+      add({ postedAt: str(e.PostedDate) ?? undatedAt, kind: feeKind(type), description: [type, str(e.FeeReason), str(e.FeeDescription)].filter(Boolean).join(" · "), amount: num(f.FeeAmount as Money), sku: str(e.SellerSKU), asin: str(e.ASIN), orderId: str(e.AmazonOrderId), currency: str((f.FeeAmount as Obj | undefined)?.CurrencyCode) });
     }
   }
   for (const e of arr(ev.AdjustmentEventList)) {
@@ -172,33 +179,35 @@ export function parseFinancialEvents(ev: Obj): { lines: OrderLine[]; events: Acc
     const items = arr(e.AdjustmentItemList);
     const kind = adjustmentKind(type);
     if (items.length && items.some((i) => i.SellerSKU)) {
-      for (const i of items) add({ postedAt: String(e.PostedDate ?? ""), kind, description: type, amount: num(i.TotalAmount as Money), sku: str(i.SellerSKU), asin: str(i.ASIN), quantity: Number(i.Quantity ?? 0) || null, currency: str((i.TotalAmount as Obj | undefined)?.CurrencyCode) });
-    } else add({ postedAt: String(e.PostedDate ?? ""), kind, description: type, amount: num(e.AdjustmentAmount as Money), currency: str((e.AdjustmentAmount as Obj | undefined)?.CurrencyCode) });
+      for (const i of items) add({ postedAt: (str(e.PostedDate) ?? undatedAt), kind, description: type, amount: num(i.TotalAmount as Money), sku: str(i.SellerSKU), asin: str(i.ASIN), quantity: Number(i.Quantity ?? 0) || null, currency: str((i.TotalAmount as Obj | undefined)?.CurrencyCode) });
+    } else add({ postedAt: (str(e.PostedDate) ?? undatedAt), kind, description: type, amount: num(e.AdjustmentAmount as Money), currency: str((e.AdjustmentAmount as Obj | undefined)?.CurrencyCode) });
   }
   // Sponsored Products charged to the seller balance (counted from the Ads API instead: shown, not added twice).
   for (const e of arr(ev.ProductAdsPaymentEventList)) {
     const v = num(e.transactionValue as Money);
-    add({ postedAt: String(e.postedDate ?? ""), kind: "ads", description: `Ads ${String(e.transactionType ?? "charge")}${e.invoiceId ? ` · invoice ${e.invoiceId}` : ""}`, amount: /refund/i.test(String(e.transactionType ?? "")) ? Math.abs(v) : -Math.abs(v) });
+    add({ postedAt: (str(e.postedDate) ?? undatedAt), kind: "ads", description: `Ads ${String(e.transactionType ?? "charge")}${e.invoiceId ? ` · invoice ${e.invoiceId}` : ""}`, amount: /refund/i.test(String(e.transactionType ?? "")) ? Math.abs(v) : -Math.abs(v) });
   }
   for (const e of [...arr(ev.RemovalShipmentEventList), ...arr(ev.RemovalShipmentAdjustmentEventList)]) {
     for (const i of [...arr(e.RemovalShipmentItemList), ...arr(e.RemovalShipmentItemAdjustmentList)]) {
       const kind: AccountKind = /dispos/i.test(String(e.TransactionType ?? "")) ? "disposal" : "removal";
-      add({ postedAt: String(e.PostedDate ?? ""), kind, description: `Removal ${String(e.TransactionType ?? "")}`.trim(), amount: num(i.FeeAmount as Money) + num(i.Revenue as Money) + num(i.AdjustedAmount as Money), sku: str(i.SellerSKU ?? i.FulfillmentNetworkSKU), quantity: Number(i.Quantity ?? 0) || null });
+      add({ postedAt: (str(e.PostedDate) ?? undatedAt), kind, description: `Removal ${String(e.TransactionType ?? "")}`.trim(), amount: num(i.FeeAmount as Money) + num(i.Revenue as Money) + num(i.AdjustedAmount as Money), sku: str(i.SellerSKU ?? i.FulfillmentNetworkSKU), quantity: Number(i.Quantity ?? 0) || null });
     }
   }
-  for (const e of arr(ev.FBALiquidationEventList)) add({ postedAt: String(e.PostedDate ?? ""), kind: "removal", description: "FBA liquidation", amount: num(e.LiquidationProceedsAmount as Money) + num(e.LiquidationFeeAmount as Money) });
-  for (const e of arr(ev.CouponPaymentEventList)) add({ postedAt: String(e.PostedDate ?? ""), kind: "coupon_deal", description: `Coupon fee${e.CouponId ? ` · ${e.CouponId}` : ""}`, amount: num(e.TotalAmount as Money) });
-  for (const e of arr(ev.SellerDealPaymentEventList)) add({ postedAt: String(e.postedDate ?? ""), kind: "coupon_deal", description: `Deal fee${e.feeType ? ` · ${e.feeType}` : ""}`, amount: num(e.totalAmount as Money) });
-  for (const e of arr(ev.SAFETReimbursementEventList)) add({ postedAt: String(e.PostedDate ?? ""), kind: "reimbursement", description: `SAFE-T claim${e.ReasonCode ? ` · ${e.ReasonCode}` : ""}`, amount: num(e.ReimbursedAmount as Money) });
-  for (const e of arr(ev.RetrochargeEventList)) add({ postedAt: String(e.PostedDate ?? ""), kind: "other", description: `Retrocharge ${String(e.RetrochargeEventType ?? "")}`.trim(), amount: num(e.BaseTax as Money) + num(e.ShippingTax as Money), orderId: str(e.AmazonOrderId) });
-  for (const e of arr(ev.DebtRecoveryEventList)) add({ postedAt: String(e.PostedDate ?? new Date(0).toISOString()), kind: "other", description: `Debt recovery ${String(e.DebtRecoveryType ?? "")}`.trim(), amount: num(e.RecoveryAmount as Money) });
-  for (const e of arr(ev.ImagingServicesFeeEventList)) for (const f of arr(e.FeeList)) add({ postedAt: String(e.PostedDate ?? ""), kind: "other", description: `Imaging service · ${String(f.FeeType ?? "")}`, amount: num(f.FeeAmount as Money), asin: str(e.ASIN) });
-  for (const e of arr(ev.SellerReviewEnrollmentPaymentEventList)) add({ postedAt: String(e.PostedDate ?? ""), kind: "other", description: "Vine / review enrolment", amount: num(e.TotalAmount as Money) });
+  for (const e of arr(ev.FBALiquidationEventList)) add({ postedAt: (str(e.PostedDate) ?? undatedAt), kind: "removal", description: "FBA liquidation", amount: num(e.LiquidationProceedsAmount as Money) + num(e.LiquidationFeeAmount as Money) });
+  for (const e of arr(ev.CouponPaymentEventList)) add({ postedAt: (str(e.PostedDate) ?? undatedAt), kind: "coupon_deal", description: `Coupon fee${e.CouponId ? ` · ${e.CouponId}` : ""}`, amount: num(e.TotalAmount as Money) });
+  for (const e of arr(ev.SellerDealPaymentEventList)) add({ postedAt: (str(e.postedDate) ?? undatedAt), kind: "coupon_deal", description: `Deal fee${e.feeType ? ` · ${e.feeType}` : ""}`, amount: num(e.totalAmount as Money) });
+  for (const e of arr(ev.SAFETReimbursementEventList)) add({ postedAt: (str(e.PostedDate) ?? undatedAt), kind: "reimbursement", description: `SAFE-T claim${e.ReasonCode ? ` · ${e.ReasonCode}` : ""}`, amount: num(e.ReimbursedAmount as Money) });
+  for (const e of arr(ev.RetrochargeEventList)) add({ postedAt: (str(e.PostedDate) ?? undatedAt), kind: "other", description: `Retrocharge ${String(e.RetrochargeEventType ?? "")}`.trim(), amount: num(e.BaseTax as Money) + num(e.ShippingTax as Money), orderId: str(e.AmazonOrderId) });
+  // Amazon charging your card to clear a negative balance (money in, not income), and money sent to your bank outside a settlement (a micro deposit).
+  for (const e of arr(ev.DebtRecoveryEventList)) add({ postedAt: str(e.PostedDate) ?? undatedAt, kind: "balance", description: `Debt recovery · ${String(e.DebtRecoveryType ?? "")} (card charged for a negative balance)`, amount: num(e.RecoveryAmount as Money) });
+  for (const e of arr(ev.AdhocDisbursementEventList)) add({ postedAt: str(e.PostedDate) ?? undatedAt, kind: "balance", description: `Adhoc disbursement · ${String(e.TransactionType ?? "")}`, amount: num(e.TransactionAmount as Money) });
+  for (const e of arr(ev.ImagingServicesFeeEventList)) for (const f of arr(e.FeeList)) add({ postedAt: (str(e.PostedDate) ?? undatedAt), kind: "other", description: `Imaging service · ${String(f.FeeType ?? "")}`, amount: num(f.FeeAmount as Money), asin: str(e.ASIN) });
+  for (const e of arr(ev.SellerReviewEnrollmentPaymentEventList)) add({ postedAt: (str(e.PostedDate) ?? undatedAt), kind: "other", description: "Vine / review enrolment", amount: num(e.TotalAmount as Money) });
 
   for (const [k, v] of Object.entries(ev)) {
     if (KNOWN.has(k) || !Array.isArray(v) || !v.length) continue;
     const first = v[0] as Obj;
-    add({ postedAt: String(first.PostedDate ?? first.postedDate ?? ""), kind: "unparsed", description: `${k} (${v.length} not counted)`, amount: 0 });
+    add({ postedAt: (str(first.PostedDate ?? first.postedDate) ?? undatedAt), kind: "unparsed", description: `${k} (${v.length} not counted)`, amount: 0 });
   }
   return { lines, events: events.filter((e) => e.postedAt) };
 }
@@ -208,7 +217,7 @@ export function parseEventGroups(groups: Obj[]): Payout[] {
   return groups.filter((g) => g.FinancialEventGroupId).map((g) => {
     const total = (g.OriginalTotal ?? g.ConvertedTotal) as Money;
     return {
-      groupId: String(g.FinancialEventGroupId), status: str(g.ProcessingStatus), transferStatus: str(g.FundTransferStatus),
+      groupId: String(g.FinancialEventGroupId), beginning: (g.BeginningBalance as Money)?.CurrencyAmount == null ? null : r2(num(g.BeginningBalance as Money)), status: str(g.ProcessingStatus), transferStatus: str(g.FundTransferStatus),
       start: str(g.FinancialEventGroupStart), end: str(g.FinancialEventGroupEnd), transferDate: str(g.FundTransferDate),
       amount: total?.CurrencyAmount == null ? null : r2(num(total)), currency: str((total as Obj | undefined)?.CurrencyCode),
     };

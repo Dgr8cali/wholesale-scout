@@ -32,7 +32,10 @@ export interface LineIn {
 }
 export interface EventIn { postedAt: string; kind: AccountKind; description: string; amount: number; sku: string | null; asin: string | null }
 export interface AdDay { asin: string | null; date: string; cost: number }
-export interface PayoutIn { groupId: string; transferDate: string | null; amount: number | null; start: string | null; end: string | null }
+export interface PayoutIn { groupId: string; transferDate: string | null; amount: number | null; start: string | null; end: string | null; beginning?: number | null; transferStatus?: string | null }
+
+/** A settlement that sent money to the bank: a positive total with a transfer date. A negative one is carried into the next settlement (and recovered from your card), never paid out. */
+export const paidOut = (p: Pick<PayoutIn, "amount" | "transferDate" | "transferStatus">) => p.amount != null && p.amount > 0 && !!p.transferDate && !/fail|nofunds/i.test(p.transferStatus ?? "");
 
 export type Channel = "amazon" | "other";
 
@@ -57,19 +60,31 @@ export interface PeriodRow {
   period: string;
   productProfit: number; accountCosts: number; net: number; sales: number;
   landedMissingUnits: number;
-  /** Paid out to the bank in the period, what the events add up to, and the difference. */
-  payouts: number; proceeds: number; difference: number;
+  /**
+   * The reconciliation. proceeds: orders, fees, account costs and reimbursements; adCharges: Sponsored
+   * Products charges Amazon took from the balance; transfers: card charges for a negative balance and
+   * other money in or out outside a settlement (reserves too); payouts: money sent to the bank;
+   * balanceChange: what's still with Amazon at the period's end less at its start (null when the
+   * settlements don't cover it). unexplained = proceeds + adCharges + transfers − payouts − balanceChange.
+   */
+  proceeds: number; adCharges: number; transfers: number; payouts: number;
+  balanceChange: number | null; unexplained: number | null;
+}
+/** One settlement checked: Amazon's beginning balance + the events in its period should equal Amazon's total. */
+export interface SettlementRow {
+  groupId: string; start: string | null; end: string | null; transferDate: string | null; paid: boolean;
+  beginning: number | null; events: number | null; expected: number | null; amazonTotal: number | null; difference: number | null;
 }
 export interface ProfitResult {
   orders: OrderRow[]; weeks: WeekRow[]; lossDays: LossDay[]; account: AccountRow[];
-  weekly: PeriodRow[]; monthly: PeriodRow[];
+  weekly: PeriodRow[]; monthly: PeriodRow[]; settlements: SettlementRow[];
   /** Day by day, for any range (tiles). */
-  days: Map<string, { product: number; account: number; sales: number; missing: number; proceeds: number; payouts: number }>;
+  days: Map<string, { product: number; account: number; sales: number; missing: number; proceeds: number; adCharges: number; transfers: number; payouts: number }>;
   missingLanded: { sku: string | null; asin: string | null; units: number }[];
   range: { from: string | null; to: string | null };
 }
 
-const r2 = (v: number) => Math.round(v * 100) / 100;
+const r2 = (v: number) => Math.round(v * 100) / 100 + 0; // + 0: no −0
 export const ukDay = (iso: string): string => new Date(iso).toLocaleDateString("en-CA", { timeZone: "Europe/London" });
 /** The Monday of a date's week (YYYY-MM-DD). */
 export function weekOf(date: string): string {
@@ -97,15 +112,28 @@ export function adCostValue(cost: number, date: string, s: VatSettings): number 
 }
 
 const FEE_KINDS = new Set<AccountKind>(["subscription", "storage", "long_term_storage", "inbound", "removal", "disposal", "coupon_deal", "fulfilment"]);
-/** Shown in the account list but not counted in profit: ad charges (counted from the Ads API) and reserves (balance held back, not a cost). */
-const NOT_COUNTED = new Set<AccountKind>(["ads", "reserve", "unparsed"]);
+/** Shown in the account list but not counted in profit: ad charges (counted from the Ads API), reserves and card top-ups or transfers (balance moves, not costs). */
+const NOT_COUNTED = new Set<AccountKind>(["ads", "reserve", "balance", "unparsed"]);
+
+/** The UTC time of midnight in the UK at the start of a UK date. */
+export function ukMidnight(date: string): number {
+  const utc = Date.parse(`${date}T00:00:00Z`);
+  return ukDay(new Date(utc - 3_600_000).toISOString()) === date ? utc - 3_600_000 : utc;
+}
+const nextMonth = (m: string) => { const d = new Date(`${m}-01T12:00:00Z`); d.setUTCMonth(d.getUTCMonth() + 1); return d.toISOString().slice(0, 7); };
 
 export function computeProfit(input: {
   lines: LineIn[]; events: EventIn[]; ads: AdDay[]; landed: Map<string, number | null>; vat: VatSettings; payouts: PayoutIn[];
+  /** Where the stored events start (the backfill's first day): balances before it can't be worked out. */
+  dataFrom?: string | null;
+  now?: Date;
 }): ProfitResult {
   const { vat } = input;
+  const now = (input.now ?? new Date()).getTime();
   const days: ProfitResult["days"] = new Map();
-  const day = (d: string) => { let x = days.get(d); if (!x) days.set(d, (x = { product: 0, account: 0, sales: 0, missing: 0, proceeds: 0, payouts: 0 })); return x; };
+  const day = (d: string) => { let x = days.get(d); if (!x) days.set(d, (x = { product: 0, account: 0, sales: 0, missing: 0, proceeds: 0, adCharges: 0, transfers: 0, payouts: 0 })); return x; };
+  // Every balance movement by its time, for the settlements' balances.
+  const cash: { t: number; amount: number }[] = [];
   const landedOf = (asin: string | null) => (asin && input.landed.has(asin) ? input.landed.get(asin)! : null);
 
   // Ad spend per product per UK day (VAT as set).
@@ -141,6 +169,7 @@ export function computeProfit(input: {
     const w = week(l.asin, l.sku, channel, weekOf(date));
     const dd = day(date);
     dd.proceeds += l.net;
+    cash.push({ t: Date.parse(l.postedAt), amount: l.net });
     if (l.kind === "sale") {
       const unit = landedOf(l.asin);
       const landed = unit == null ? null : unit * l.quantity;
@@ -180,7 +209,10 @@ export function computeProfit(input: {
   for (const e of input.events) {
     const date = ukDay(e.postedAt);
     const dd = day(date);
-    dd.proceeds += e.amount;
+    if (e.kind === "ads") dd.adCharges += e.amount;
+    else if (e.kind === "balance" || e.kind === "reserve") dd.transfers += e.amount;
+    else dd.proceeds += e.amount;
+    cash.push({ t: Date.parse(e.postedAt), amount: e.amount });
     const value = FEE_KINDS.has(e.kind) ? feeCost(e.amount, date, vat) : e.amount;
     if ((e.kind === "reimbursement" || e.kind === "fulfilment") && (e.asin || e.sku)) {
       const w = week(e.asin, e.sku, e.kind === "fulfilment" ? "other" : "amazon", weekOf(date));
@@ -197,7 +229,28 @@ export function computeProfit(input: {
     account.push({ date: a.date, month: monthOf(a.date), kind: "ads_unmapped", description: "Ad spend in campaigns not mapped to a product", amount: r2(-v), counted: true });
     day(a.date).account -= v;
   }
-  for (const p of input.payouts) if (p.transferDate && p.amount != null) day(ukDay(p.transferDate)).payouts += p.amount;
+  for (const p of input.payouts) if (paidOut(p)) day(ukDay(p.transferDate!)).payouts += p.amount!;
+
+  // Balances from the settlements: at a time, the settlement open then started from its beginning
+  // balance, plus every movement since its start, plus closed settlements not yet in the bank.
+  const dataFrom = input.dataFrom ? Date.parse(input.dataFrom) : -Infinity;
+  const groups = input.payouts.filter((p) => p.start).map((p) => ({ ...p, s: Date.parse(p.start!), e: p.end ? Date.parse(p.end) : Infinity })).sort((a, b) => a.s - b.s);
+  const moved = (from: number, to: number) => cash.reduce((a, c) => (c.t >= from && c.t < to ? a + c.amount : a), 0);
+  const balanceAt = (t: number): number | null => {
+    const g = groups.find((x) => x.s <= t && t < x.e);
+    if (!g || g.beginning == null || g.s < dataFrom) return null;
+    const inTransit = groups.reduce((sum, x) => (x.e <= t && paidOut(x) && Date.parse(x.transferDate!) > t ? sum + x.amount! : sum), 0);
+    return g.beginning + moved(g.s, t) + inTransit;
+  };
+  const settlements: SettlementRow[] = groups.map((g) => {
+    const known = g.s >= dataFrom && g.beginning != null;
+    const ev = known ? moved(g.s, Math.min(g.e, now)) : null;
+    const expected = ev == null ? null : g.beginning! + ev;
+    return {
+      groupId: g.groupId, start: g.start, end: g.end, transferDate: g.transferDate, paid: paidOut(g), beginning: g.beginning ?? null,
+      events: ev == null ? null : r2(ev), expected: expected == null ? null : r2(expected), amazonTotal: g.amount, difference: expected == null || g.amount == null ? null : r2(g.amount - expected),
+    };
+  }).reverse();
 
   const weekRows = [...weeks.values()].map((w) => {
     const profit = w.sales - w.promotions - w.fees - w.refunds + w.reimbursements - w.adSpend - w.landed;
@@ -208,23 +261,33 @@ export function computeProfit(input: {
     };
   }).sort((a, b) => b.week.localeCompare(a.week) || a.product.localeCompare(b.product) || a.channel.localeCompare(b.channel));
 
-  const periods = (key: (d: string) => string): PeriodRow[] => {
+  const periods = (key: (d: string) => string, bounds: (k: string) => [number, number]): PeriodRow[] => {
     const by = new Map<string, PeriodRow>();
     for (const [d, v] of days) {
       const k = key(d);
-      const p = by.get(k) ?? { period: k, productProfit: 0, accountCosts: 0, net: 0, sales: 0, landedMissingUnits: 0, payouts: 0, proceeds: 0, difference: 0 };
-      p.productProfit += v.product; p.accountCosts -= v.account; p.sales += v.sales; p.landedMissingUnits += v.missing; p.payouts += v.payouts; p.proceeds += v.proceeds;
+      const p = by.get(k) ?? { period: k, productProfit: 0, accountCosts: 0, net: 0, sales: 0, landedMissingUnits: 0, proceeds: 0, adCharges: 0, transfers: 0, payouts: 0, balanceChange: null, unexplained: null };
+      p.productProfit += v.product; p.accountCosts -= v.account; p.sales += v.sales; p.landedMissingUnits += v.missing; p.payouts += v.payouts; p.proceeds += v.proceeds; p.adCharges += v.adCharges; p.transfers += v.transfers;
       by.set(k, p);
     }
-    return [...by.values()].map((p) => ({ ...p, productProfit: r2(p.productProfit), accountCosts: r2(p.accountCosts), net: r2(p.productProfit - p.accountCosts), sales: r2(p.sales), payouts: r2(p.payouts), proceeds: r2(p.proceeds), difference: r2(p.payouts - p.proceeds) }))
-      .sort((a, b) => b.period.localeCompare(a.period));
+    return [...by.values()].map((p) => {
+      const [from, to] = bounds(p.period);
+      const a = balanceAt(from), b = balanceAt(Math.min(to, now) - 1);
+      const balanceChange = a == null || b == null ? null : r2(b - a);
+      return {
+        ...p, productProfit: r2(p.productProfit), accountCosts: r2(p.accountCosts), net: r2(p.productProfit - p.accountCosts), sales: r2(p.sales),
+        payouts: r2(p.payouts), proceeds: r2(p.proceeds), adCharges: r2(p.adCharges), transfers: r2(p.transfers), balanceChange,
+        unexplained: balanceChange == null ? null : r2(p.proceeds + p.adCharges + p.transfers - p.payouts - balanceChange),
+      };
+    }).sort((a, b) => b.period.localeCompare(a.period));
   };
+  const weekBounds = (w: string): [number, number] => { const e = new Date(`${w}T12:00:00Z`); e.setUTCDate(e.getUTCDate() + 7); return [ukMidnight(w), ukMidnight(e.toISOString().slice(0, 10))]; };
+  const monthBounds = (m: string): [number, number] => [ukMidnight(`${m}-01`), ukMidnight(`${nextMonth(m)}-01`)];
   const dates = [...input.lines.map((l) => ukDay(l.postedAt)), ...input.events.map((e) => ukDay(e.postedAt))].sort();
   return {
     orders: orders.sort((a, b) => b.date.localeCompare(a.date) || a.orderId.localeCompare(b.orderId)),
     weeks: weekRows, lossDays: lossDays.sort((a, b) => b.date.localeCompare(a.date)),
     account: account.sort((a, b) => b.date.localeCompare(a.date)),
-    weekly: periods(weekOf), monthly: periods(monthOf), days,
+    weekly: periods(weekOf, weekBounds), monthly: periods(monthOf, monthBounds), settlements, days,
     missingLanded: [...missing.values()],
     range: { from: dates[0] ?? null, to: dates.at(-1) ?? null },
   };

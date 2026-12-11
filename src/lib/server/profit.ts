@@ -2,7 +2,7 @@ import "server-only";
 /**
  * Profit per order: the SP-API Finances pull (read-only) and the page's data.
  *
- * The pull reads listFinancialEvents in 7-day windows by posted date and replaces what's stored for
+ * The pull reads listFinancialEvents a day at a time (UTC days) by posted date and replaces what's stored for
  * each window, so reading a window again never doubles it. A pass (the backfill of the last 180 days,
  * the daily re-read of the last 14, or Refresh now) moves its cursor one window at a time: a tick that
  * stops (time, a 429 past the client's retries, a restart) carries on from the same window next tick.
@@ -19,7 +19,13 @@ import { chunks, db, must, selectAll } from "./db";
 const DAY = 86_400_000;
 export const BACKFILL_DAYS = 180;
 export const REREAD_DAYS = 14;
-export const WINDOW_DAYS = 7;
+/**
+ * A day a window: v0's service fees (subscription, storage, inbound, disposal, coupon fees) and debt
+ * recoveries carry no date, so they're dated to the middle of the day they were asked for.
+ */
+export const WINDOW_DAYS = 1;
+/** Midnight UTC at or before a time. */
+const dayStart = (t: number) => new Date(Math.floor(t / DAY) * DAY);
 /** The daily re-read starts from 06:50 UK, after the 06:30 Ads pull. */
 export const DAILY_AT = 6 * 60 + 50;
 const LEASE_MS = 10 * 60_000;
@@ -57,7 +63,7 @@ export async function pullWindow(sp: SpApiClient, from: Date, to: Date): Promise
   let token: string | null = null, pages = 0;
   do {
     const r = await sp.financialEvents(from, to, token);
-    const p = parseFinancialEvents(r.events);
+    const p = parseFinancialEvents(r.events, iso(new Date(Math.min(from.getTime() + DAY / 2, to.getTime() - 1000))));
     lines.push(...p.lines); events.push(...p.events);
     token = r.nextToken;
     pages++;
@@ -79,7 +85,7 @@ export async function pullPayouts(sp: SpApiClient, since: Date): Promise<number>
     all.push(...parseEventGroups(r.groups));
     token = r.nextToken;
   } while (token);
-  const rows = all.map((p) => ({ group_id: p.groupId, status: p.status, transfer_status: p.transferStatus, period_start: p.start, period_end: p.end, transfer_date: p.transferDate, amount: p.amount, currency: p.currency, updated_at: iso(new Date()) }));
+  const rows = all.map((p) => ({ group_id: p.groupId, beginning_balance: p.beginning, status: p.status, transfer_status: p.transferStatus, period_start: p.start, period_end: p.end, transfer_date: p.transferDate, amount: p.amount, currency: p.currency, updated_at: iso(new Date()) }));
   for (const c of chunks(rows, 200)) if (c.length) must(await db().from("fin_payouts").upsert(c, { onConflict: "group_id" }), "save payouts");
   return rows.length;
 }
@@ -104,10 +110,10 @@ export async function advanceProfit(opts: Opts = {}): Promise<{ state: TickState
     const end = new Date(now.getTime() - LAG_MS);
     if (!s.cursor) {
       if (!s.backfilled_at) {
-        const from = iso(new Date(now.getTime() - BACKFILL_DAYS * DAY));
+        const from = iso(dayStart(now.getTime() - BACKFILL_DAYS * DAY));
         await patch({ cursor: from, pass: "backfill", backfill_from: from, last_error: null });
       } else if (ukMinutes(now) >= DAILY_AT && s.last_daily_on !== ukDate(now)) {
-        await patch({ cursor: iso(new Date(now.getTime() - REREAD_DAYS * DAY)), pass: "daily", last_error: null });
+        await patch({ cursor: iso(dayStart(now.getTime() - REREAD_DAYS * DAY)), pass: "daily", last_error: null });
       } else return { state: "idle" };
       s = await state();
     }
@@ -145,7 +151,7 @@ export async function advanceProfit(opts: Opts = {}): Promise<{ state: TickState
 /** Refresh now: re-read the last 14 days (or carry on the backfill), a rejected token tried again. */
 export async function refreshProfitNow(opts: Opts = {}) {
   const s = await state();
-  if (!s.cursor && s.backfilled_at) await patch({ cursor: iso(new Date((opts.now ?? new Date()).getTime() - REREAD_DAYS * DAY)), pass: "manual" });
+  if (!s.cursor && s.backfilled_at) await patch({ cursor: iso(dayStart((opts.now ?? new Date()).getTime() - REREAD_DAYS * DAY)), pass: "manual" });
   return advanceProfit({ ...opts, force: true });
 }
 
@@ -205,7 +211,7 @@ export async function profitResult(now: Date = new Date()): Promise<{ result: Pr
   const [lines, events, payouts, vat, map, costs] = await Promise.all([
     selectAll<LineRow>("fin_order_lines", "kind, order_id, posted_at, marketplace, sku, quantity, principal, shipping, giftwrap, tax, tax_withheld, promotions, referral, fba_fee, refund_admin, other_fees, net, currency", ["posted_at", "id"], (q) => q.gte("posted_at", since)),
     selectAll<EventRow>("fin_account_events", "posted_at, kind, description, amount, sku, asin, currency", ["posted_at", "id"], (q) => q.gte("posted_at", since)),
-    selectAll<{ group_id: string; transfer_date: string | null; amount: number | null; period_start: string | null; period_end: string | null }>("fin_payouts", "group_id, transfer_date, amount, period_start, period_end", ["group_id"]),
+    selectAll<{ group_id: string; transfer_date: string | null; amount: number | null; period_start: string | null; period_end: string | null; beginning_balance: number | null; transfer_status: string | null }>("fin_payouts", "group_id, transfer_date, amount, period_start, period_end, beginning_balance, transfer_status", ["group_id"]),
     profitSettings(), skuAsins(), landedCosts(),
   ]);
   const camps = await db().from("ads_campaigns").select("id, asin");
@@ -222,7 +228,8 @@ export async function profitResult(now: Date = new Date()): Promise<{ result: Pr
     })),
     events: events.map((e): EventIn => ({ postedAt: e.posted_at, kind: e.kind, description: e.description, amount: n(e.amount), sku: e.sku, asin: asinOf(e.sku, e.asin) })),
     ads, landed: costs.landed, vat,
-    payouts: payouts.map((p) => ({ groupId: p.group_id, transferDate: p.transfer_date, amount: p.amount == null ? null : n(p.amount), start: p.period_start, end: p.period_end })),
+    payouts: payouts.map((p) => ({ groupId: p.group_id, transferDate: p.transfer_date, amount: p.amount == null ? null : n(p.amount), start: p.period_start, end: p.period_end, beginning: p.beginning_balance == null ? null : n(p.beginning_balance), transferStatus: p.transfer_status })),
+    dataFrom: (await state()).backfill_from, now,
   });
   const currencies = [...new Set([...lines.map((l) => l.currency), ...events.map((e) => e.currency)].filter((c): c is string => !!c))];
   return { result, vat, titles: costs.titles, currencies };
@@ -244,7 +251,7 @@ export async function profitPage(now: Date = new Date()) {
       last30: rangeTotals(result, addDays(today, -29), today),
     },
     weeks: result.weeks, orders: result.orders, lossDays: result.lossDays, account: result.account,
-    weekly: result.weekly, monthly: result.monthly, missingLanded: result.missingLanded, range: result.range,
+    weekly: result.weekly, monthly: result.monthly, settlements: result.settlements, missingLanded: result.missingLanded, range: result.range,
     titles: Object.fromEntries(titles), vat, currencies,
     unparsed: result.account.filter((a) => a.kind === "unparsed").map((a) => a.description),
     sync: { configured: !!getSpApi(), ...s, lease_until: undefined },

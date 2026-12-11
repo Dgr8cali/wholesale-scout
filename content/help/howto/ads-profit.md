@@ -23,14 +23,16 @@ The first read covers the last 180 days and runs in the background a week at a t
 - **Refunds** count against the product in the week they post. Finances doesn't say whether a returned unit went back to stock, so it's taken as unsellable: its landed cost isn't given back.
 - **Per product per week**: units, sales, Amazon fees (with promotions), refunds (less reimbursements), ad spend, landed cost, profit, margin, profit per unit, **TACoS** (ad spend ÷ all sales) and **break-even ACoS** (profit before ads ÷ sales: above it, ads lose money).
 - **Account per month**: net profit = the products' profit − account costs (subscription, storage, long-term storage, inbound and placement, removal and disposal, coupon and deal fees, adjustments, and ad spend in campaigns not mapped to a product). Ad charges Amazon takes from your balance are listed but not counted again, since the ad spend already is.
-- **Reconciliation**: **Amazon proceeds** is everything the events add to or take from your balance in the month; **Payouts** is what reached your bank. Settlements run every two weeks, so a month seldom matches to the penny; a big, lasting difference means something isn't counted.
+- **Reconciliation**: each month splits the money into **Proceeds** (orders, fees, account costs and reimbursements), **Ad charges deducted** (Sponsored Products charges Amazon took from your balance), **Card top-ups / transfers** (Amazon charging your card when the balance went negative, its £0.01 bank checks and reserves), **Payouts** (what reached your bank) and **Unpaid balance change** (what Amazon still holds at the month's end less at its start, worked out from the settlements). **Unexplained** = proceeds + ad charges + card top-ups − payouts − unpaid balance change: it should be £0.00, and anything else is something not counted. It's blank where no settlement covers the month's start or end (the current month, or before the data starts).
+- **Settlements**: every settlement checked on its own: the balance brought forward + the events in its period should equal Amazon's total. A negative total isn't paid out: it's carried into the next settlement or charged to your card, so it isn't counted as a payout.
+- **Fees without a date**: Amazon's subscription, storage, inbound, disposal and coupon fees, and its card charges for a negative balance, come with no date. The app reads Amazon a day at a time, so each lands on the day Amazon posted it; the description is Amazon's own fee type.
 - Orders Amazon fulfilled for another channel (multi-channel fulfilment, e.g. TikTok) are under **Other channels**, and get no ad spend.
 
 ## VAT
 
 The business isn't VAT registered from 21 Oct 2026. While not registered, sales count in full, and Amazon's fees and the ad spend count with their 20% VAT, since it can't be reclaimed. While registered, sales and fees count without VAT. Change it at the bottom of the page (**VAT registered** and **From**; before that date the opposite applies).
 
-The fee amounts in Amazon's events are what it takes from your balance, so they're read as VAT included. If they turn out to be net (the monthly difference against payouts would show it), switch off **Amazon's fee amounts include VAT** and 20% is added. The Ads API reports spend without VAT, so 20% is added while not registered.
+The fee amounts in Amazon's events are what it takes from your balance, so they're read as VAT included. If they turn out to be net (the settlements check would show it), switch off **Amazon's fee amounts include VAT** and 20% is added. The Ads API reports spend without VAT, so 20% is added while not registered.
 
 ## For your accountant
 

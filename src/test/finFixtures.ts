@@ -32,11 +32,17 @@ export const reimbursement = (postedDate: string) => ({
   AdjustmentType: "WAREHOUSE_DAMAGE", PostedDate: postedDate, AdjustmentAmount: gbp(4.5),
   AdjustmentItemList: [{ Quantity: "1", PerUnitAmount: gbp(4.5), TotalAmount: gbp(4.5), SellerSKU: SKU, ASIN }],
 });
-export const subscription = (postedDate: string) => ({ PostedDate: postedDate, FeeReason: "", FeeList: [{ FeeType: "Subscription", FeeAmount: gbp(-30) }] });
-export const storage = (postedDate: string) => ({ PostedDate: postedDate, FeeList: [{ FeeType: "FBAStorageFee", FeeAmount: gbp(-1.2) }] });
+/** Service fees as v0 returns them: no PostedDate (the day asked for dates them). */
+export const serviceFee = (feeType: string, amount: number, extra: Record<string, unknown> = {}) => ({ FeeReason: "", FeeList: [{ FeeType: feeType, FeeAmount: gbp(amount) }], ...extra });
+export const subscription = () => serviceFee("Subscription", -30);
+export const storage = () => serviceFee("FBAStorageFee", -1.2);
+/** A card charge for a negative balance: no PostedDate either. */
+export const debtRecovery = (amount: number) => ({ DebtRecoveryType: "DebtPayment", RecoveryAmount: gbp(amount), OverPaymentCredit: gbp(0), DebtRecoveryItemList: [], ChargeInstrumentList: [{ Description: "Visa", Tail: "4242", Amount: gbp(amount) }] });
+export const adhocDisbursement = (postedDate: string, amount: number, type = "Micro Deposit") => ({ TransactionType: type, PostedDate: postedDate, TransactionId: "TX-SECRET", TransactionAmount: gbp(amount) });
 export const adsCharge = (postedDate: string) => ({ postedDate, transactionType: "Charge", invoiceId: "INV1", baseValue: gbp(20), taxValue: gbp(4), transactionValue: gbp(24) });
 
-export const group = (id: string, start: string, end: string, transfer: string | null, amount: number) => ({
-  FinancialEventGroupId: id, ProcessingStatus: transfer ? "Closed" : "Open", FundTransferStatus: transfer ? "Succeeded" : "Unknown",
+export const group = (id: string, start: string, end: string | null, transfer: string | null, amount: number, o: { beginning?: number; transferStatus?: string } = {}) => ({
+  FinancialEventGroupId: id, ProcessingStatus: end ? "Closed" : "Open", FundTransferStatus: o.transferStatus ?? (transfer ? "Succeeded" : "Unknown"),
+  ...(o.beginning != null ? { BeginningBalance: gbp(o.beginning) } : {}),
   OriginalTotal: gbp(amount), FundTransferDate: transfer, TraceId: "TRACE-SECRET", AccountTail: "123", FinancialEventGroupStart: start, FinancialEventGroupEnd: end,
 });
