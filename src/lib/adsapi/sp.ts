@@ -7,17 +7,27 @@
  */
 import { ADS_HOST, AdsApiError, type AdsEnv } from "./client";
 
-export type SpEntity = "keywords" | "targets" | "campaigns" | "negativeKeywords" | "campaignNegativeKeywords" | "negativeTargets";
+export type SpEntity = "keywords" | "targets" | "campaigns" | "negativeKeywords" | "campaignNegativeKeywords" | "negativeTargets" | "campaignNegativeTargets";
 
-/** Each entity's path, media type (content and accept), body key, ID field and list filter. */
-export const SP: Record<SpEntity, { path: string; media: string; key: string; id: string; filter: string }> = {
-  keywords: { path: "/sp/keywords", media: "application/vnd.spKeyword.v3+json", key: "keywords", id: "keywordId", filter: "keywordIdFilter" },
-  targets: { path: "/sp/targets", media: "application/vnd.spTargetingClause.v3+json", key: "targetingClauses", id: "targetId", filter: "targetIdFilter" },
-  campaigns: { path: "/sp/campaigns", media: "application/vnd.spCampaign.v3+json", key: "campaigns", id: "campaignId", filter: "campaignIdFilter" },
-  negativeKeywords: { path: "/sp/negativeKeywords", media: "application/vnd.spNegativeKeyword.v3+json", key: "negativeKeywords", id: "keywordId", filter: "keywordIdFilter" },
-  campaignNegativeKeywords: { path: "/sp/campaignNegativeKeywords", media: "application/vnd.spCampaignNegativeKeyword.v3+json", key: "campaignNegativeKeywords", id: "keywordId", filter: "keywordIdFilter" },
-  negativeTargets: { path: "/sp/negativeTargets", media: "application/vnd.spNegativeTargetingClause.v3+json", key: "negativeTargetingClauses", id: "targetId", filter: "targetIdFilter" },
+/**
+ * Each entity's path, media type (content and accept), body key, ID field on the entity, the ID
+ * field of a multi-status success item, and the ID filter that list and delete take. Checked against
+ * Amazon's SP v3 OpenAPI model (as generated in oh0123/amazon-advertise-sdk, codegen/sponsoredproducts):
+ * e.g. DeleteSponsoredProductsNegativeKeywordsRequestContent is { negativeKeywordIdFilter: { include } },
+ * and NegativeKeywordSuccessResponseItem carries negativeKeywordId.
+ */
+export const SP: Record<SpEntity, { path: string; media: string; key: string; id: string; successId: string; filter: string }> = {
+  keywords: { path: "/sp/keywords", media: "application/vnd.spKeyword.v3+json", key: "keywords", id: "keywordId", successId: "keywordId", filter: "keywordIdFilter" },
+  targets: { path: "/sp/targets", media: "application/vnd.spTargetingClause.v3+json", key: "targetingClauses", id: "targetId", successId: "targetId", filter: "targetIdFilter" },
+  campaigns: { path: "/sp/campaigns", media: "application/vnd.spCampaign.v3+json", key: "campaigns", id: "campaignId", successId: "campaignId", filter: "campaignIdFilter" },
+  negativeKeywords: { path: "/sp/negativeKeywords", media: "application/vnd.spNegativeKeyword.v3+json", key: "negativeKeywords", id: "keywordId", successId: "negativeKeywordId", filter: "negativeKeywordIdFilter" },
+  campaignNegativeKeywords: { path: "/sp/campaignNegativeKeywords", media: "application/vnd.spCampaignNegativeKeyword.v3+json", key: "campaignNegativeKeywords", id: "keywordId", successId: "campaignNegativeKeywordId", filter: "campaignNegativeKeywordIdFilter" },
+  negativeTargets: { path: "/sp/negativeTargets", media: "application/vnd.spNegativeTargetingClause.v3+json", key: "negativeTargetingClauses", id: "targetId", successId: "targetId", filter: "negativeTargetIdFilter" },
+  campaignNegativeTargets: { path: "/sp/campaignNegativeTargets", media: "application/vnd.spCampaignNegativeTargetingClause.v3+json", key: "campaignNegativeTargetingClauses", id: "targetId", successId: "campaignNegativeTargetingClauseId", filter: "campaignNegativeTargetIdFilter" },
 };
+
+/** The body of POST {path}/delete for these IDs. */
+export const deleteBody = (entity: SpEntity, ids: string[]) => ({ [SP[entity].filter]: { include: ids } });
 
 export interface SpContext {
   env: AdsEnv; token: string; profileId: string;
@@ -72,24 +82,25 @@ async function call(ctx: SpContext, method: string, path: string, media: string,
 }
 
 /**
- * The new or changed entity's ID in a success item: the entity's own ID field, at the top or in the
- * echoed entity, else any other "…Id" that isn't a campaign's or an ad group's.
+ * The new or changed entity's ID in a success item: the item's own ID field (negativeKeywordId…),
+ * else the entity's ID field at the top or in the echoed entity, else any other "…Id" that isn't a
+ * campaign's or an ad group's.
  */
-function idIn(s: Record<string, unknown>, idField: string): string | null {
+function idIn(s: Record<string, unknown>, successId: string, idField: string): string | null {
   const nested = Object.values(s).find((v) => v && typeof v === "object" && !Array.isArray(v)) as Record<string, unknown> | undefined;
-  const direct = s[idField] ?? nested?.[idField];
+  const direct = s[successId] ?? s[idField] ?? nested?.[idField];
   if (direct != null) return String(direct);
   const other = Object.entries({ ...(nested ?? {}), ...s }).find(([k, v]) => /Id$/.test(k) && !["campaignId", "adGroupId", "portfolioId"].includes(k) && v != null);
   return other ? String(other[1]) : null;
 }
 
 /** Per-item outcomes from a write's (multi-status) body, in the order sent. */
-export function readMultiStatus(json: unknown, key: string, idField: string, count: number, status = 207): ItemResult[] {
+export function readMultiStatus(json: unknown, key: string, idField: string, count: number, status = 207, successId = idField): ItemResult[] {
   const out: ItemResult[] = Array.from({ length: count }, () => ({ ok: false as const, error: "Amazon didn't say what happened to this item", status }));
   const body = (json ?? {}) as Record<string, unknown>;
   const group = (body[key] ?? body) as { success?: { index: number; [k: string]: unknown }[]; error?: { index: number; errors?: unknown[] }[] };
   for (const s of group.success ?? []) {
-    if (s.index >= 0 && s.index < count) out[s.index] = { ok: true, id: idIn(s, idField) };
+    if (s.index >= 0 && s.index < count) out[s.index] = { ok: true, id: idIn(s, successId, idField) };
   }
   for (const e of group.error ?? []) {
     if (e.index >= 0 && e.index < count) out[e.index] = { ok: false, error: messageIn(e.errors) ?? (e.errors?.[0] as { errorType?: string } | undefined)?.errorType ?? "Amazon refused this item", status: 400 };
@@ -108,7 +119,7 @@ export async function spWrite(ctx: SpContext, entity: SpEntity, method: "PUT" | 
   for (const part of chunk(items)) {
     try {
       const r = await call(ctx, method, s.path, s.media, { [s.key]: part });
-      out.push(...readMultiStatus(r.json, s.key, s.id, part.length, r.status));
+      out.push(...readMultiStatus(r.json, s.key, s.id, part.length, r.status, s.successId));
     } catch (e) {
       if (e instanceof AdsApiError && e.status === 401) throw e;
       const status = e instanceof AdsApiError ? e.status : 0;
@@ -124,8 +135,8 @@ export async function spDelete(ctx: SpContext, entity: SpEntity, ids: string[]):
   const out: ItemResult[] = [];
   for (const part of chunk(ids)) {
     try {
-      const r = await call(ctx, "POST", `${s.path}/delete`, s.media, { [s.filter]: { include: part } });
-      out.push(...readMultiStatus(r.json, s.key, s.id, part.length, r.status));
+      const r = await call(ctx, "POST", `${s.path}/delete`, s.media, deleteBody(entity, part));
+      out.push(...readMultiStatus(r.json, s.key, s.id, part.length, r.status, s.successId));
     } catch (e) {
       if (e instanceof AdsApiError && e.status === 401) throw e;
       out.push(...part.map(() => ({ ok: false as const, error: (e as Error).message, status: e instanceof AdsApiError ? e.status : 0 })));

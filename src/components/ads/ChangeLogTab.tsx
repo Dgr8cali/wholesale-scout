@@ -16,7 +16,7 @@ interface LogRow {
   api_status: "applied" | "error"; api_error: string | null; source: string; undo_of: string | null; undone_by: string | null;
 }
 
-const ENTITY: Record<string, string> = { keywords: "Keyword", targets: "Target", campaigns: "Campaign", negativeKeywords: "Negative keyword", campaignNegativeKeywords: "Campaign negative", negativeTargets: "Negative ASIN" };
+const ENTITY: Record<string, string> = { keywords: "Keyword", targets: "Target", campaigns: "Campaign", negativeKeywords: "Negative keyword", campaignNegativeKeywords: "Campaign negative", negativeTargets: "Negative ASIN", campaignNegativeTargets: "Campaign negative ASIN" };
 const fieldName = (f: string) => (f.startsWith("placement:") ? `${f.slice(20).replace(/_/g, " ").toLowerCase()} placement` : f);
 function value(field: string, v: string | null): string {
   if (v == null) return "—";

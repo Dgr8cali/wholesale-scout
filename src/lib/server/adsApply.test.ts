@@ -282,6 +282,27 @@ describe("undo", () => {
     expect(a.writes().at(-1)).toMatchObject({ method: "POST", path: "/sp/keywords/delete", body: { keywordIdFilter: { include: ["NEW1"] } } });
   });
 
+  it("a failed undo of a created negative leaves the original undoable; the retry sends negativeKeywordIdFilter", async () => {
+    let refuse = true;
+    const a = amazon({
+      write: (c) => c.path === "/sp/negativeKeywords/delete" && refuse
+        ? json({ code: "400", details: "1 validation error detected: Value null at 'negativeKeywordIdFilter' failed to satisfy constraint: Member must not be null" }, 400)
+        : undefined,
+    });
+    await applyProposals(["p-harvest"], { f: a.f, sleep: noSleep });
+    const neg = log().find((r) => r.entity_type === "negativeKeywords")!;
+    const first = await undoChange(neg.id as string, { f: a.f, sleep: noSleep });
+    expect(first).toMatchObject({ status: "error", message: expect.stringMatching(/negativeKeywordIdFilter/) });
+    expect(log().find((r) => r.id === neg.id)!.undone_by ?? null).toBeNull(); // still undoable
+    expect(log().find((r) => r.undo_of === neg.id)).toMatchObject({ api_status: "error" });
+    refuse = false;
+    const again = await undoChange(neg.id as string, { f: a.f, sleep: noSleep });
+    expect(again.status).toBe("applied");
+    expect(a.writes().at(-1)).toMatchObject({ method: "POST", path: "/sp/negativeKeywords/delete", body: { negativeKeywordIdFilter: { include: [neg.entity_id] } } });
+    expect(a.writes().at(-1)!.headers["Content-Type"]).toBe("application/vnd.spNegativeKeyword.v3+json");
+    expect(log().find((r) => r.id === neg.id)!.undone_by).toBe(again.row!.id);
+  });
+
   it("needs the kill switch on", async () => {
     const a = amazon();
     await applyProposals(["p-bid"], { f: a.f, sleep: noSleep });
