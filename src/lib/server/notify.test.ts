@@ -141,6 +141,6 @@ describe("Send test email", () => {
     expect(o).toMatchObject({ configured: true, mailer: "smtp", port: 465, recipients: 1, fromSet: false });
     expect(JSON.stringify(o)).not.toMatch(/s3cret|alerts@example|me@example|mail\.example/);
     expect(o.kinds.find((k) => k.id === "hijacker")?.planned).toBe(false);
-    expect(o.kinds.find((k) => k.id === "listing")?.planned).toBe(true);
+    expect(o.kinds.find((k) => k.id === "listing")?.planned).toBe(false);
   });
 });

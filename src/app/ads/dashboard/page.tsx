@@ -29,6 +29,7 @@ import { KeywordBankPanel } from "@/components/ads/KeywordBank";
 import { ListingKeywordsPanel } from "@/components/ads/ListingKeywordsPanel";
 import { ReviewsPanel } from "@/components/ads/ReviewsPanel";
 import { ListingWatchPanel, WatchSettingsForm } from "@/components/ads/ListingWatchPanel";
+import { ListingGuardPanel } from "@/components/ads/ListingGuardPanel";
 import { TextButton } from "@/components/ui/text-button";
 import { ChipToggle } from "@/components/ui/chip-toggle";
 import { ListButton } from "@/components/ui/list-button";
@@ -172,7 +173,7 @@ function Dashboard({ d, load }: { d: Dash; load: () => void }) {
       {unlisted && (
         <div className="panel space-y-3 p-4">
           <p className="text-sm text-muted-foreground"><span className="num">{pick}</span> has no ads data yet: no imported campaign and no launch plan. <TextButton onClick={() => setPick("")}>Show all products</TextButton></p>
-          {/^[A-Z0-9]{10}$/.test(pick) && <ListingWatchPanel asin={pick} withSettings />}
+          {/^[A-Z0-9]{10}$/.test(pick) && <><ListingWatchPanel asin={pick} withSettings /><ListingGuardPanel asin={pick} /></>}
         </div>
       )}
       {!products.length && <p className="panel p-4 text-sm text-muted-foreground">No campaign is linked to a product yet: assign one below. Then see <Link className="link" href="/help/ads-playbook">Ads: the playbook</Link> for the weekly loop.</p>}
@@ -183,6 +184,7 @@ function Dashboard({ d, load }: { d: Dash; load: () => void }) {
           {a.insights && <ListingHealth h={a.insights.health} />}
           <ExplainPanel asin={a.asin} />
           <ListingWatchPanel asin={a.asin} />
+          <ListingGuardPanel asin={a.asin} />
           <ReviewsPanel asin={a.asin} />
           <ListingKeywordsPanel asin={a.asin} />
           <KeywordBankPanel asin={a.asin} />

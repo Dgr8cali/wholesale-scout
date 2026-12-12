@@ -3,8 +3,10 @@
  * snapshot, and deciding which alerts a new snapshot raises or closes. No I/O here.
  */
 
+import { ALERT_TITLE, CONDITION_KINDS, type AlertKind } from "./kinds";
+export { ALERT_TITLE, type AlertKind };
+
 export type ProductType = "own_brand" | "wholesale";
-export type AlertKind = "hijacker" | "hijacker_gone" | "buybox_lost" | "buybox_regained" | "undercut" | "no_buy_box";
 
 /** One New-condition offer on the listing. landed = item price + shipping, GBP. */
 export interface Offer { sellerId: string; fba: boolean; landed: number | null; buyBox: boolean; me: boolean }
@@ -24,6 +26,13 @@ export interface Snapshot {
 }
 
 export const DEFAULT_UNDERCUT_PCT = 5;
+/** Wholesale: alert when your Buy Box share over 24 h is below this (%). */
+export const DEFAULT_SHARE_MIN_PCT = 30;
+/** Wholesale: alert when the 24 h share is this many points below the 7 days before. */
+export const DEFAULT_SHARE_DROP_PTS = 25;
+/** Checks with your offer needed before a share counts: 24 h and the 7 days before it. */
+export const MIN_CHECKS_24H = 6;
+export const MIN_CHECKS_PREV = 24;
 /** Checks in a row the Buy Box must be lost (or a seller gone) before it counts: a blip isn't an alert. */
 export const CHECKS_IN_A_ROW = 2;
 
@@ -86,9 +95,14 @@ const lostBox = (s: Snapshot | null) => !!s && s.offers.some((o) => o.me) && !!s
  * What a new check means. present: the other sellers recorded as on the listing; open: unresolved
  * alerts (dismissed ones too, so a dismissed alert isn't raised again while it lasts).
  */
+export interface Share { share: number | null; checks: number }
+export interface Shares { last24h: Share; prev7d: Share }
+
 export function evaluate(x: {
   type: ProductType; undercutPct: number | null; current: Snapshot; previous: Snapshot | null;
   present: string[]; open: OpenAlert[];
+  /** Wholesale: the Buy Box share over the last 24 h (this check included) and the 7 days before. */
+  shares?: Shares; shareMinPct?: number | null; shareDropPts?: number | null;
 }): Evaluation {
   const { current: cur, previous: prev } = x;
   const out: Evaluation = { joined: [], left: [], alerts: [], resolve: [] };
@@ -119,10 +133,14 @@ export function evaluate(x: {
     out.alerts.push({ kind: "hijacker_gone", sellerId: id, price: null, fba: null, detail: `Seller ${id} is no longer on the listing (gone for ${CHECKS_IN_A_ROW} checks in a row).` });
   }
 
-  // Buy Box: lost for two checks in a row while you have an offer; back when you win it again.
+  // Own brand: the Buy Box lost for two checks in a row while you have an offer; back when you win it again.
+  // Wholesale listings are shared and the Buy Box rotates, so they're judged on the share instead.
   const winner = cur.offers.find((o) => o.buyBox) ?? null;
   const lost = openOf("buybox_lost");
-  if (lostBox(cur) && lostBox(prev) && !lost && winner) {
+  if (x.type === "wholesale") {
+    if (lost) out.resolve.push(lost.id);
+    shareRules(x, winner, openOf, out);
+  } else if (lostBox(cur) && lostBox(prev) && !lost && winner) {
     out.alerts.push({
       kind: "buybox_lost", sellerId: winner.sellerId, price: winner.landed, fba: winner.fba,
       detail: `You've lost the Buy Box (${CHECKS_IN_A_ROW} checks in a row). Seller ${winner.sellerId} has it at ${gbp(winner.landed)} (${how(winner.fba)}); yours is ${gbp(cur.myPrice)}.`,
@@ -154,6 +172,34 @@ export function evaluate(x: {
   return out;
 }
 
+const pctTxt = (v: number) => `${Math.round(v * 100)}%`;
+
+/** Wholesale: share over 24 h below the minimum; share down by more than Y points on the 7 days before. */
+function shareRules(
+  x: { shares?: Shares; shareMinPct?: number | null; shareDropPts?: number | null; current: Snapshot },
+  winner: Offer | null, openOf: (kind: AlertKind) => OpenAlert | undefined, out: Evaluation,
+) {
+  const s24 = x.shares?.last24h, prev = x.shares?.prev7d;
+  const min = (x.shareMinPct ?? DEFAULT_SHARE_MIN_PCT) / 100;
+  const drop = (x.shareDropPts ?? DEFAULT_SHARE_DROP_PTS) / 100;
+  const who = winner ? (winner.me ? "You have it now" : `Seller ${winner.sellerId} has it now at ${gbp(winner.landed)} (${how(winner.fba)})`) : "Nobody has it now";
+  const enough24 = !!s24 && s24.share != null && s24.checks >= MIN_CHECKS_24H;
+  const low = enough24 && s24!.share! < min;
+  const openLow = openOf("share_low");
+  if (low && !openLow) {
+    out.alerts.push({ kind: "share_low", sellerId: winner && !winner.me ? winner.sellerId : null, price: winner?.landed ?? null, fba: winner?.fba ?? null,
+      detail: `Your Buy Box share over the last 24 hours is ${pctTxt(s24!.share!)} (${s24!.checks} checks), below ${pctTxt(min)}. ${who}; yours is ${gbp(x.current.myPrice)}.` });
+  } else if (openLow && enough24 && !low) out.resolve.push(openLow.id);
+
+  const enoughPrev = !!prev && prev.share != null && prev.checks >= MIN_CHECKS_PREV;
+  const dropped = enough24 && enoughPrev && prev!.share! - s24!.share! > drop;
+  const openDrop = openOf("share_drop");
+  if (dropped && !openDrop) {
+    out.alerts.push({ kind: "share_drop", sellerId: winner && !winner.me ? winner.sellerId : null, price: winner?.landed ?? null, fba: winner?.fba ?? null,
+      detail: `Your Buy Box share fell to ${pctTxt(s24!.share!)} over the last 24 hours from ${pctTxt(prev!.share!)} over the 7 days before (down ${Math.round((prev!.share! - s24!.share!) * 100)} points; alert at more than ${Math.round(drop * 100)}). ${who}.` });
+  } else if (openDrop && enough24 && enoughPrev && !dropped) out.resolve.push(openDrop.id);
+}
+
 /** Share of checks (with your offer on the listing) where you had the Buy Box. */
 export function buyBoxShare(snaps: Pick<Snapshot, "offers">[]): { share: number | null; checks: number } {
   const withMe = snaps.filter((s) => s.offers.some((o) => o.me));
@@ -161,13 +207,5 @@ export function buyBoxShare(snaps: Pick<Snapshot, "offers">[]): { share: number 
   return { share: withMe.filter((s) => s.offers.some((o) => o.me && o.buyBox)).length / withMe.length, checks: withMe.length };
 }
 
-export const ALERT_TITLE: Record<AlertKind, string> = {
-  hijacker: "Possible hijacker",
-  hijacker_gone: "Seller gone",
-  buybox_lost: "Buy Box lost",
-  buybox_regained: "Buy Box back",
-  undercut: "Undercut by a competitor",
-  no_buy_box: "No Buy Box",
-};
-/** Kinds that stay open until the condition ends (the others are follow-ups, closed when raised). */
-export const OPEN_KINDS: AlertKind[] = ["hijacker", "buybox_lost", "undercut", "no_buy_box"];
+/** Kinds that stay open until the condition ends. */
+export const OPEN_KINDS: AlertKind[] = CONDITION_KINDS;

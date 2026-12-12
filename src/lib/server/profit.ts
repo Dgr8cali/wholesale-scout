@@ -184,7 +184,7 @@ type EventRow = { posted_at: string; kind: EventIn["kind"]; description: string;
 const n = (v: unknown) => Number(v ?? 0) || 0;
 
 /** SKU → ASIN, from the inventory sync, stock items and the advertised products. */
-async function skuAsins(): Promise<Map<string, string>> {
+export async function skuAsins(): Promise<Map<string, string>> {
   const out = new Map<string, string>();
   const read = async (table: string) => {
     const r = await db().from(table).select("sku, asin");
@@ -195,7 +195,7 @@ async function skuAsins(): Promise<Map<string, string>> {
 }
 
 /** Landed cost a unit per ASIN: the Ads product's, else the stock item's unit + packaging cost; null when neither is set. */
-async function landedCosts(): Promise<{ landed: Map<string, number | null>; titles: Map<string, string | null> }> {
+export async function landedCosts(): Promise<{ landed: Map<string, number | null>; titles: Map<string, string | null> }> {
   const landed = new Map<string, number | null>(), titles = new Map<string, string | null>();
   const prods = await db().from("ads_products").select("asin, title, landed_cost");
   for (const p of ((prods.data ?? []) as { asin: string; title: string | null; landed_cost: number | null }[])) { landed.set(p.asin, p.landed_cost == null ? null : Number(p.landed_cost)); titles.set(p.asin, p.title); }

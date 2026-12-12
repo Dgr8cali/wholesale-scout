@@ -1,5 +1,6 @@
 import { preferApi } from "../ads/source";
 import "server-only";
+import { ALERT_TITLE } from "../listingWatch/kinds";
 import { brandsToChase, type BrandSummary } from "../brandMap";
 import { getKeepa } from "../keepa/client";
 import { withAdsDefaults } from "../pl/adsDefaults";
@@ -201,19 +202,30 @@ export function buildSteps(f: TodayFacts, now: Date): NextStep[] {
       fingerprint: a.id,
     });
   }
-  const LISTING_TITLE: Record<string, string> = { hijacker: "Possible hijacker", buybox_lost: "Buy Box lost", undercut: "Undercut by a competitor", no_buy_box: "No Buy Box" };
+  const LISTING_TITLE: Record<string, string> = ALERT_TITLE;
   const LISTING_DO: Record<string, string> = {
     hijacker: "Test-buy from them, report it in Brand Registry (Report a violation) and keep the evidence. Don't contact the seller.",
     buybox_lost: "Check your price, stock and the winner's offer.",
     undercut: "Decide whether to match the price or hold.",
     no_buy_box: "Check the price against Amazon's reference prices and the listing's health in Seller Central.",
+    share_low: "Compare your price with the Buy Box price and the profit at that price before matching.",
+    share_drop: "See who's winning it now and whether matching their price still pays.",
+    listing_issue: "Fix the errors in Seller Central (Manage inventory → the listing's issues).",
+    listing_suppressed: "Open the listing in Seller Central to see why it can't be bought.",
+    listing_price_missing: "Set a price on the offer in Seller Central.",
+    listing_status: "Check the listing in Seller Central.",
+    listing_title: "Check the change is right; if it isn't yours, raise it with Brand Registry or Seller Support.",
+    listing_brand: "Check the change is right; if it isn't yours, raise it with Brand Registry or Seller Support.",
+    listing_image: "Check the new main image; if it isn't yours, raise it with Brand Registry or Seller Support.",
+    listing_bullets: "Check the change is right; if it isn't yours, raise it with Brand Registry or Seller Support.",
+    listing_category: "A new category can change fees and search placement: check it's right.",
   };
   for (const a of f.ads.listingAlerts ?? []) {
     out.push({
-      id: `ads:listing-alert:${a.id}`, workspace: "Ads", priority: a.kind === "hijacker" || a.kind === "buybox_lost" ? 0 : 1, minutes: 10, since: a.createdAt,
+      id: `ads:listing-alert:${a.id}`, workspace: "Ads", priority: ["hijacker", "buybox_lost", "listing_suppressed", "listing_issue"].includes(a.kind) ? 0 : 1, minutes: 10, since: a.createdAt,
       title: `${LISTING_TITLE[a.kind] ?? a.kind} on ${shortName(a.title, a.asin)}`,
       why: `${a.detail} ${LISTING_DO[a.kind] ?? ""}`.trim(),
-      cta: { label: "Open Listing watch", href: `/ads/dashboard?asin=${a.asin}` },
+      cta: { label: a.kind.startsWith("listing_") ? "Open Listing guard" : "Open Listing watch", href: `/ads/dashboard?asin=${a.asin}` },
       fingerprint: a.id,
     });
   }

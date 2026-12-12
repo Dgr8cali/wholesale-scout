@@ -12,7 +12,7 @@ import { SpApiClient } from "../spapi/client";
 import type { SpApiConfig } from "../spapi/types";
 import { __setDbForTests } from "./db";
 import { FakeDb } from "./fakeDb";
-import { advanceListingWatch, listingWatch, openListingAlerts, saveWatchSettings } from "./listingWatch";
+import { activeAsins, advanceListingWatch, listingsOverview, listingWatch, openListingAlerts, saveWatchSettings } from "./listingWatch";
 
 const ME = "MYSELLER";
 const OWN = "B0OWNBRAND", WH = "B0WHOLESAL";
@@ -90,20 +90,20 @@ describe("the hourly listing watch", () => {
     expect(h.text).toContain("brandregistry.amazon.co.uk");
     expect(h.text).toContain(`/ads/dashboard?asin=${OWN}`);
 
-    // 3. The hijacker's gone once (a blip?); you lose the Buy Box once.
+    // 3. The hijacker's gone once (a blip?); the shared listing's Buy Box goes to the competitor.
     next = { items: { [OWN]: [offer(ME, 20, { bb: true })], [WH]: [offer(ME, 10), offer("COMP", 9, { bb: true })] } };
     expect(await tick(120)).toMatchObject({ alerts: 0 });
 
-    // 4. Gone again: follow-up. Buy Box lost a second check: alert.
-    expect(await tick(180)).toMatchObject({ alerts: 2 });
-    expect(alerts().slice(2).map((a) => [a.kind, a.seller_id])).toEqual([["hijacker_gone", "HIJ"], ["buybox_lost", "COMP"]]);
+    // 4. Gone again: follow-up. Wholesale has no 2-check Buy Box alert (too few checks for a share yet).
+    expect(await tick(180)).toMatchObject({ alerts: 1 });
+    expect(alerts().slice(2).map((a) => [a.kind, a.seller_id])).toEqual([["hijacker_gone", "HIJ"]]);
     expect(alerts()[0].resolved_at).toBeTruthy(); // the hijacker alert is closed
 
     // 5. Buy Box back on the wholesale one; the own-brand listing's Buy Box is suppressed.
     next = { items: { [OWN]: [offer(ME, 20), offer("NEW2", 25)], [WH]: [offer(ME, 10, { bb: true }), offer("COMP", 9.9)] } };
     await tick(240);
-    const kinds = alerts().slice(4).map((a) => a.kind).sort();
-    expect(kinds).toEqual(["buybox_regained", "hijacker", "no_buy_box"]);
+    const kinds = alerts().slice(3).map((a) => a.kind).sort();
+    expect(kinds).toEqual(["hijacker", "no_buy_box"]);
     expect((await openListingAlerts()).map((a) => a.kind).sort()).toEqual(["hijacker", "no_buy_box"]); // undercut ended at 1% below
 
     const w = await listingWatch(WH, at(241));
@@ -148,5 +148,46 @@ describe("the hourly listing watch", () => {
   it("does nothing without SPAPI_SELLER_ID", async () => {
     const sp = new SpApiClient({ ...CFG, sellerId: null }, (async () => json({})) as unknown as typeof fetch);
     expect(await advanceListingWatch({ now: T0, sp })).toMatchObject({ state: "not configured" });
+  });
+});
+
+describe("wholesale listings", () => {
+  const sale = (sku: string, daysAgo: number, qty: number, principal: number, referral: number, fba: number) =>
+    ({ id: `${sku}-${daysAgo}`, kind: "sale", order_id: `O-${sku}-${daysAgo}`, posted_at: new Date(T0.getTime() - daysAgo * 86_400_000).toISOString(), sku, quantity: qty, principal, shipping: 0, referral, fba_fee: fba, other_fees: 0 });
+
+  it("watches an ASIN with no FBA stock that sold in the last 30 days", async () => {
+    db.tables.fin_order_lines = [sale("S3", 12, 1, 9, -1.35, -2.5)];
+    expect(await activeAsins(T0)).toEqual(["B0NOSTOCK1", OWN, WH].sort());
+    db.tables.fin_order_lines = [sale("S3", 40, 1, 9, -1.35, -2.5)];
+    expect(await activeAsins(T0)).not.toContain("B0NOSTOCK1");
+  });
+
+  it("a shared listing's 24 h share below 30% is an alert once there are 6 checks", async () => {
+    const lostWh = { [OWN]: [offer(ME, 20, { bb: true })], [WH]: [offer(ME, 10), offer("COMP", 9.6, { bb: true })] };
+    for (let h = 0; h < 5; h++) {
+      next = { items: lostWh };
+      await tick(h * 60);
+    }
+    expect(alerts()).toEqual([]);
+    next = { items: lostWh };
+    await tick(300);
+    expect(alerts().map((a) => [a.asin, a.kind, a.seller_id])).toEqual([[WH, "share_low", "COMP"]]);
+    expect(notified.calls.at(-1)).toMatchObject({ kind: "hijacker", dedupeKey: `listing:${WH}:share_low` });
+  });
+
+  it("shows the price to match and the profit a unit there, from your own sales' fees and landed cost", async () => {
+    db.tables.fin_order_lines = [sale("S2", 5, 10, 100, -15, -25)]; // 15% referral, £2.50 FBA a unit
+    db.tables.stock_items = [{ id: "i1", sku: "S2", asin: WH, name: "Tetra thing", unit_cost: 4, packaging_cost: 0.5 }];
+    next = { items: { [OWN]: [offer(ME, 20, { bb: true })], [WH]: [offer(ME, 10), offer("COMP", 9, { bb: true })] } };
+    await tick(0);
+    const w = await listingWatch(WH, at(1));
+    expect(w.economics).toMatchObject({ matchPrice: 9, matchOf: "buy box", myPrice: 10, profitAtMatch: 0.65, profitAtMine: 1.5, landed: 4.5, needs: [] });
+    expect(w.economics!.fees).toMatchObject({ referralRate: 0.15, fbaPerUnit: 2.5, units: 10 });
+
+    const o = await listingsOverview(at(1));
+    const row = o.rows.find((r) => r.asin === WH)!;
+    expect(row).toMatchObject({ type: "wholesale", myPrice: 10, lowestPrice: 9, buyBox: { owner: "other", sellerId: "COMP", price: 9 }, offers: 2, fbaStock: 12 });
+    expect(row.economics?.profitAtMatch).toBe(0.65);
+    expect(o.rows.find((r) => r.asin === OWN)).toMatchObject({ type: "own_brand", buyBox: { owner: "me" }, needsAttention: false, economics: null });
   });
 });

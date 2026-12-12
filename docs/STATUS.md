@@ -1,7 +1,7 @@
 # Wholesale Scout: status
 
 Read this first in a new session. Keep it current: every commit that changes a feature updates
-it (what's built, the backlog, the rough edges). Last updated: 21 Dec 2026 (hijacker and Buy Box alerts; Resend is the active mailer).
+it (what's built, the backlog, the rough edges). Last updated: 22 Dec 2026 (Listing guard; Ads → Listings; wholesale Buy Box share alerts and match price).
 
 Wholesale Scout is a single-user Amazon UK seller's workbench: Next.js 16 (App Router, `proxy.ts`
 sign-in gate: passkeys, email links, extension tokens), self-hosted Supabase (Postgres, RLS on, service-role access from the server only),
@@ -676,6 +676,33 @@ adsApply `emailRun`, reviewTracker `emailAlerts` (marks `emailed_at` when sent o
 Resend), `ALERT_EMAIL_TO`; a test email from Settings → Notifications reached the Gmail inbox. The `SMTP_*` settings were removed from
 the server: Netcup blocks outbound mail ports (from the host, `mail.dgr8cali.co.uk` timed out on 465 and 587 on 20 Dec), and Resend
 sends over HTTPS. The SMTP path stays in the code and would be preferred again if `SMTP_HOST/USER/PASS` were set.
+
+## Listing guard and Ads → Listings (22 Dec 2026)
+
+**Listing watch for wholesale** (shared listings): the 2-check Buy Box lost rule now applies to own brand only (an open wholesale one is
+closed quietly). Wholesale instead gets **share_low** (24 h Buy Box share below `listing_watch_products.share_min_pct`, default 30; needs 6
+checks with my offer) and **share_drop** (24 h share more than `share_drop_pts`, default 25, below the 7 days before it, now−8d to now−24h;
+needs 24 checks), both closed quietly when they end; undercut and no Buy Box unchanged. Shares are checks with the Buy Box ÷ checks with
+my offer (`sharesOf`). Active ASINs now also include any with a sale (`fin_order_lines` kind sale) in the last 30 days, SKU→ASIN via
+`profit.skuAsins`, so a sold-out wholesale product stays watched. **Match price** (`matchEconomics`): the Buy Box landed price when someone
+else holds it, else the lowest other offer; profit per unit there and at my price = `saleValue(P) − feeCost(referralRate·P + FBA + other)
+− landed`, fees per unit from sales in the last 90 days, landed cost from `profit.landedCosts`. Shown under Listing watch, labelled not
+repriced. **Ads → Listings** (`src/app/ads/listings`, `GET /api/listing-watch` without asin → `listingsOverview`): every watched ASIN
+with type, my price, lowest, Buy Box owner, share 24 h / 7 d, offers, FBA stock, last check, open alerts; filter by type and Needs
+attention; rows open `/ads/dashboard?asin=`.
+
+**Listing guard** (`src/lib/listingWatch/guard.ts` pure: `parseGuard`, `suppressedOf`, `evaluateGuard`; `src/lib/server/listingGuard.ts`):
+the watchdog's `advanceListingGuard` runs once a day from 07:30 UK over every ASIN with a SKU plus the active ones, 8 a tick, reading
+`SpApiClient.listingsItem(sku)` (getListingsItem 2021-08-01: summaries, attributes, issues, offers) and `catalogItem(asin)` (2022-04-01:
+summaries, attributes, images, classifications), both read-only. A snapshot per read in `listing_guard_snapshots` (kept 180 days; a
+failed read stores `error`), state in `listing_guard_state`. Alerts (same `listing_alerts` table, new columns `before_value`,
+`after_value`, `not_by_me`, `alert_key`): listing_issue (ERROR-severity issues, keyed by codes), listing_suppressed (enforcement
+suppression or not BUYABLE), listing_price_missing: open while true; listing_status, listing_title / brand / image / bullets /
+category: changes vs the previous read with before and after, open until dismissed. **"Changed, not by you"**: Amazon doesn't expose
+who edited; a content change while my listing's `lastUpdatedDate` is unchanged is flagged `not_by_me` (own-brand emails lead with it).
+Emails: `notify("listing")` (Listing alerts, now real, instant by default), dedupe `guard:<asin>:<kind>` 6 h. UI: `ListingGuardPanel`
+on each product (image, title, bullets, issues, changes, Check now). `GET /api/listing-guard?asin=`, `POST {action:"check", asin}`.
+Migration `20261222000100_listing_guard.sql`. Help: `listing-guard`, `listing-watch`. No listing editing and no repricing (backlog).
 
 ## Listing watch: hijacker and Buy Box alerts (21 Dec 2026)
 

@@ -6,7 +6,11 @@ import "server-only";
  * (kind "hijacker": at most one email per product and alert type every 6 hours; the app lists all).
  * Active: FBA stock now, or ad impressions or spend in the last 30 days.
  */
-import { ALERT_TITLE, buyBoxShare, DEFAULT_UNDERCUT_PCT, evaluate, OPEN_KINDS, parseOffers, storefront, type AlertKind, type NewAlert, type Offer, type OpenAlert, type ProductType, type RawPayload, type Snapshot } from "../listingWatch/watch";
+import { ALERT_TITLE, buyBoxShare, DEFAULT_SHARE_DROP_PTS, DEFAULT_SHARE_MIN_PCT, DEFAULT_UNDERCUT_PCT, evaluate, parseOffers, storefront, type AlertKind, type NewAlert, type Offer, type OpenAlert, type ProductType, type RawPayload, type Shares, type Snapshot } from "../listingWatch/watch";
+import { FOLLOW_UP_KINDS } from "../listingWatch/kinds";
+import { feeCost, saleValue } from "../profit/calc";
+import { ukDate } from "../adsapi/reports";
+import { landedCosts, profitSettings, skuAsins } from "./profit";
 import { getSpApi, isSpTokenRejected, SpApiError, type SpApiClient } from "../spapi/client";
 import { db, must, selectAll } from "./db";
 import { appUrl, escapeHtml } from "./email";
@@ -32,15 +36,19 @@ const patchState = async (p: Partial<State>) => {
   must(await db().from("listing_watch_state").upsert({ id: 1, ...p, updated_at: iso(new Date()) }, { onConflict: "id" }), "listing watch state");
 };
 
-/** ASINs with FBA stock, or ad impressions or spend in the last 30 days. */
+/** ASINs with FBA stock, ad impressions or spend in the last 30 days, or sales in the last 30 days (Finances). */
 export async function activeAsins(now = new Date()): Promise<string[]> {
   const since = new Date(now.getTime() - 30 * DAY).toISOString().slice(0, 10);
+  const sold = await db().from("fin_order_lines").select("sku").eq("kind", "sale").gte("posted_at", iso(new Date(now.getTime() - 30 * DAY)));
+  const soldSkus = [...new Set(((sold.error ? [] : sold.data ?? []) as { sku: string | null }[]).map((x) => x.sku).filter((x): x is string => !!x))];
+  const skuMap = soldSkus.length ? await skuAsins() : new Map<string, string>();
   const [inv, days, camps] = await Promise.all([
     selectAll<{ sku: string; asin: string; total: number | null; fulfillable: number | null; inbound: number | null }>("amazon_inventory", "sku, asin, total, fulfillable, inbound", ["sku"]),
     selectAll<{ campaign: string; date: string; impressions: number | null; cost: number | null }>("ads_campaign_daily", "campaign, date, impressions, cost", ["campaign", "date"], (q) => q.gte("date", since)),
     selectAll<{ id: string; asin: string | null }>("ads_campaigns", "id, asin", ["id"]),
   ]);
   const out = new Set<string>();
+  for (const sku of soldSkus) { const a = skuMap.get(sku); if (a) out.add(a); }
   for (const r of inv) if ((r.total ?? 0) > 0 || (r.fulfillable ?? 0) > 0 || (r.inbound ?? 0) > 0) out.add(r.asin);
   const asinOf = new Map(camps.map((c) => [c.id, c.asin]));
   for (const d of days) {
@@ -50,17 +58,21 @@ export async function activeAsins(now = new Date()): Promise<string[]> {
   return [...out].filter((a) => /^[A-Z0-9]{10}$/.test(a)).sort();
 }
 
-export interface WatchSettings { asin: string; type: ProductType; typeSource: "set" | "launch plan" | "Brand Registry" | "default"; undercutPct: number; undercutSet: boolean }
+export interface WatchSettings {
+  asin: string; type: ProductType; typeSource: "set" | "launch plan" | "Brand Registry" | "default"; undercutPct: number; undercutSet: boolean;
+  /** Wholesale Buy Box share: alert below this % over 24 h, or down more than these points on the 7 days before. */
+  shareMinPct: number; shareMinSet: boolean; shareDropPts: number; shareDropSet: boolean;
+}
 
 /** Own brand or wholesale, per ASIN: as set, else own brand with a launch plan or Brand Analytics (Brand Registry) data, else wholesale. */
 export async function watchSettings(asins: string[]): Promise<Map<string, WatchSettings>> {
   const d = db();
   const [set, plans, sqp] = await Promise.all([
-    d.from("listing_watch_products").select("asin, product_type, undercut_pct").in("asin", asins),
+    d.from("listing_watch_products").select("*").in("asin", asins),
     d.from("ads_launch_plans").select("asin").in("asin", asins),
     d.from("kw_reports").select("asin, rows").eq("kind", "sqp").eq("status", "DONE").in("asin", asins),
   ]);
-  const rows = new Map(((set.error ? [] : set.data) as { asin: string; product_type: ProductType | null; undercut_pct: number | null }[]).map((r) => [r.asin, r]));
+  const rows = new Map(((set.error ? [] : set.data) as { asin: string; product_type: ProductType | null; undercut_pct: number | null; share_min_pct?: number | null; share_drop_pts?: number | null }[]).map((r) => [r.asin, r]));
   const planned = new Set(((plans.error ? [] : plans.data) as { asin: string }[]).map((r) => r.asin));
   const branded = new Set(((sqp.error ? [] : sqp.data) as { asin: string; rows: number | null }[]).filter((r) => (r.rows ?? 0) > 0).map((r) => r.asin));
   return new Map(asins.map((asin) => {
@@ -68,11 +80,16 @@ export async function watchSettings(asins: string[]): Promise<Map<string, WatchS
     const typeSource: WatchSettings["typeSource"] = r?.product_type ? "set" : planned.has(asin) ? "launch plan" : branded.has(asin) ? "Brand Registry" : "default";
     const type: ProductType = r?.product_type ?? (typeSource === "default" ? "wholesale" : "own_brand");
     const pct = r?.undercut_pct != null ? Number(r.undercut_pct) : null;
-    return [asin, { asin, type, typeSource, undercutPct: pct ?? DEFAULT_UNDERCUT_PCT, undercutSet: pct != null }];
+    const min = r?.share_min_pct != null ? Number(r.share_min_pct) : null;
+    const drop = r?.share_drop_pts != null ? Number(r.share_drop_pts) : null;
+    return [asin, {
+      asin, type, typeSource, undercutPct: pct ?? DEFAULT_UNDERCUT_PCT, undercutSet: pct != null,
+      shareMinPct: min ?? DEFAULT_SHARE_MIN_PCT, shareMinSet: min != null, shareDropPts: drop ?? DEFAULT_SHARE_DROP_PTS, shareDropSet: drop != null,
+    }];
   }));
 }
 
-export async function saveWatchSettings(asin: string, x: { type?: unknown; undercutPct?: unknown }) {
+export async function saveWatchSettings(asin: string, x: { type?: unknown; undercutPct?: unknown; shareMinPct?: unknown; shareDropPts?: unknown }) {
   if (!/^[A-Z0-9]{10}$/.test(asin)) throw new Error("An ASIN is 10 letters and digits");
   const row: Record<string, unknown> = { asin, updated_at: iso(new Date()) };
   if (x.type !== undefined) {
@@ -84,12 +101,29 @@ export async function saveWatchSettings(asin: string, x: { type?: unknown; under
     if (v != null && !(v > 0 && v < 100)) throw new Error("Undercut alert: between 0 and 100%");
     row.undercut_pct = v;
   }
+  if (x.shareMinPct !== undefined) {
+    const v = x.shareMinPct === null || x.shareMinPct === "" ? null : Number(x.shareMinPct);
+    if (v != null && !(v >= 0 && v <= 100)) throw new Error("Buy Box share alert: between 0 and 100%");
+    row.share_min_pct = v;
+  }
+  if (x.shareDropPts !== undefined) {
+    const v = x.shareDropPts === null || x.shareDropPts === "" ? null : Number(x.shareDropPts);
+    if (v != null && !(v > 0 && v <= 100)) throw new Error("Buy Box share drop: between 1 and 100 points");
+    row.share_drop_pts = v;
+  }
   must(await db().from("listing_watch_products").upsert(row, { onConflict: "asin" }), "listing watch settings");
 }
 
-const titles = async (asins: string[]) => {
+/** Product names: the Ads product's, else the catalog title the Listing guard last read. */
+export const titles = async (asins: string[]) => {
   const r = await db().from("ads_products").select("asin, title").in("asin", asins);
-  return new Map(((r.error ? [] : r.data) as { asin: string; title: string | null }[]).map((p) => [p.asin, p.title]));
+  const out = new Map(((r.error ? [] : r.data) as { asin: string; title: string | null }[]).map((p) => [p.asin, p.title]));
+  const missing = asins.filter((a) => !out.get(a));
+  if (missing.length) {
+    const g = await db().from("listing_guard_snapshots").select("asin, title, checked_at").in("asin", missing).order("checked_at", { ascending: false });
+    for (const x of ((g.error ? [] : g.data ?? []) as { asin: string; title: string | null }[])) if (!out.get(x.asin) && x.title) out.set(x.asin, x.title);
+  }
+  return out;
 };
 const nameOf = (asin: string, title: string | null | undefined) => (title ? `${title.slice(0, 50)}${title.length > 50 ? "…" : ""} (${asin})` : asin);
 
@@ -99,6 +133,16 @@ const toSnap = (r: SnapRow): Snapshot => ({
   buyBoxPrice: r.buy_box_price == null ? null : Number(r.buy_box_price), noBuyBox: r.no_buy_box,
   myPrice: r.my_price == null ? null : Number(r.my_price), lowestOtherPrice: r.lowest_other_price == null ? null : Number(r.lowest_other_price),
 });
+
+/** Buy Box share over the last 24 h, and over the 7 days before that. */
+export function sharesOf(rows: { checked_at: string; offers: Offer[] }[], now: Date): Shares {
+  const t = now.getTime();
+  const at = (r: { checked_at: string }) => t - Date.parse(r.checked_at);
+  return {
+    last24h: buyBoxShare(rows.filter((r) => at(r) < DAY).map((r) => ({ offers: r.offers ?? [] }))),
+    prev7d: buyBoxShare(rows.filter((r) => at(r) >= DAY && at(r) < 8 * DAY).map((r) => ({ offers: r.offers ?? [] }))),
+  };
+}
 
 /** The emails' checklist for a possible hijacker on your own brand. Nothing is sent to the seller. */
 export const HIJACK_CHECKLIST = [
@@ -121,15 +165,20 @@ function alertEmail(asin: string, title: string | null, a: NewAlert) {
 /** Store one check of one ASIN and act on it: sellers, alerts, emails. */
 export async function recordCheck(asin: string, snap: Snapshot, s: WatchSettings, title: string | null, now: Date): Promise<NewAlert[]> {
   const d = db();
-  const [prevRes, sellersRes, openRes] = await Promise.all([
+  const [prevRes, sellersRes, openRes, weekRes] = await Promise.all([
     d.from("listing_offer_snapshots").select("*").eq("asin", asin).order("checked_at", { ascending: false }).limit(1),
     d.from("listing_sellers").select("seller_id, first_seen").eq("asin", asin).eq("present", true),
     d.from("listing_alerts").select("id, kind, seller_id").eq("asin", asin).is("resolved_at", null),
+    s.type === "wholesale" ? d.from("listing_offer_snapshots").select("checked_at, offers").eq("asin", asin).gte("checked_at", iso(new Date(now.getTime() - 8 * DAY))) : Promise.resolve({ data: [], error: null }),
   ]);
   const previous = ((must(prevRes, "snapshots") as SnapRow[])[0]) ? toSnap((prevRes.data as SnapRow[])[0]) : null;
   const present = must(sellersRes, "sellers") as { seller_id: string; first_seen: string }[];
   const open = (must(openRes, "alerts") as { id: string; kind: AlertKind; seller_id: string | null }[]).map((a): OpenAlert => ({ id: a.id, kind: a.kind, sellerId: a.seller_id }));
-  const ev = evaluate({ type: s.type, undercutPct: s.undercutPct, current: snap, previous, present: present.map((p) => p.seller_id), open });
+  const week = [...((weekRes.error ? [] : weekRes.data ?? []) as { checked_at: string; offers: Offer[] }[]), { checked_at: iso(now), offers: snap.offers }];
+  const ev = evaluate({
+    type: s.type, undercutPct: s.undercutPct, current: snap, previous, present: present.map((p) => p.seller_id), open,
+    shares: sharesOf(week, now), shareMinPct: s.shareMinPct, shareDropPts: s.shareDropPts,
+  });
 
   must(await d.from("listing_offer_snapshots").insert({
     asin, checked_at: iso(now), offer_count: snap.offerCount, offers: snap.offers, buy_box_seller_id: snap.buyBoxSellerId, buy_box_price: snap.buyBoxPrice,
@@ -148,7 +197,7 @@ export async function recordCheck(asin: string, snap: Snapshot, s: WatchSettings
     must(await d.from("listing_alerts").insert({
       asin, kind: a.kind, seller_id: a.sellerId, price: a.price, fba: a.fba, detail: a.detail, created_at: iso(now),
       // Follow-ups are closed as they're raised; the conditions stay open until they end.
-      resolved_at: OPEN_KINDS.includes(a.kind) ? null : iso(now),
+      resolved_at: FOLLOW_UP_KINDS.includes(a.kind) ? iso(now) : null,
       emailed: r.state === "sent" || r.state === "queued",
     }), "alert");
   }
@@ -243,7 +292,9 @@ export async function dismissListingAlert(id: string) {
 export interface SellerHistory { sellerId: string; firstSeen: string; lastSeen: string; present: boolean; goneAt: string | null; fba: boolean | null; price: number | null }
 export interface ListingWatch {
   asin: string; settings: WatchSettings; active: boolean;
-  latest: Snapshot | null; share7: { share: number | null; checks: number };
+  latest: Snapshot | null; share7: { share: number | null; checks: number }; share24: { share: number | null; checks: number };
+  /** Wholesale: the price to match the Buy Box and the profit a unit there (read-only: nothing is repriced). */
+  economics: MatchEconomics | null;
   sellers: SellerHistory[]; alerts: ListingAlert[];
   run: { lastFinishedAt: string | null; lastError: string | null; configured: boolean; reason?: string };
   checklist: string[]; brandRegistryUrl: string;
@@ -267,6 +318,8 @@ export async function listingWatch(asin: string, now = new Date()): Promise<List
   const sp = getSpApi();
   return {
     asin, settings: settings.get(asin)!, active: active.includes(asin), latest, share7: buyBoxShare(snapRows.map(toSnap)),
+    share24: buyBoxShare(snapRows.filter((r) => now.getTime() - Date.parse(r.checked_at) < DAY).map(toSnap)),
+    economics: latest ? (await matchEconomics([latest], now)).get(asin) ?? null : null,
     sellers: ((sellers.error ? [] : sellers.data) as { seller_id: string; first_seen: string; last_seen: string; present: boolean; gone_at: string | null; fba: boolean | null; price: number | null }[])
       .map((r) => ({ sellerId: r.seller_id, firstSeen: r.first_seen, lastSeen: r.last_seen, present: r.present, goneAt: r.gone_at, fba: r.fba, price: r.price == null ? null : Number(r.price) })),
     alerts: ((alerts.error ? [] : alerts.data) as AlertRow[]).map((r) => toAlert(r, names.get(asin) ?? null)),
@@ -293,4 +346,122 @@ export async function checkListingNow(asin: string, opts: { now?: Date; sp?: SpA
   } catch (e) {
     return { ok: false, alerts: 0, error: (e as Error).message.slice(0, 300) };
   }
+}
+
+/* ---------- matching the Buy Box: is it worth it? ---------- */
+
+export interface MatchEconomics {
+  /** The landed price to match: the Buy Box's when someone else has it, else the lowest other offer's. */
+  matchPrice: number | null;
+  matchOf: "buy box" | "lowest other" | null;
+  myPrice: number | null;
+  profitAtMatch: number | null;
+  profitAtMine: number | null;
+  /** From your sales in the last 90 days (Finances): referral as a share of the price, FBA and other fees a unit. */
+  fees: { referralRate: number; fbaPerUnit: number; otherPerUnit: number; units: number } | null;
+  landed: number | null;
+  /** What's missing for a profit figure. */
+  needs: string[];
+}
+
+/** Per ASIN: fees a unit from your own recent sales, landed cost, VAT as on the Profit page. */
+export async function matchEconomics(snaps: Snapshot[], now = new Date()): Promise<Map<string, MatchEconomics>> {
+  const asins = snaps.map((x) => x.asin);
+  if (!asins.length) return new Map();
+  const [map, costs, vat, lines] = await Promise.all([
+    skuAsins(), landedCosts(), profitSettings(),
+    selectAll<{ sku: string | null; quantity: number; principal: number; shipping: number; referral: number; fba_fee: number; other_fees: number }>(
+      "fin_order_lines", "sku, quantity, principal, shipping, referral, fba_fee, other_fees", ["posted_at", "id"], (q) => q.eq("kind", "sale").gte("posted_at", iso(new Date(now.getTime() - 90 * DAY)))),
+  ]);
+  const agg = new Map<string, { units: number; gross: number; referral: number; fba: number; other: number }>();
+  for (const l of lines) {
+    const a = l.sku ? map.get(l.sku) : null;
+    if (!a || !asins.includes(a)) continue;
+    const g = agg.get(a) ?? { units: 0, gross: 0, referral: 0, fba: 0, other: 0 };
+    g.units += Number(l.quantity) || 0; g.gross += Number(l.principal) + Number(l.shipping);
+    g.referral += -Number(l.referral); g.fba += -Number(l.fba_fee); g.other += -Number(l.other_fees);
+    agg.set(a, g);
+  }
+  const today = ukDate(now);
+  return new Map(snaps.map((sn) => {
+    const g = agg.get(sn.asin);
+    const fees = g && g.units > 0 && g.gross > 0 ? { referralRate: g.referral / g.gross, fbaPerUnit: g.fba / g.units, otherPerUnit: g.other / g.units, units: g.units } : null;
+    const landed = costs.landed.get(sn.asin) ?? null;
+    const winner = sn.offers.find((o) => o.buyBox);
+    const matchOf: MatchEconomics["matchOf"] = winner && !winner.me ? "buy box" : sn.lowestOtherPrice != null && !winner ? "lowest other" : null;
+    const matchPrice = matchOf === "buy box" ? winner!.landed : matchOf === "lowest other" ? sn.lowestOtherPrice : null;
+    const profit = (p: number | null) => (p == null || !fees || landed == null ? null
+      : Math.round((saleValue(p, today, vat) - feeCost(fees.referralRate * p + fees.fbaPerUnit + fees.otherPerUnit, today, vat) - landed) * 100) / 100);
+    const needs = [...(fees ? [] : ["fees from sales in the last 90 days"]), ...(landed == null ? ["a landed cost (Price, costs and target, or the stock item)"] : [])];
+    return [sn.asin, { matchPrice, matchOf, myPrice: sn.myPrice, profitAtMatch: profit(matchPrice), profitAtMine: profit(sn.myPrice), fees, landed, needs }];
+  }));
+}
+
+/* ---------- Ads → Listings: every watched ASIN in one table ---------- */
+
+export interface ListingRow {
+  asin: string; title: string | null; type: ProductType; myPrice: number | null; lowestPrice: number | null;
+  buyBox: { owner: "me" | "other" | "none" | null; sellerId: string | null; price: number | null };
+  share24: { share: number | null; checks: number }; share7: { share: number | null; checks: number };
+  offers: number | null; fbaStock: number; lastCheck: string | null; lastGuardCheck: string | null;
+  openAlerts: number; alertKinds: AlertKind[]; needsAttention: boolean; reasons: string[];
+  economics: MatchEconomics | null;
+}
+
+export async function listingsOverview(now = new Date()): Promise<{ rows: ListingRow[]; run: { lastFinishedAt: string | null; lastError: string | null } }> {
+  const asins = await activeAsins(now);
+  const d = db();
+  const [settings, names, snaps, inv, alerts, st, guard] = await Promise.all([
+    watchSettings(asins), titles(asins),
+    selectAll<SnapRow>("listing_offer_snapshots", "asin, checked_at, offers, offer_count, buy_box_seller_id, buy_box_price, no_buy_box, my_price, lowest_other_price", ["checked_at", "id"], (q) => q.gte("checked_at", iso(new Date(now.getTime() - 7 * DAY)))),
+    selectAll<{ sku: string; asin: string; fulfillable: number | null }>("amazon_inventory", "sku, asin, fulfillable", ["sku"]),
+    d.from("listing_alerts").select("asin, kind").is("resolved_at", null).is("dismissed_at", null),
+    state(),
+    d.from("listing_guard_snapshots").select("asin, checked_at").gte("checked_at", iso(new Date(now.getTime() - 8 * DAY))),
+  ]);
+  const byAsin = new Map<string, SnapRow[]>();
+  for (const r of snaps) { const l = byAsin.get(r.asin) ?? []; l.push(r); byAsin.set(r.asin, l); }
+  const latest = new Map<string, Snapshot>();
+  for (const [a, l] of byAsin) latest.set(a, toSnap(l.sort((x, y) => y.checked_at.localeCompare(x.checked_at))[0]));
+  // An ASIN not checked for a week still shows its last check.
+  for (const a of asins.filter((x) => !latest.has(x))) {
+    const r = await d.from("listing_offer_snapshots").select("*").eq("asin", a).order("checked_at", { ascending: false }).limit(1);
+    if (!r.error && r.data?.[0]) latest.set(a, toSnap(r.data[0] as SnapRow));
+  }
+  const econ = await matchEconomics([...latest.values()].filter((x) => settings.get(x.asin)?.type === "wholesale"), now);
+  const open = (alerts.error ? [] : alerts.data ?? []) as { asin: string; kind: AlertKind }[];
+  const guardAt = new Map<string, string>();
+  for (const g of ((guard.error ? [] : guard.data ?? []) as { asin: string; checked_at: string }[])) if (!guardAt.has(g.asin) || g.checked_at > guardAt.get(g.asin)!) guardAt.set(g.asin, g.checked_at);
+  const rows = asins.map((asin): ListingRow => {
+    const s = settings.get(asin)!;
+    const l = latest.get(asin) ?? null;
+    const recent = (byAsin.get(asin) ?? []).map(toSnap);
+    const share24 = buyBoxShare(recent.filter((x) => now.getTime() - Date.parse(x.checkedAt) < DAY));
+    const share7 = buyBoxShare(recent);
+    const w = l?.offers.find((o) => o.buyBox);
+    const kinds = open.filter((a) => a.asin === asin).map((a) => a.kind);
+    const reasons = [
+      ...(kinds.length ? [`${kinds.length} open alert${kinds.length === 1 ? "" : "s"}`] : []),
+      ...(l?.noBuyBox ? ["no Buy Box"] : []),
+      ...(s.type === "wholesale" && share24.share != null && share24.share * 100 < s.shareMinPct ? [`Buy Box share ${Math.round(share24.share * 100)}% (24 h)`] : []),
+      ...(s.type === "own_brand" && w && !w.me && l?.myPrice != null ? ["someone else has the Buy Box"] : []),
+      ...(!l ? ["not checked yet"] : []),
+    ];
+    return {
+      asin, title: names.get(asin) ?? null, type: s.type, myPrice: l?.myPrice ?? null, lowestPrice: l?.lowestOtherPrice ?? null,
+      buyBox: { owner: !l ? null : l.noBuyBox || !w ? "none" : w.me ? "me" : "other", sellerId: w && !w.me ? w.sellerId : null, price: l?.buyBoxPrice ?? null },
+      share24, share7, offers: l?.offerCount ?? null,
+      fbaStock: inv.filter((i) => i.asin === asin).reduce((t, i) => t + (Number(i.fulfillable) || 0), 0),
+      lastCheck: l?.checkedAt ?? null, lastGuardCheck: guardAt.get(asin) ?? null,
+      openAlerts: kinds.length, alertKinds: kinds, needsAttention: reasons.length > 0 && !(reasons.length === 1 && reasons[0] === "not checked yet"), reasons,
+      economics: econ.get(asin) ?? null,
+    };
+  });
+  // Titles for products without ads: the guard's catalog title.
+  const missing = rows.filter((r) => !r.title).map((r) => r.asin);
+  if (missing.length) {
+    const g = await d.from("listing_guard_snapshots").select("asin, title, checked_at").in("asin", missing).order("checked_at", { ascending: false });
+    for (const x of ((g.error ? [] : g.data ?? []) as { asin: string; title: string | null }[])) { const row = rows.find((r) => r.asin === x.asin); if (row && !row.title && x.title) row.title = x.title; }
+  }
+  return { rows, run: { lastFinishedAt: st?.last_finished_at ?? null, lastError: st?.last_error ?? null } };
 }

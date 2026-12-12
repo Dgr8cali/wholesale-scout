@@ -18,7 +18,7 @@ export const KIND_LABEL: Record<NotifyKind, { label: string; about: string; plan
   system: { label: "System problems", about: "Amazon rejecting a token, a report pull failing, auto-apply switching itself off. At most once a day each." },
   watchlist: { label: "Watchlist alerts", about: "Shortlist → Watching: price, rank and offer changes." },
   hijacker: { label: "Hijacker / Buy Box", about: "Another seller on your own-brand listing, the Buy Box lost or back, a competitor undercutting a wholesale price, no Buy Box at all. At most one email per product and alert type every 6 hours." },
-  listing: { label: "Listing alerts", about: "Changes to your listing's title, images or category.", planned: true },
+  listing: { label: "Listing alerts", about: "The Listing guard: errors Amazon reports on a listing, a listing suppressed or not buyable, its status changing, its price missing, and changes to its title, brand, main image, bullet points or category. At most one email per product and alert type every 6 hours." },
 };
 
 export const DIGEST_AT = 18 * 60;
@@ -28,7 +28,7 @@ export const MAX_ATTEMPTS = RETRY_AFTER_MIN.length + 1;
 
 export interface NotifySettings { enabled: Record<NotifyKind, boolean>; digest: boolean; lastDigestOn: string | null; instant: Record<NotifyKind, boolean> }
 /** Kinds sent straight away even with the daily digest on, until you say otherwise. */
-export const INSTANT_DEFAULT: NotifyKind[] = ["hijacker"];
+export const INSTANT_DEFAULT: NotifyKind[] = ["hijacker", "listing"];
 export type NotifyResult = { state: "sent" | "queued" | "failed" | "off" | "not configured" | "duplicate"; reason?: string };
 export interface Msg { subject: string; text: string; html: string }
 

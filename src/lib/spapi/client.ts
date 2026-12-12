@@ -56,6 +56,8 @@ const RATE_LIMITS: Record<string, { rate: number; burst: number }> = {
   restrictions: { rate: 5, burst: 10 }, // getListingsRestrictions
   pricing: { rate: 0.5, burst: 1 }, // getCompetitivePricing (20 per request)
   offersBatch: { rate: 0.1, burst: 1 }, // getItemOffersBatch (20 per request)
+  listingsItem: { rate: 5, burst: 10 }, // getListingsItem
+  catalogItem: { rate: 2, burst: 2 }, // getCatalogItem
   createReport: { rate: 0.0167, burst: 15 },
   getReport: { rate: 2, burst: 15 },
   getReportDocument: { rate: 0.0167, burst: 15 },
@@ -603,6 +605,32 @@ export class SpApiClient {
     // An ASIN Amazon left out of the answer is tried again too.
     for (const a of chunk) if (!seen.has(a)) out.throttled.push(a);
     return out;
+  }
+
+  /** Your listing for a SKU (getListingsItem, read-only): summaries, attributes, issues, offers. Null when Amazon has none (404). */
+  async listingsItem(sku: string): Promise<unknown | null> {
+    const seller = this.config.sellerId;
+    if (!seller) throw new Error("SPAPI_SELLER_ID isn't set");
+    try {
+      return await this.request("listingsItem", "GET", `/listings/2021-08-01/items/${encodeURIComponent(seller)}/${encodeURIComponent(sku)}`, {
+        query: { marketplaceIds: this.config.marketplaceId, includedData: "summaries,attributes,issues,offers", issueLocale: "en_GB" },
+      });
+    } catch (e) {
+      if (e instanceof SpApiError && e.status === 404) return null;
+      throw e;
+    }
+  }
+
+  /** One catalog item (getCatalogItem, read-only): summaries, attributes, images, classifications. Null on 404. */
+  async catalogItem(asin: string): Promise<unknown | null> {
+    try {
+      return await this.request("catalogItem", "GET", `/catalog/2022-04-01/items/${encodeURIComponent(asin)}`, {
+        query: { marketplaceIds: this.config.marketplaceId, includedData: "summaries,attributes,images,classifications" },
+      });
+    } catch (e) {
+      if (e instanceof SpApiError && e.status === 404) return null;
+      throw e;
+    }
   }
 
   async getCompetitivePricing(asins: string[]): Promise<Map<string, CompetitivePrice>> {

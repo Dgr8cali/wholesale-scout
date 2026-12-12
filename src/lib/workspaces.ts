@@ -58,6 +58,7 @@ export const WORKSPACES: Workspace[] = [
       { href: "/ads/launch", label: "Launch" },
       { href: "/ads/search-terms", label: "Search terms" },
       { href: "/ads/keywords", label: "Keywords" },
+      { href: "/ads/listings", label: "Listings" },
       { href: "/ads/profit", label: "Profit" },
       { href: "/ads/rules", label: "Rules", more: true },
       { href: "/ads/review", label: "Review", more: true },

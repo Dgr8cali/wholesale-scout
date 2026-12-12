@@ -17,7 +17,22 @@ import type { ListingAlert, ListingWatch, SellerHistory } from "@/lib/server/lis
 import { api, when } from "@/lib/ui/client";
 import { cn } from "@/lib/utils";
 
-const gbp = (n: number | null | undefined) => (n == null ? "—" : `£${n.toFixed(2)}`);
+const gbp = (n: number | null | undefined) => (n == null ? "—" : `${n < 0 ? "−" : ""}£${Math.abs(n).toFixed(2)}`);
+const shareTxt = (s: { share: number | null }) => (s.share == null ? "—" : `${Math.round(s.share * 100)}%`);
+
+/** Wholesale: the price to match and the profit a unit there. Read-only: nothing is repriced. */
+export function MatchLine({ e }: { e: NonNullable<ListingWatch["economics"]> }) {
+  if (e.matchPrice == null) return <p className="text-sm text-muted-foreground">You have the Buy Box (or there&apos;s nobody else to match): no price to match.{e.profitAtMine != null ? ` Profit a unit at your price: ${gbp(e.profitAtMine)}.` : ""}</p>;
+  return (
+    <p className="text-sm">
+      To match the {e.matchOf === "buy box" ? "Buy Box" : "lowest other offer"}: <b className="num">{gbp(e.matchPrice)}</b> landed
+      {e.profitAtMatch != null
+        ? <> → profit <b className={cn("num", e.profitAtMatch < 0 ? "text-danger" : "text-success")}>{gbp(e.profitAtMatch)}</b> a unit{e.profitAtMine != null ? <> (at your {gbp(e.myPrice)}: <span className="num">{gbp(e.profitAtMine)}</span>)</> : null}.</>
+        : <span className="text-muted-foreground"> (profit needs {e.needs.join(" and ")}).</span>}
+      {e.fees && <span className="text-xs text-muted-foreground"> Fees from your last {e.fees.units} units sold: referral {(e.fees.referralRate * 100).toFixed(1)}%, FBA {gbp(e.fees.fbaPerUnit)} a unit; landed {gbp(e.landed)}. Not repriced: you decide.</span>}
+    </p>
+  );
+}
 const TONE: Record<string, Tone> = { hijacker: "bad", buybox_lost: "bad", undercut: "warn", no_buy_box: "warn", hijacker_gone: "good", buybox_regained: "good" };
 
 function Seller({ id }: { id: string }) {
@@ -51,18 +66,22 @@ function SettingsFields({ asin, cur, onSaved }: { asin: string; cur: ListingWatc
   const s = cur.settings;
   const [type, setType] = useState<string>(s.typeSource === "set" ? s.type : "");
   const [pct, setPct] = useState(s.undercutSet ? String(s.undercutPct) : "");
+  const [min, setMin] = useState(s.shareMinSet ? String(s.shareMinPct) : "");
+  const [drop, setDrop] = useState(s.shareDropSet ? String(s.shareDropPts) : "");
   const [busy, setBusy] = useState(false);
-  const changed = type !== (s.typeSource === "set" ? s.type : "") || pct !== (s.undercutSet ? String(s.undercutPct) : "");
+  const changed = type !== (s.typeSource === "set" ? s.type : "") || pct !== (s.undercutSet ? String(s.undercutPct) : "")
+    || min !== (s.shareMinSet ? String(s.shareMinPct) : "") || drop !== (s.shareDropSet ? String(s.shareDropPts) : "");
+  const n = (v: string) => (v.trim() === "" ? null : Number(v));
   const save = async () => {
     setBusy(true);
     try {
-      const r = await api<ListingWatch>("/api/listing-watch", { method: "POST", json: { action: "save", asin, type: type || null, undercutPct: pct.trim() === "" ? null : Number(pct) } });
+      const r = await api<ListingWatch>("/api/listing-watch", { method: "POST", json: { action: "save", asin, type: type || null, undercutPct: n(pct), shareMinPct: n(min), shareDropPts: n(drop) } });
       onSaved(r); toast.success("Saved");
     } catch (e) { toast.error((e as Error).message); } finally { setBusy(false); }
   };
   const auto = s.typeSource === "set" ? null : `${s.type === "own_brand" ? "Own brand" : "Wholesale"}${s.typeSource === "default" ? "" : ` (${s.typeSource})`}`;
   return (
-    <div className="grid items-end gap-3 rounded-lg bg-subtle p-3 sm:grid-cols-[14rem_10rem_auto]">
+    <div className="grid items-end gap-3 rounded-lg bg-subtle p-3 sm:grid-cols-2 lg:grid-cols-[14rem_9rem_9rem_9rem_auto]">
       <label className="space-y-1">
         <span className="field-label">Product type</span>
         <NativeSelect className="w-full" value={type} onChange={(e) => setType(e.target.value)}>
@@ -75,8 +94,16 @@ function SettingsFields({ asin, cur, onSaved }: { asin: string; cur: ListingWatc
         <span className="field-label">Undercut alert (%)</span>
         <Input className="num" type="number" step="any" min={0} max={99} value={pct} placeholder={String(s.undercutPct)} onChange={(e) => setPct(e.target.value)} />
       </label>
+      <label className="space-y-1">
+        <span className="field-label">Share alert below (%)</span>
+        <Input className="num" type="number" step="any" min={0} max={100} value={min} placeholder={String(s.shareMinPct)} onChange={(e) => setMin(e.target.value)} />
+      </label>
+      <label className="space-y-1">
+        <span className="field-label">Share drop alert (points)</span>
+        <Input className="num" type="number" step="any" min={1} max={100} value={drop} placeholder={String(s.shareDropPts)} onChange={(e) => setDrop(e.target.value)} />
+      </label>
       <Button size="sm" variant="secondary" onClick={save} disabled={!changed || busy} loading={busy}>Save</Button>
-      <p className="text-xs text-muted-foreground sm:col-span-3">Own brand: any other seller on the listing is a possible hijacker. Wholesale: an alert when a competitor is more than this much below your price (blank: 5%). Automatic is own brand with a launch plan or Brand Analytics data (Brand Registry), else wholesale. The Buy Box and no-Buy-Box alerts are for both.</p>
+      <p className="text-xs text-muted-foreground sm:col-span-2 lg:col-span-5">Own brand: any other seller on the listing is a possible hijacker, and the Buy Box lost for 2 checks in a row is an alert. Wholesale (a shared listing where the Buy Box rotates): alerts when a competitor is more than the undercut % below your price (blank: 5%), when your Buy Box share over 24 hours is below the share % (blank: 30%), and when it&apos;s down more than the drop in points on the 7 days before (blank: 25). Automatic is own brand with a launch plan or Brand Analytics data (Brand Registry), else wholesale. No Buy Box at all is an alert for both.</p>
     </div>
   );
 }
@@ -160,9 +187,11 @@ export function ListingWatchPanel({ asin, withSettings = false }: { asin: string
                   <div className="rounded-lg bg-subtle p-2"><div className="text-xs text-muted-foreground">Buy Box</div><div className="font-medium">{l.noBuyBox ? "None (suppressed)" : bbOwner ? (bbOwner.me ? "You" : <Seller id={bbOwner.sellerId} />) : "—"}</div><div className="num text-xs">{gbp(l.buyBoxPrice)}</div></div>
                   <div className="rounded-lg bg-subtle p-2"><div className="text-xs text-muted-foreground">Your price</div><div className="num font-medium">{l.myPrice == null ? "No offer" : gbp(l.myPrice)}</div></div>
                   <div className="rounded-lg bg-subtle p-2"><div className="text-xs text-muted-foreground">Lowest other</div><div className="num font-medium">{gbp(l.lowestOtherPrice)}</div>{l.myPrice != null && l.lowestOtherPrice != null && <div className="num text-xs">{l.lowestOtherPrice < l.myPrice ? `${(((l.myPrice - l.lowestOtherPrice) / l.myPrice) * 100).toFixed(1)}% below yours` : "not below yours"}</div>}</div>
-                  <div className="rounded-lg bg-subtle p-2"><div className="text-xs text-muted-foreground">Your Buy Box share, 7 days</div><div className="num font-medium">{w.share7.share == null ? "—" : `${Math.round(w.share7.share * 100)}%`}</div><div className="text-xs">{w.share7.checks} check{w.share7.checks === 1 ? "" : "s"} with your offer</div></div>
+                  <div className="rounded-lg bg-subtle p-2"><div className="text-xs text-muted-foreground">Your Buy Box share</div><div className="num font-medium">{shareTxt(w.share24)} 24 h · {shareTxt(w.share7)} 7 d</div><div className="text-xs">{w.share24.checks} / {w.share7.checks} checks with your offer</div></div>
                 </div>
               )}
+
+              {w.settings.type === "wholesale" && w.economics && <MatchLine e={w.economics} />}
 
               {!!w.alerts.length && (
                 <ul className="space-y-1">

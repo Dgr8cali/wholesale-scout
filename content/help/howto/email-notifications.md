@@ -18,12 +18,12 @@ Each kind has its own switch in **Settings → Notifications**. All are on until
 | **Review alerts** | A star rating down 0.1 or more, or a new 1- or 2-star rating. |
 | **System problems** | Amazon rejecting the Ads or Seller Central token, an Ads report or the daily pull failing, the profit pull failing, auto-apply switching itself off. Each problem is emailed at most once a day while it lasts. |
 | **Watchlist alerts** | Shortlist → Watching: a watched product now passes, or a supplier was found. |
-| **Hijacker / Buy Box** | Another seller on an own-brand listing (and when they've gone), the Buy Box lost for 2 checks in a row (and won back), a competitor undercutting a wholesale price, no Buy Box at all. At most one email per product and alert type every 6 hours; see [Listing watch](/help/howto/listing-watch). |
-| **Listing alerts** | Coming later; the switch is there but does nothing yet. |
+| **Hijacker / Buy Box** | Another seller on an own-brand listing (and when they've gone), the Buy Box lost for 2 checks in a row on own brand (and won back), a low or falling Buy Box share on wholesale, a competitor undercutting a wholesale price, no Buy Box at all. At most one email per product and alert type every 6 hours; see [Listing watch](/help/howto/listing-watch). |
+| **Listing alerts** | From the daily Listing guard: a listing error, a suppressed or inactive listing, a status change, the title, brand, main image, bullets or category changed, or no price. At most one email per product and alert type every 6 hours; see [Listing guard](/help/howto/listing-guard). |
 
 ## Daily digest
 
-Switch on **Daily digest** to get one email at 18:00 UK time with everything from the day, instead of one email each. Switching it off sends anything waiting straight away. With the digest on, each kind has a **Send straight away, not in the digest** switch; it's on for Hijacker / Buy Box until you change it.
+Switch on **Daily digest** to get one email at 18:00 UK time with everything from the day, instead of one email each. Switching it off sends anything waiting straight away. With the digest on, each kind has a **Send straight away, not in the digest** switch; it's on for Hijacker / Buy Box and Listing alerts until you change it.
 
 ## Send test email
 

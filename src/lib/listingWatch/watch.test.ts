@@ -64,17 +64,51 @@ describe("evaluate", () => {
     expect(e.alerts).toMatchObject([{ kind: "hijacker_gone", sellerId: "HIJ" }]);
   });
 
-  it("Buy Box lost: only after two checks in a row, then back", () => {
+  it("own brand: Buy Box lost only after two checks in a row, then back", () => {
     const lost = snap([offer(ME, 12), offer("COMP", 11.5, { bb: true })]);
     const mine = snap([offer(ME, 12, { bb: true }), offer("COMP", 11.5)]);
-    const w = { type: "wholesale" as const };
-    expect(run({ ...w, current: lost, previous: mine }).alerts).toEqual([]);
-    const e = run({ ...w, current: lost, previous: lost });
-    expect(e.alerts).toMatchObject([{ kind: "buybox_lost", sellerId: "COMP", price: 11.5 }]);
-    expect(run({ ...w, current: lost, previous: lost, open: [{ id: "b1", kind: "buybox_lost", sellerId: "COMP" }] }).alerts).toEqual([]);
-    const back = run({ ...w, current: mine, previous: lost, open: [{ id: "b1", kind: "buybox_lost", sellerId: "COMP" }] });
+    const hij: OpenAlert = { id: "h1", kind: "hijacker", sellerId: "COMP" };
+    const bb = (e: ReturnType<typeof run>) => e.alerts.filter((a) => a.kind.startsWith("buybox"));
+    expect(bb(run({ current: lost, previous: mine, open: [hij] }))).toEqual([]);
+    expect(bb(run({ current: lost, previous: lost, open: [hij] }))).toMatchObject([{ kind: "buybox_lost", sellerId: "COMP", price: 11.5 }]);
+    expect(bb(run({ current: lost, previous: lost, open: [hij, { id: "b1", kind: "buybox_lost", sellerId: "COMP" }] }))).toEqual([]);
+    const back = run({ current: mine, previous: lost, open: [hij, { id: "b1", kind: "buybox_lost", sellerId: "COMP" }] });
     expect(back.resolve).toEqual(["b1"]);
-    expect(back.alerts).toMatchObject([{ kind: "buybox_regained" }]);
+    expect(bb(back)).toMatchObject([{ kind: "buybox_regained" }]);
+  });
+
+  it("wholesale: no 2-check Buy Box alert on a shared listing (an old one is closed quietly)", () => {
+    const lost = snap([offer(ME, 12), offer("COMP", 11.9, { bb: true })]);
+    expect(run({ type: "wholesale", current: lost, previous: lost }).alerts).toEqual([]);
+    expect(run({ type: "wholesale", current: lost, previous: lost, open: [{ id: "b1", kind: "buybox_lost", sellerId: "COMP" }] })).toMatchObject({ alerts: [], resolve: ["b1"] });
+  });
+
+  it("wholesale: a rotating Buy Box is fine while the 24 h share holds", () => {
+    // You win 4 of 10 checks: 40%, above 30%.
+    const rotating = Array.from({ length: 10 }, (_, i) => snap(i % 5 < 2 ? [offer(ME, 12, { bb: true }), offer("COMP", 12)] : [offer(ME, 12), offer("COMP", 12, { bb: true })]));
+    const shares = { last24h: buyBoxShare(rotating), prev7d: { share: 0.45, checks: 100 } };
+    expect(shares.last24h).toEqual({ share: 0.4, checks: 10 });
+    expect(run({ type: "wholesale", current: rotating[9], previous: rotating[8], shares }).alerts).toEqual([]);
+  });
+
+  it("wholesale: share over 24 h below the minimum, closed when it recovers", () => {
+    const cur = snap([offer(ME, 12), offer("COMP", 11.8, { bb: true })]);
+    const low = { last24h: { share: 0.2, checks: 12 }, prev7d: { share: 0.3, checks: 150 } };
+    const e = run({ type: "wholesale", current: cur, shares: low });
+    expect(e.alerts).toMatchObject([{ kind: "share_low", sellerId: "COMP", price: 11.8 }]);
+    expect(e.alerts[0].detail).toContain("20%");
+    expect(run({ type: "wholesale", current: cur, shares: low, shareMinPct: 15 }).alerts).toEqual([]);
+    expect(run({ type: "wholesale", current: cur, shares: { ...low, last24h: { share: 0.1, checks: 3 } } }).alerts).toEqual([]); // too few checks
+    expect(run({ type: "wholesale", current: cur, shares: { ...low, last24h: { share: 0.5, checks: 12 } }, open: [{ id: "s1", kind: "share_low", sellerId: null }] }).resolve).toEqual(["s1"]);
+  });
+
+  it("wholesale: share down more than Y points on the 7 days before", () => {
+    const cur = snap([offer(ME, 12), offer("COMP", 11.8, { bb: true })]);
+    const drop = { last24h: { share: 0.35, checks: 20 }, prev7d: { share: 0.7, checks: 150 } };
+    expect(run({ type: "wholesale", current: cur, shares: drop }).alerts).toMatchObject([{ kind: "share_drop" }]);
+    expect(run({ type: "wholesale", current: cur, shares: drop, shareDropPts: 40 }).alerts).toEqual([]);
+    expect(run({ type: "wholesale", current: cur, shares: { ...drop, prev7d: { share: 0.7, checks: 10 } } }).alerts).toEqual([]); // too little history
+    expect(run({ type: "wholesale", current: cur, shares: { ...drop, last24h: { share: 0.6, checks: 20 } }, open: [{ id: "d1", kind: "share_drop", sellerId: null }] }).resolve).toEqual(["d1"]);
   });
 
   it("no Buy Box lost alert without your offer on the listing", () => {

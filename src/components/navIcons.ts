@@ -1,5 +1,5 @@
 import {
-  ArrowLeftRightIcon, AwardIcon, BanknoteIcon, CalendarCheckIcon, ChartPieIcon, CircleHelpIcon, CirclePlusIcon, ClipboardListIcon,
+  ArrowLeftRightIcon, AwardIcon, ShieldCheckIcon, BanknoteIcon, CalendarCheckIcon, ChartPieIcon, CircleHelpIcon, CirclePlusIcon, ClipboardListIcon,
   FactoryIcon, FileSpreadsheetIcon, FlaskConicalIcon, HouseIcon, KanbanIcon, KeyRoundIcon, LayoutDashboardIcon,
   LightbulbIcon, ListChecksIcon, ListFilterIcon, PackagePlusIcon, PackageSearchIcon, RepeatIcon, RocketIcon,
   SettingsIcon, StarIcon, StoreIcon, TelescopeIcon, TextSearchIcon, TruckIcon, WarehouseIcon, type LucideIcon,
@@ -12,7 +12,7 @@ export const NAV_ICON: Record<string, LucideIcon> = {
   "/new-run": CirclePlusIcon, "/sellers": StoreIcon, "/brands": AwardIcon,
   "/plan": ClipboardListIcon,
   "/pl": KanbanIcon, "/pl/candidates": FlaskConicalIcon, "/pl/niches": ChartPieIcon, "/pl/suppliers": FactoryIcon,
-  "/ads/dashboard": LayoutDashboardIcon, "/ads/proposals": LightbulbIcon, "/ads/launch": RocketIcon, "/ads/search-terms": TextSearchIcon, "/ads/keywords": KeyRoundIcon, "/ads/profit": BanknoteIcon,
+  "/ads/dashboard": LayoutDashboardIcon, "/ads/proposals": LightbulbIcon, "/ads/launch": RocketIcon, "/ads/search-terms": TextSearchIcon, "/ads/keywords": KeyRoundIcon, "/ads/listings": ShieldCheckIcon, "/ads/profit": BanknoteIcon,
   "/ads/rules": ListFilterIcon, "/ads/review": CalendarCheckIcon,
   "/stock/levels": WarehouseIcon, "/stock/purchases": PackagePlusIcon, "/stock/reorder": RepeatIcon, "/stock/movements": ArrowLeftRightIcon,
   "/stock/sales": BanknoteIcon, "/stock/import": FileSpreadsheetIcon,
