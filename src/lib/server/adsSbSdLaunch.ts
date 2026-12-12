@@ -13,10 +13,16 @@ import "server-only";
  * rules (propose only), direct edits and the reports work on them straight away. Nothing goes while the
  * kill switch is off.
  */
+import { randomUUID } from "node:crypto";
+import { createReadStream, createWriteStream } from "node:fs";
+import { open, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { Readable } from "node:stream";
 import { NEED_TEXT } from "../ads/edit";
 import {
   checkSbSd, readModeration, SBSD_KIND, SBSD_STEPS, sbsdBody, sbsdItems, sbsdMatches,
-  assetProblems, type Moderation, type SbSdCheck, type SbSdItem, type SbSdItemKind, type SbSdLaunchInput,
+  assetProblems, LOGO_RULES, type Moderation, type SbSdCheck, type SbSdItem, type SbSdItemKind, type SbSdLaunchInput,
 } from "../ads/sbsdLaunch";
 import type { LaunchLimits } from "../ads/launchApi";
 import { AdsApiError, isTokenRejected } from "../adsapi/client";
@@ -516,21 +522,23 @@ export interface AssetRow { id: string; kind: "logo" | "video" | "image"; name: 
  * A logo or video checked against Amazon's rules, then put in the advertiser's asset library: an upload URL,
  * the bytes to it, then registered for the brand. Stored in ads_assets with Amazon's "assetId:version".
  */
-export async function uploadAsset(file: { name: string; mime: string; bytes: Uint8Array }, kind: "logo" | "video", brandEntityId: string, opts: SbSdOpts = {}): Promise<{ asset: AssetRow | null; problems: string[] }> {
-  const dims = kind === "logo" ? imageSize(file.bytes) : videoInfo(file.bytes);
+export async function uploadAsset(file: { name: string; mime: string; path: string; size: number }, kind: "logo" | "video", brandEntityId: string, opts: SbSdOpts = {}): Promise<{ asset: AssetRow | null; problems: string[] }> {
+  const dims = kind === "logo" ? imageSize(await readSlice(file.path, 0, Math.min(file.size, LOGO_RULES.maxBytes + 1))) : await videoInfoOf(file.path, file.size);
   const seconds = kind === "video" ? (dims as { seconds: number | null }).seconds : null;
-  const problems = assetProblems(kind, { mime: file.mime, bytes: file.bytes.length, width: dims?.width ?? null, height: dims?.height ?? null, seconds });
+  const problems = assetProblems(kind, { mime: file.mime, bytes: file.size, width: dims?.width ?? null, height: dims?.height ?? null, seconds });
   if (!brandEntityId) problems.push("Choose your brand first: the asset is registered for it");
   if (problems.length) return { asset: null, problems };
   const s = await session(opts);
   if ("error" in s) return { asset: null, problems: [s.error] };
   const d = db();
-  const row = must(await d.from("ads_assets").insert({ kind, name: file.name.slice(0, 200), mime: file.mime, bytes: file.bytes.length, width: dims?.width ?? null, height: dims?.height ?? null, status: "uploaded" }).select("*").single(), "asset") as AssetRow;
+  const row = must(await d.from("ads_assets").insert({ kind, name: file.name.slice(0, 200), mime: file.mime, bytes: file.size, width: dims?.width ?? null, height: dims?.height ?? null, status: "uploaded" }).select("*").single(), "asset") as AssetRow;
   try {
     const up = await call(s.sp, "POST", "/assets/upload", "application/json", { fileName: file.name }, "application/json");
     const url = (up.json as { url?: string } | null)?.url;
     if (!url) throw new Error("Amazon gave no upload address");
-    const put = await (opts.f ?? fetch)(url, { method: "PUT", body: file.bytes as unknown as BodyInit, headers: { "Content-Type": file.mime } });
+    // Streamed from the temp file: never the whole video in memory.
+    const body = Readable.toWeb(createReadStream(file.path)) as unknown as BodyInit;
+    const put = await (opts.f ?? fetch)(url, { method: "PUT", body, headers: { "Content-Type": file.mime, "Content-Length": String(file.size) }, duplex: "half" } as RequestInit);
     if (!put.ok) throw new Error(`The upload was refused (${put.status})`);
     const reg = await call(s.sp, "POST", "/assets/register", "application/json", {
       url, name: file.name, assetType: kind === "logo" ? "IMAGE" : "VIDEO", assetSubTypeList: [kind === "logo" ? "LOGO" : "BACKGROUND_VIDEO"],
@@ -544,6 +552,66 @@ export async function uploadAsset(file: { name: string; mime: string; bytes: Uin
     if (isTokenRejected(e)) await markNeedsReconnect((e as Error).message);
     must(await d.from("ads_assets").update({ status: "failed", error: (e as Error).message.slice(0, 1000) }).eq("id", row.id), "asset");
     return { asset: null, problems: [isTokenRejected(e) ? TOKEN_MSG : (e as Error).message] };
+  }
+}
+
+async function readSlice(path: string, start: number, length: number): Promise<Uint8Array> {
+  const fh = await open(path, "r");
+  try {
+    const buf = new Uint8Array(Math.max(0, length));
+    const { bytesRead } = await fh.read(buf, 0, buf.length, start);
+    return buf.subarray(0, bytesRead);
+  } finally { await fh.close(); }
+}
+
+/** A video's size and length from its header: the moov box is at the start (fast start) or at the end of the file. */
+async function videoInfoOf(path: string, size: number) {
+  const SLICE = 4 * 1024 * 1024;
+  const head = videoInfo(await readSlice(path, 0, Math.min(size, SLICE)));
+  if (head.width != null && head.seconds != null) return head;
+  const tail = videoInfo(await readSlice(path, Math.max(0, size - SLICE), Math.min(size, SLICE)));
+  return { width: head.width ?? tail.width, height: head.height ?? tail.height, seconds: head.seconds ?? tail.seconds };
+}
+
+/** Largest upload taken, by kind: a little over Amazon's limit, so the rule check (not a cut-off stream) says what's wrong. */
+export const UPLOAD_MAX = { logo: 5 * 1024 * 1024, video: 510 * 1024 * 1024 } as const;
+let uploading = false;
+
+/**
+ * One upload at a time: the request body streamed to a temp file (refused past `max` bytes), checked, streamed on to
+ * Amazon, and the file deleted whatever happens. Another upload while one runs is refused ("busy").
+ */
+export async function uploadAssetStream(stream: ReadableStream<Uint8Array> | null, meta: { name: string; mime: string; kind: "logo" | "video"; brandEntityId: string }, opts: SbSdOpts = {}): Promise<{ asset: AssetRow | null; problems: string[]; busy?: boolean }> {
+  if (uploading) return { asset: null, problems: ["Another upload is running: try again when it's finished"], busy: true };
+  if (!stream) return { asset: null, problems: ["Choose a file"] };
+  uploading = true;
+  const path = join(tmpdir(), `ws-asset-${randomUUID()}`);
+  try {
+    const size = await streamToFile(stream, path, UPLOAD_MAX[meta.kind]);
+    if (size == null) return { asset: null, problems: [meta.kind === "logo" ? "The logo is over 1 MB" : "The video is over 500 MB"] };
+    return await uploadAsset({ name: meta.name, mime: meta.mime, path, size }, meta.kind, meta.brandEntityId, opts);
+  } finally {
+    uploading = false;
+    await rm(path, { force: true });
+  }
+}
+
+/** Writes the stream to `path`; null (and stops reading) once it passes `max` bytes. */
+export async function streamToFile(stream: ReadableStream<Uint8Array>, path: string, max: number): Promise<number | null> {
+  let size = 0;
+  const out = createWriteStream(path);
+  const reader = stream.getReader();
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      size += value.byteLength;
+      if (size > max) { await reader.cancel().catch(() => {}); return null; }
+      if (!out.write(value)) await new Promise<void>((r) => out.once("drain", () => r()));
+    }
+    return size;
+  } finally {
+    await new Promise<void>((r) => out.end(() => r()));
   }
 }
 

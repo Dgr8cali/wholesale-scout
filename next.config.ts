@@ -4,8 +4,6 @@ import { LEGACY_REDIRECTS } from "./src/lib/workspaces";
 const nextConfig: NextConfig = {
   // Self-hosted (Coolify/Docker): ship only the traced server bundle; see Dockerfile.
   output: "standalone",
-  // Sponsored Brands videos (up to 500 MB) are uploaded through WS to Amazon's asset library; the proxy buffers request bodies.
-  experimental: { proxyClientMaxBodySize: "520mb" },
   // The help centre reads its markdown at request time.
   outputFileTracingIncludes: {
     "/help": ["./content/help/**/*"],

@@ -157,9 +157,8 @@ function SbForm({ asin, meta, reloadMeta, keywords, onPreview }: {
     if (!brand) { toast.error("Choose your brand first"); return; }
     setUploading(true);
     try {
-      const fd = new FormData();
-      fd.set("file", file); fd.set("kind", kind); fd.set("brandEntityId", brand);
-      const res = await fetch("/api/ads/sbsd/assets", { method: "POST", body: fd });
+      const q = new URLSearchParams({ kind, brandEntityId: brand, name: file.name });
+      const res = await fetch(`/api/ads/sbsd/assets/upload?${q}`, { method: "POST", body: file, headers: { "Content-Type": file.type || "application/octet-stream" } });
       const j = await res.json() as { asset?: Asset; error?: string };
       if (!res.ok || !j.asset) throw new Error(j.error ?? "Not uploaded");
       toast.success(`${kind === "logo" ? "Logo" : "Video"} uploaded to your Amazon asset library`);

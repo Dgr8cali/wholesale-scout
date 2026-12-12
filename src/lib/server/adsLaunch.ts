@@ -227,7 +227,8 @@ async function run(launch: LaunchRow, opts: LaunchOpts): Promise<LaunchResult> {
       for (const it of send) groups.set(KIND[it.kind].entity, [...(groups.get(KIND[it.kind].entity) ?? []), it]);
       for (const [entity, group] of groups) {
         for (const it of group) await mark(it, { status: "sending", error: null });
-        const res = await spWrite(sp, entity, "POST", group.map((it) => { const p = parentIds(it); return bodyFor(it, p.campaignId, p.adGroupId); }));
+        // One attempt: a create resent after a 5xx or a timeout could land twice. No answer → 'unknown', looked up on a retry.
+        const res = await spWrite({ ...sp, attempts: 1 }, entity, "POST", group.map((it) => { const p = parentIds(it); return bodyFor(it, p.campaignId, p.adGroupId); }));
         for (let i = 0; i < group.length; i++) {
           const r = res[i], it = group[i];
           if (r.ok && r.id) { await mark(it, { status: "created", amazon_id: r.id, error: null }); done.push(it); }

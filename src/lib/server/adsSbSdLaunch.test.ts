@@ -1,8 +1,11 @@
+import { readdir, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { encryptToken } from "../adsapi/crypto";
 import { ADS_HOST, forgetAccessTokens, LWA_TOKEN_URL } from "../adsapi/client";
 import type { SbLaunchInput, SdLaunchInput } from "../ads/sbsdLaunch";
-import { archiveSbSd, checkModeration, createSbSd, enableSbSd, imageSize, previewSbSd, retrySbSd, sbsdLaunches, uploadAsset } from "./adsSbSdLaunch";
+import { archiveSbSd, checkModeration, createSbSd, enableSbSd, imageSize, previewSbSd, retrySbSd, sbsdLaunches, streamToFile, uploadAssetStream } from "./adsSbSdLaunch";
 import { __setDbForTests } from "./db";
 import { FakeDb } from "./fakeDb";
 
@@ -360,20 +363,55 @@ describe("asset upload", () => {
     expect(imageSize(png(500, 400))).toEqual({ width: 500, height: 400 });
   });
 
-  it("refuses a logo under 400×400 without calling Amazon", async () => {
+  const streamOf = (...parts: Uint8Array[]) => new ReadableStream<Uint8Array>({ start(c) { for (const p of parts) c.enqueue(p); c.close(); } });
+  const tmpFiles = async () => (await readdir(tmpdir())).filter((f) => f.startsWith("ws-asset-"));
+
+  it("refuses a logo under 400×400 without calling Amazon, and deletes the temp file", async () => {
     const a = amazon();
-    const r = await uploadAsset({ name: "logo.png", mime: "image/png", bytes: png(300, 300) }, "logo", "ENTITY1", opts(a.f));
+    const before = await tmpFiles();
+    const r = await uploadAssetStream(streamOf(png(300, 300)), { name: "logo.png", mime: "image/png", kind: "logo", brandEntityId: "ENTITY1" }, opts(a.f));
     expect(r.asset).toBeNull();
     expect(r.problems.join()).toMatch(/at least 400×400/);
     expect(a.calls).toEqual([]);
+    expect(await tmpFiles()).toEqual(before);
   });
 
-  it("uploads, puts the bytes and registers the logo for the brand", async () => {
+  it("streams the file to a temp file and on to Amazon (a stream, not a buffer), registers it, deletes the file", async () => {
     const a = amazon();
-    const r = await uploadAsset({ name: "logo.png", mime: "image/png", bytes: png(600, 600) }, "logo", "ENTITY1", opts(a.f));
+    const before = await tmpFiles();
+    let putBody: unknown = null, putInit: RequestInit | undefined;
+    const f = (async (input: string | URL | Request, init?: RequestInit) => {
+      if (String(input).startsWith("https://upload.example/")) { putBody = init?.body; putInit = init; await new Response(init!.body as BodyInit).arrayBuffer(); }
+      return a.f(input, init);
+    }) as typeof fetch;
+    const r = await uploadAssetStream(streamOf(png(600, 600).subarray(0, 32), png(600, 600).subarray(32)), { name: "logo.png", mime: "image/png", kind: "logo", brandEntityId: "ENTITY1" }, opts(f));
     expect(r.problems).toEqual([]);
-    expect(r.asset).toMatchObject({ status: "registered", amazon_asset_id: "amzn1.asset.NEW", amazon_version: "v1", width: 600 });
+    expect(r.asset).toMatchObject({ status: "registered", amazon_asset_id: "amzn1.asset.NEW", amazon_version: "v1", width: 600, bytes: 64 });
     expect(a.calls.map((c) => `${c.method} ${c.path}`)).toEqual(["POST /assets/upload", "PUT https://upload.example/put/abc", "POST /assets/register"]);
+    expect(putBody).toBeInstanceOf(ReadableStream);
+    expect(putInit).toMatchObject({ duplex: "half", headers: { "Content-Type": "image/png", "Content-Length": "64" } });
     expect(a.calls[2].body).toMatchObject({ assetType: "IMAGE", assetSubTypeList: ["LOGO"], associatedSubEntityList: [{ brandEntityId: "ENTITY1" }] });
+    expect(await tmpFiles()).toEqual(before);
+  });
+
+  it("stops reading past the size limit", async () => {
+    const path = join(tmpdir(), "ws-test-cap");
+    expect(await streamToFile(streamOf(new Uint8Array(10), new Uint8Array(10)), path, 15)).toBeNull();
+    expect(await streamToFile(streamOf(new Uint8Array(10)), path, 15)).toBe(10);
+    await rm(path, { force: true });
+  });
+
+  it("one upload at a time: a second while one runs is refused", async () => {
+    const a = amazon();
+    let release!: () => void;
+    const slow = new ReadableStream<Uint8Array>({ async start(c) { c.enqueue(png(600, 600)); await new Promise<void>((r) => { release = r; }); c.close(); } });
+    const first = uploadAssetStream(slow, { name: "a.png", mime: "image/png", kind: "logo", brandEntityId: "ENTITY1" }, opts(a.f));
+    await new Promise((r) => setTimeout(r, 5));
+    const second = await uploadAssetStream(streamOf(png(600, 600)), { name: "b.png", mime: "image/png", kind: "logo", brandEntityId: "ENTITY1" }, opts(a.f));
+    expect(second).toMatchObject({ busy: true, asset: null });
+    release();
+    expect((await first).asset).not.toBeNull();
+    // Free again afterwards.
+    expect((await uploadAssetStream(streamOf(png(600, 600)), { name: "c.png", mime: "image/png", kind: "logo", brandEntityId: "ENTITY1" }, opts(a.f))).asset).not.toBeNull();
   });
 });

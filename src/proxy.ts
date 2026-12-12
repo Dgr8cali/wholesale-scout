@@ -116,7 +116,8 @@ function tooMany(until: number, why: string) {
 const unavailable = () => NextResponse.json({ error: "Couldn't check the sign-in (the database didn't answer). Try again in a moment." }, { status: 503 });
 
 // The logo, icons and web manifest are served without signing in: browsers fetch the manifest
-// without credentials, and they're only the public mark.
+// without credentials, and they're only the public mark. The SB asset upload skips the proxy (it would hold the
+// whole video in memory) and checks the session itself.
 export const config = {
-  matcher: ["/((?!_next/static|_next/image|favicon.ico|icon\\.svg|apple-icon\\.png|icon-192\\.png|icon-512\\.png|logo\\.svg|manifest\\.webmanifest).*)"],
+  matcher: ["/((?!_next/static|_next/image|favicon.ico|icon\\.svg|apple-icon\\.png|icon-192\\.png|icon-512\\.png|logo\\.svg|manifest\\.webmanifest|api/ads/sbsd/assets/upload).*)"],
 };

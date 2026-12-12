@@ -52,6 +52,8 @@ interface Opts {
   refuse?: (entity: string, method: string, item: Record<string, unknown>) => string | null;
   /** Writes of this entity land at Amazon but the answer is lost (500 on every try). */
   lose?: (entity: string, method: string) => boolean;
+  /** Writes of this entity land but the connection drops before the answer (a timeout). */
+  timeout?: (entity: string, method: string) => boolean;
 }
 
 function amazonAccount(opts: Opts = {}) {
@@ -106,6 +108,7 @@ function amazonAccount(opts: Opts = {}) {
       }
     });
     if (opts.lose?.(entity, method)) return json({ code: "INTERNAL_ERROR" }, 500);
+    if (opts.timeout?.(entity, method)) throw new Error("The operation timed out");
     return json({ [s.key]: { success, error } }, 207);
   }) as unknown as typeof fetch;
   const posts = (entity: string) => calls.filter((c) => c.method === "POST" && c.path === `/sp/${entity}`);
@@ -300,14 +303,33 @@ describe("launch in Amazon: a failure partway", () => {
     const r = await launchInAmazon(INPUT, {}, opts(a));
     expect(r.status).toBe("failed");
     expect(r.launch!.items.filter((i) => i.kind === "campaign").every((i) => i.status === "unknown")).toBe(true);
-    // Amazon has them (the 500 came after they landed; spWrite tried 3 times).
+    // Amazon has them (the 500 came after they landed), and only once: a create is never resent after a 5xx.
+    expect(a.posts("campaigns")).toHaveLength(1);
     const made = live(a.store, "campaigns").length;
+    expect(made).toBe(1 + r.launch!.items.filter((i) => i.kind === "campaign").length);
     lose = false;
     const again = await retryLaunch(r.launch!.id, {}, opts(a));
     expect(again.status).toBe("created");
     expect(live(a.store, "campaigns")).toHaveLength(made);
-    expect(a.posts("campaigns")).toHaveLength(3);
+    expect(a.posts("campaigns")).toHaveLength(1);
     expect(again.launch!.items.filter((i) => i.kind === "campaign").every((i) => i.status === "created" && i.amazon_id)).toBe(true);
+  });
+});
+
+describe("launch in Amazon: a timeout", () => {
+  it("a create that timed out is sent once, then looked up on the retry: no duplicate", async () => {
+    let drop = true;
+    const a = amazonAccount({ timeout: (e, m) => drop && e === "adGroups" && m === "POST" });
+    const r = await launchInAmazon(INPUT, {}, opts(a));
+    expect(r.status).toBe("failed");
+    expect(a.posts("adGroups")).toHaveLength(1);
+    expect(r.launch!.items.filter((i) => i.kind === "adGroup").every((i) => i.status === "unknown")).toBe(true);
+    const groups = live(a.store, "adGroups").length;
+    drop = false;
+    const again = await retryLaunch(r.launch!.id, {}, opts(a));
+    expect(again.status).toBe("created");
+    expect(a.posts("adGroups")).toHaveLength(1);
+    expect(live(a.store, "adGroups")).toHaveLength(groups);
   });
 });
 
