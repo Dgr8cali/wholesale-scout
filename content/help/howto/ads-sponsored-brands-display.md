@@ -1,6 +1,6 @@
 ---
 title: "Ads: Sponsored Brands and Display"
-summary: Sponsored Brands and Sponsored Display beside Sponsored Products — their spend and sales in the dashboard, Profit and Keywords, how a brand ad's spend is split between its products, rules that propose on them, direct edits, and creating them from WS.
+summary: Sponsored Brands and Sponsored Display beside Sponsored Products — their spend and sales on All products, Profit and Keywords, how a brand ad's spend is split between its products, rules that propose on them, direct edits, and creating them from WS.
 synonyms: [sponsored brands, sponsored display, sb, sd, headline search, brand ad, video ad, product collection, brand logo, headline, store page, moderation, display ads, remarketing, views audience, product targeting, competitor asin, ad type]
 workspace: ads
 order: 16
@@ -21,7 +21,7 @@ WS reads Sponsored Brands (SB) and Sponsored Display (SD) through the same Amazo
 
 ## Creating them
 
-On **Ads → Launch**, under **Sponsored Brands and Sponsored Display**, for the product picked at the top. Every launch is previewed first, created **paused** by default (the campaign is paused, what's under it ready), and archived to undo. Its budget is checked against the product's daily budget cap, counting all its SP, SB and SD campaigns.
+On **Advertising → Campaigns & launch**, under **Sponsored Brands and Sponsored Display**, for the product picked at the top. Every launch is previewed first, created **paused** by default (the campaign is paused, what's under it ready), and archived to undo. Its budget is checked against the product's daily budget cap, counting all its SP, SB and SD campaigns.
 
 **Sponsored Brands** uses your brand from Brand Registry.
 

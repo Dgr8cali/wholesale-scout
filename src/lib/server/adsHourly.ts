@@ -115,7 +115,7 @@ async function downloadReport(url: string, f: Fetch): Promise<string> {
 const DAY = 86_400_000;
 const isoDay = (t: number) => new Date(t).toISOString().slice(0, 10);
 
-/** Hourly data on hand (last 120 days), gaps, and the latest imports: for Ads → Dayparting. */
+/** Hourly data on hand (last 120 days), gaps, and the latest imports: for Automation → Dayparting. */
 export async function hourlyStatus(now = new Date()): Promise<HourlyStatus> {
   const since = isoDay(now.getTime() - 120 * DAY);
   const [rows, imports, linked] = await Promise.all([

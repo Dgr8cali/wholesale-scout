@@ -9,9 +9,9 @@ Every hour the app reads the New offers on each of your **active** listings from
 
 ## Where to see it
 
-**Ads → Listings** lists every watched product, own brand and wholesale, in one table: your price, the lowest price, who has the Buy Box now, your Buy Box share over 24 hours and 7 days, the number of offers, FBA stock, the last check and open alerts. Filter by type or by **Needs attention**; each row opens the product (it works for products with no ads).
+**All products** lists every watched product, own brand and wholesale, in one table: your price, the lowest price, who has the Buy Box now, your Buy Box share over 24 hours and 7 days, the number of offers, FBA stock, the last check and open alerts. Filter by type or by **Needs attention**; each row opens the product (it works for products with no ads).
 
-**Listing watch** on each product in **Ads → Dashboard**: the sellers on the listing now, who has the Buy Box, your price against the lowest other, the last check, your Buy Box share over 7 days (of the checks where you had an offer), every alert, and a history of sellers arriving and leaving. **Check now** reads the offers once straight away. A wholesale product with no ads is shown when you open it from an alert (`/ads/dashboard?asin=…`). Open alerts also appear in **Today → Next steps**.
+**Listing watch** on each product in **All products**: the sellers on the listing now, who has the Buy Box, your price against the lowest other, the last check, your Buy Box share over 7 days (of the checks where you had an offer), every alert, and a history of sellers arriving and leaving. **Check now** reads the offers once straight away. A wholesale product with no ads is shown when you open it from an alert (`/products/…`). Open alerts also appear in **Today → Next steps**.
 
 ## Own brand or wholesale
 

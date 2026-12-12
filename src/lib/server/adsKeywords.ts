@@ -201,7 +201,7 @@ export async function queueExact(asin: string, texts: string[], opts: ExactOpts)
     keywords: kws.map((k) => ({ campaign: k.campaign, adGroupId: k.ad_group_id, matchType: k.match_type, state: k.state })),
     adGroups: groups.map((g) => ({ adGroupId: g.ad_group_id, campaign: g.campaign, state: g.state })),
   }, product.harvestCampaignId);
-  if (!dest.campaign) throw new Error(`No destination: ${dest.why}. Enable or launch one, or pick one in Harvest into campaign (Ads → Dashboard → Price, costs and target)`);
+  if (!dest.campaign) throw new Error(`No destination: ${dest.why}. Enable or launch one, or pick one in Harvest into campaign (the product's page → Price, costs and target)`);
   const exact = dest.campaign;
   const price = product.economics.price;
   const k = settings.smoothingK;

@@ -28,7 +28,7 @@ export function KeyNumbers({ n }: { n: TodayNumbers }) {
     : { value: "—", hint: a?.lastData ? `No ad data since ${day(a.lastData)}` : "No ad data yet" };
   return (
     <section aria-label="Key numbers" className="grid grid-cols-[repeat(auto-fit,minmax(6.5rem,1fr))] gap-2">
-      <Num icon={PoundSterlingIcon} label="Ad spend, 7 days" value={spend.value} hint={spend.hint} href="/ads/dashboard" />
+      <Num icon={PoundSterlingIcon} label="Ad spend, 7 days" value={spend.value} hint={spend.hint} href="/products" />
       <Num icon={LightbulbIcon} label="Proposals" value={String(n.proposals)} hint="open, to review" href="/ads/proposals?tab=review" />
       <Num icon={FlaskConicalIcon} label="Candidates" value={String(n.candidates)} hint="in progress" href="/pl/candidates" />
       <Num icon={RepeatIcon} label="To reorder" value={String(n.stockDue)} hint="due or within a week" href="/stock/reorder" />

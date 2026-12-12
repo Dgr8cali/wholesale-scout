@@ -159,7 +159,7 @@ function GoalPreviewDialog({ asin, goal, suggestionId, onClose, onDone, setBusy 
   );
 }
 
-/* ===================== Ads → Rules → Ad settings → Goals ===================== */
+/* ===================== Advertising → Automation → Ad settings → Goals ===================== */
 
 type Draft = Record<PresetGoal, Record<string, string | boolean | Record<GoalRule, boolean>>>;
 const toDraft = (p: GoalPresets): Draft => Object.fromEntries(PRESET_GOALS.map((g) => {
@@ -217,7 +217,7 @@ export function GoalPresetsEditor() {
   return (
     <div className="space-y-3">
       <SectionTitle title="Goals">
-        <p>Each product has one goal (on its dashboard section). Everything here is worked out from the product&apos;s own break-even ACoS (BE). Custom keeps today&apos;s values and isn&apos;t listed.</p>
+        <p>Each product has one goal (on its page, Overview tab). Everything here is worked out from the product&apos;s own break-even ACoS (BE). Custom keeps today&apos;s values and isn&apos;t listed.</p>
         <p>A goal never goes above the safety limits under Apply: the kill switch, the bid floor and ceiling, the budget cap, the largest move and the cool-off.</p>
       </SectionTitle>
       <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">

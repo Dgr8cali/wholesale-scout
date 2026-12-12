@@ -92,7 +92,7 @@ export function useLaunchBuilder(candidateId: string, urlAsin: string | null) {
     try {
       const r = await api<{ batch: { id: string; label: string; rows: number } }>("/api/ads/launch", { method: "POST", json: { input: toInput(form) } });
       setMade(r.batch);
-      toast.success(`Launch sheet ${r.batch.label}: ${r.batch.rows} rows. The product is in its launch phase, with the plan on the dashboard.`);
+      toast.success(`Launch sheet ${r.batch.label}: ${r.batch.rows} rows. The product is in its launch phase, with the plan on its product page.`);
     } catch (e) {
       toast.error((e as Error).message);
     } finally {
@@ -128,7 +128,7 @@ export function LaunchForm({ b }: { b: LaunchBuilderState }) {
       <label className="block space-y-1"><span className="field-label">Competitor ASINs</span>
         <Textarea className="num min-h-16 md:text-xs" value={form.competitorAsins} onChange={set("competitorAsins")} placeholder="From a candidate: its page-one list" /></label>
       <label className="block space-y-1"><span className="field-label">Negative phrases in every campaign (the blacklist)</span>
-        <Textarea className="min-h-16" value={form.negatives} onChange={set("negatives")} placeholder="From Ads → Rules → Ad settings → Keyword lists and the product's own" /></label>
+        <Textarea className="min-h-16" value={form.negatives} onChange={set("negatives")} placeholder="From Advertising → Automation → Ad settings → Keyword lists and the product's own" /></label>
     </section>
   );
 }

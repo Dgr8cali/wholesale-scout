@@ -13,7 +13,7 @@ The ads are there to buy sales the listing can't yet win organically, at a cost 
 
 ## 1. Set up the product
 
-On the [Dashboard](/ads/dashboard), open the product and click **Price, costs and target**.
+On the [All products](/products), open the product and click **Price, costs and target**.
 
 - **Sale price.** Blank uses Keepa's Buy Box, else the ads' average sale price. For the 2-pack, type **£13.99**: there are no ad sales yet to average.
 - **Landed cost a unit** (what each one costs you delivered to Amazon). Without it there's no break-even and no profit figure: the 2-pack has none yet, so set it first.
@@ -24,13 +24,13 @@ On the [Dashboard](/ads/dashboard), open the product and click **Price, costs an
 
 **Launch and steady targets.** The **launch** target can sit near break-even (you're buying rank, so profit can be thin); the **steady** one well under it (profit is the point). The 2-pack launches at 30%. **Recommend** (under the same panel) asks Claude for both targets from break-even, reviews, rank, stock cover and the account's conversion, with a paragraph of reasoning; **Apply** writes them. It costs about a penny. See [Ads: AI review](/help/howto/ads-ai-review#recommend-targets).
 
-**Whitelist and blacklist** ([Ads → Rules → Ad settings → Keyword lists](/ads/rules?tab=settings#keyword-lists), for the account or the product). The whitelist is terms never negatived or paused: your brand, and the 2-pack's exact head terms ("dog seat belt", "dog car seat belt"). The blacklist is words that never fit: for a seat belt, perhaps "cat", "human", "replacement buckle". They go into every new campaign as negative phrases. See [Ads: rules and proposals](/help/howto/ads-rules-and-proposals#the-rules).
+**Whitelist and blacklist** ([Advertising → Automation → Ad settings → Keyword lists](/ads/automation?tab=settings#keyword-lists), for the account or the product). The whitelist is terms never negatived or paused: your brand, and the 2-pack's exact head terms ("dog seat belt", "dog car seat belt"). The blacklist is words that never fit: for a seat belt, perhaps "cat", "human", "replacement buckle". They go into every new campaign as negative phrases. See [Ads: rules and proposals](/help/howto/ads-rules-and-proposals#the-rules).
 
 ## 2. Launch
 
 On [Launch](/ads/launch), pick the product (or come from a private-label candidate's launch checklist, which fills the head terms and competitors).
 
-- **Head terms**: the 2-pack's five ("dog seat belt", "dog car seat belt", "dog seatbelt for car", "pet seat belt", "dog car harness seat belt"). Without a candidate they come from the [Keyword bank](/ads/search-terms?tab=keywords).
+- **Head terms**: the 2-pack's five ("dog seat belt", "dog car seat belt", "dog seatbelt for car", "pet seat belt", "dog car harness seat belt"). Without a candidate they come from the Keyword bank (the **Keywords** tab of the product's page).
 - **Competitor ASINs**: page-one listings to target on their product pages. The 2-pack has none, so its product-targeting campaign is left out: add a few.
 - **Daily budget**: £10 for all the campaigns together.
 - **Starting bid**: the higher of target × price × smoothed conversion and the account CPC × 0.8. For the 2-pack, £0.44.
@@ -51,9 +51,9 @@ The four campaigns (three for the 2-pack):
 
 ## 3. The weekly loop
 
-**Import.** In Amazon Ads, download the **bulk export** for the last 60 days (with search term data) and, if you can, the **daily Campaign report** for the last 30; drop both on **Import** on the [Ads Dashboard](/ads/dashboard?import=1). See [Ads: importing reports](/help/howto/ads-importing-reports).
+**Import.** In Amazon Ads, download the **bulk export** for the last 60 days (with search term data) and, if you can, the **daily Campaign report** for the last 30; drop both on **Import** on the [Campaigns & launch](/ads/launch?tab=imports&import=1). See [Ads: importing reports](/help/howto/ads-importing-reports).
 
-**Read three things on the [Dashboard](/ads/dashboard)**, in this order:
+**Read three things on the [All products](/products)**, in this order:
 
 1. **Listing health.** Amber means the listing (images, price, title) is the problem, not the bids: fix that first. More bid on a listing that doesn't convert buys more clicks that don't convert, so Bid up is held back meanwhile.
 2. **Profit after ads**, then **TACoS** and **organic share** on the tile. Negative profit with ACoS under target means the target is above break-even, or a cost is missing.
@@ -68,7 +68,7 @@ The four campaigns (three for the 2-pack):
 | **Bid down** | Approve, unless you're buying rank on that keyword during launch. The new bid is the one that hits the target at its smoothed conversion. |
 | **Bid up**, **Budget** | Approve when the product is profitable after ads. They need the daily Campaign report. |
 | **Placement** | Approve. It only raises a placement that's both better than its campaign and itself near the target. |
-| **N-gram negative / winner** | Read the examples in the reason ("cat" in "cat car seat belt", "cat harness belt"…): one word wasting across several terms. Check the word can't be part of a good term, then approve. See [N-grams](/ads/search-terms?tab=ngrams). |
+| **N-gram negative / winner** | Read the examples in the reason ("cat" in "cat car seat belt", "cat harness belt"…): one word wasting across several terms. Check the word can't be part of a good term, then approve. See [N-grams](/ads/keywords?tab=ngrams). |
 | **Stock guard** | Approve: it slows the ads before stock runs out, and proposes restoring the old values once stock is back. |
 | **Ranked — ease off** | Approve once organic rank is page one: the ad pays for a slot the listing already holds. |
 
@@ -88,11 +88,11 @@ The four campaigns (three for the 2-pack):
 | **Week 8** | Switch the phase to **steady**: the steady target applies. |
 | **Later** | When organic sales are over half for 30 days and there are 30+ reviews, the tile suggests **TACoS mode**: switch it on Price, costs and target. See [Ads: TACoS mode](/help/howto/ads-tacos-mode). |
 
-The plan's steps show on the product's section of the [Dashboard](/ads/dashboard).
+The plan's steps show on the product's section of the [All products](/products).
 
 ## 5. Monthly
 
-- **[Review](/ads/review)**: the AI monthly review, per product and account-wide, whether last month's uploaded batches worked (14 days before against 14 after), and three recommendations ranked by profit, each mapped to a rule. It costs a few pence. **Explain this product** on the dashboard gives a short read of one product's period.
+- **[Monthly AI review](/ads/automation?tab=review)** (Automation): the AI monthly review, per product and account-wide, whether last month's uploaded batches worked (14 days before against 14 after), and three recommendations ranked by profit, each mapped to a rule. It costs a few pence. **Explain this product** on its product page gives a short read of one product's period.
 - **Amber figures** under an AI answer are numbers that aren't in the data sent: check them before acting on them.
 - **[Stock → Reorder](/stock/reorder)**: when each item needs ordering, so the ads never run into a stock-out.
 
@@ -103,8 +103,8 @@ The plan's steps show on the product's section of the [Dashboard](/ads/dashboard
 | **High ACoS everywhere, CTR fine, conversion low** | A listing problem (listing health is amber). Fix the main image, price or title; bids won't fix it. |
 | **Spend nowhere near the budget, few impressions** | Bids too low for the searches (raise the starting bid or let Bid up act), or campaigns paused, or Amazon's default campaign taking the auctions (pause it). |
 | **Profit after ads negative though ACoS is under target** | The target is above break-even, or a cost is missing (landed cost, size). Set the target below break-even; use **Recommend**. |
-| **A search term in two campaigns, both paying** | The harvest's negative exact wasn't uploaded: approve the harvest's negative, or add the term as a negative from the [Keyword bank](/ads/search-terms?tab=keywords). |
-| **Proposals empty, or a rule silent** | No fresh import, or a rule can't check: **What the rules couldn't check** on [Proposals](/ads/proposals) and the notes on [Rules](/ads/rules) say why (a missing price, no daily report, an import longer than the rule's window). |
+| **A search term in two campaigns, both paying** | The harvest's negative exact wasn't uploaded: approve the harvest's negative, or add the term as a negative from the Keyword bank (the **Keywords** tab of the product's page). |
+| **Proposals empty, or a rule silent** | No fresh import, or a rule can't check: **What the rules couldn't check** on [Proposals](/ads/proposals) and the notes on [Rules](/ads/automation) say why (a missing price, no daily report, an import longer than the rule's window). |
 
 ## 7. What changes with the Amazon Ads API
 

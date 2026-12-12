@@ -9,7 +9,7 @@ Every day from 07:30 UK time the app reads each of your listings from Amazon: an
 
 ## Where to see it
 
-**Listing guard** on each product in **Ads → Dashboard** (open any product from **Ads → Listings**): the main image, title, brand, category, your price, status, bullet points, Amazon's issues with their severity, and the history of changes with before and after.
+**Listing guard** on each product in **All products** (open any product from **All products**): the main image, title, brand, category, your price, status, bullet points, Amazon's issues with their severity, and the history of changes with before and after.
 
 ## The alerts
 

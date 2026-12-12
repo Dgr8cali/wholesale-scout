@@ -9,7 +9,7 @@ import { CommandDialog, CommandEmpty, CommandGroup, CommandInput, CommandItem, C
 import { SidebarMenu, SidebarMenuButton, SidebarMenuItem } from "@/components/ui/sidebar";
 import { asinFromUrl } from "@/lib/check/parse";
 import { api } from "@/lib/ui/client";
-import { SHARED_NAV, WORKSPACES } from "@/lib/workspaces";
+import { NAV, FOOTER_NAV, PAGE_TABS } from "@/lib/workspaces";
 
 interface Found {
   products: { asin: string; title: string | null; brand: string | null }[];
@@ -20,11 +20,32 @@ interface Found {
 const Ctx = createContext<{ open: () => void }>({ open: () => {} });
 export const useCommandPalette = () => useContext(Ctx);
 
-/** Every page, the More ones too: [href, label, where]. */
-const PAGES = [
-  ...SHARED_NAV.map((n) => ({ ...n, where: "" })),
-  ...WORKSPACES.flatMap((w) => w.nav.map((n) => ({ ...n, where: w.label }))),
-];
+/** Old names, so they still find their new home ("Dashboard" finds All products). */
+const ALIASES: Record<string, string[]> = {
+  "/products": ["dashboard", "listings", "my products", "catalogue"],
+  "/ads/launch": ["launch", "imports", "import", "bulk"],
+  "/ads/keywords": ["search terms"],
+  "/ads/automation": ["rules", "ad settings", "apply", "kill switch", "auto-apply"],
+  "/ads/automation?tab=review": ["review", "ai"],
+  "/sourced-products": ["products", "wholesale products", "results"],
+  "/plan": ["plan", "order", "basket", "budget"],
+  "/find-suppliers": ["sourcing"],
+  "/suppliers?type=pl": ["suppliers & quotes", "alibaba"],
+};
+
+/** Every page and tab: the menu (with each item's tabs), then the pages' own tabs. [href, label, where]. */
+const PAGES = (() => {
+  const out: { href: string; label: string; where: string }[] = [];
+  const seen = new Set<string>();
+  const add = (p: { href: string; label: string; where: string }) => { if (!seen.has(p.href)) { seen.add(p.href); out.push(p); } };
+  for (const g of NAV) for (const n of g.items) {
+    add({ href: n.href, label: n.label, where: g.label ?? "" });
+    for (const t of n.tabs ?? []) add({ href: t.href, label: t.label, where: n.label });
+  }
+  for (const n of FOOTER_NAV) add({ ...n, where: "" });
+  for (const t of PAGE_TABS) add(t);
+  return out;
+})();
 
 /** Every typed word somewhere in the item's text (cmdk's fuzzy match finds "Products" in "electro"). */
 const matchWords = (value: string, search: string, keywords?: string[]) => {
@@ -40,7 +61,7 @@ const asinIn = (q: string) => {
 };
 
 /**
- * ⌘K / Ctrl+K: search or jump to anything. Every page (More included), quick actions, and
+ * ⌘K / Ctrl+K: search or jump to anything. Every page and tab, quick actions, and
  * products (ASIN, EAN or title), candidates and suppliers from the database (8 of each at most).
  */
 export function CommandPaletteProvider({ children }: { children: ReactNode }) {
@@ -100,16 +121,16 @@ export function CommandPaletteProvider({ children }: { children: ReactNode }) {
             <CommandItem value={`check an asin ${asin ?? ""}`} keywords={["check", "asin", "screen"]} onSelect={() => go(asin ? `/new-run?tab=check&asins=${asin}` : "/new-run?tab=check")}>
               <ScanSearchIcon /> Check an ASIN{asin && <span className="num text-muted-foreground">{asin}</span>}
             </CommandItem>
-            <CommandItem value="import ads bulk file" keywords={["import", "ads", "bulk", "report", "upload"]} onSelect={() => go("/ads/dashboard?import=1")}><FileUpIcon /> Import ads bulk file</CommandItem>
+            <CommandItem value="import ads bulk file" keywords={["import", "ads", "bulk", "report", "upload"]} onSelect={() => go("/ads/launch?tab=imports&import=1")}><FileUpIcon /> Import ads bulk file</CommandItem>
             <CommandItem value="new candidate" keywords={["new", "candidate", "private label", "add"]} onSelect={() => go("/pl/candidates?new=1")}><PlusIcon /> New candidate</CommandItem>
             <CommandItem value="new run" keywords={["new", "run", "upload", "price list", "screen"]} onSelect={() => go("/new-run")}><UploadIcon /> New run</CommandItem>
-            <CommandItem value="buy products" keywords={["buy", "products", "wholesale", "pass", "filter"]} onSelect={() => go("/products?verdict=buy")}><PackageIcon /> Buy products</CommandItem>
+            <CommandItem value="buy products" keywords={["buy", "products", "wholesale", "pass", "filter"]} onSelect={() => go("/sourced-products?verdict=buy")}><PackageIcon /> Buy products</CommandItem>
           </CommandGroup>
           <CommandGroup heading="Pages">
             {PAGES.map((p) => {
-              const Icon = NAV_ICON[p.href];
+              const Icon = NAV_ICON[p.href] ?? NAV_ICON[p.href.split("?")[0]];
               return (
-                <CommandItem key={p.href} value={`${p.where} ${p.label} ${p.href}`} keywords={[p.where, p.label]} onSelect={() => go(p.href)}>
+                <CommandItem key={p.href} value={`${p.where} ${p.label} ${p.href}`} keywords={[p.where, p.label, ...(ALIASES[p.href] ?? [])]} onSelect={() => go(p.href)}>
                   {Icon && <Icon />} {p.label}
                   {p.where && <CommandShortcut className="tracking-normal">{p.where}</CommandShortcut>}
                 </CommandItem>
@@ -119,7 +140,7 @@ export function CommandPaletteProvider({ children }: { children: ReactNode }) {
           {!!data?.products.length && (
             <CommandGroup heading="Products">
               {data.products.map((p) => (
-                <CommandItem key={p.asin} value={`product ${p.asin} ${p.title ?? ""} ${s}`} onSelect={() => go(`/products/${p.asin}`)}>
+                <CommandItem key={p.asin} value={`product ${p.asin} ${p.title ?? ""} ${s}`} onSelect={() => go(`/sourced-products/${p.asin}`)}>
                   <PackageIcon /> <span className="min-w-0 flex-1 truncate">{p.title ?? p.asin}</span>
                   <CommandShortcut className="num tracking-normal">{p.asin}</CommandShortcut>
                 </CommandItem>

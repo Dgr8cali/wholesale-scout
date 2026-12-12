@@ -71,7 +71,7 @@ export function ApplySettingsBox() {
         {data.autoEnabled ? <StatusChip tone="warn">On</StatusChip> : <StatusChip tone="neutral">Off: no scheduled runs</StatusChip>}
       </label>
       <div id="auto-switch-help" className="space-y-1 text-xs text-muted-foreground">
-        <p>Scheduled runs: after the daily Ads pull the rules run again (about 06:45 UK), then at 07:00 UK proposals from rules set to Auto are applied, only for products with &ldquo;Auto-apply for this product&rdquo; on (Dashboard → the product&apos;s Price, costs and target panel) and only on their days (Saturday unless you pick others). Off stops only the scheduled runs: Apply now still works while the kill switch is on.</p>
+        <p>Scheduled runs: after the daily Ads pull the rules run again (about 06:45 UK), then at 07:00 UK proposals from rules set to Auto are applied, only for products with &ldquo;Auto-apply for this product&rdquo; on (the product&apos;s page → Price, costs and target) and only on their days (Saturday unless you pick others). Off stops only the scheduled runs: Apply now still works while the kill switch is on.</p>
         <p>A run skips anything changed outside WS since WS last recorded it (another tool or a hand edit) and anything WS changed in the last 7 days. 3 or more API errors, or a rejected token, stop the run and switch Auto-apply off. Each run is listed in Proposals → Auto runs.</p>
       </div>
       {data.autoOffReason && !data.autoEnabled && <p role="status" className="rounded-lg bg-warn-soft px-3 py-2 text-sm text-warn-ink">Auto-apply switched itself off{data.autoOffAt ? ` on ${new Date(data.autoOffAt).toLocaleString("en-GB", { timeZone: "Europe/London", dateStyle: "medium", timeStyle: "short" })}` : ""}: {data.autoOffReason}</p>}

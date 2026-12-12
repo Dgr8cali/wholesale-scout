@@ -203,7 +203,7 @@ export function buildSteps(f: TodayFacts, now: Date): NextStep[] {
       id: `ads:goal:${g.id}`, workspace: "Ads", priority: 2, minutes: 3, since: g.createdAt,
       title: `Set ${shortName(g.title, g.asin)}'s goal to ${GOAL_LABEL[g.to as Goal] ?? g.to}?`,
       why: `${g.reason} Now ${GOAL_LABEL[g.from as Goal] ?? g.from}. Nothing changes until you set it: preview it on the product.`,
-      cta: { label: "Preview the goal", href: `/ads/dashboard?asin=${g.asin}` },
+      cta: { label: "Preview the goal", href: `/products/${g.asin}` },
       fingerprint: g.id,
     });
   }
@@ -212,7 +212,7 @@ export function buildSteps(f: TodayFacts, now: Date): NextStep[] {
       id: `ads:review-alert:${a.id}`, workspace: "Ads", priority: 1, minutes: 5, since: a.createdAt,
       title: `${a.kind === "rating_drop" ? "Star rating down" : "New 1- or 2-star rating"} on ${shortName(a.title, a.asin)}`,
       why: `${a.detail} Read the newest reviews on Amazon and check the listing, stock and returns.`,
-      cta: { label: "Open Reviews", href: `/ads/dashboard?asin=${a.asin}` },
+      cta: { label: "Open Reviews", href: `/products/${a.asin}?tab=reviews` },
       fingerprint: a.id,
     });
   }
@@ -239,7 +239,7 @@ export function buildSteps(f: TodayFacts, now: Date): NextStep[] {
       id: `ads:listing-alert:${a.id}`, workspace: "Ads", priority: ["hijacker", "buybox_lost", "listing_suppressed", "listing_issue"].includes(a.kind) ? 0 : 1, minutes: 10, since: a.createdAt,
       title: `${LISTING_TITLE[a.kind] ?? a.kind} on ${shortName(a.title, a.asin)}`,
       why: `${a.detail} ${LISTING_DO[a.kind] ?? ""}`.trim(),
-      cta: { label: a.kind.startsWith("listing_") ? "Open Listing guard" : "Open Listing watch", href: `/ads/dashboard?asin=${a.asin}` },
+      cta: { label: a.kind.startsWith("listing_") ? "Open Listing guard" : "Open Listing watch", href: `/products/${a.asin}?tab=listing` },
       fingerprint: a.id,
     });
   }
@@ -253,8 +253,8 @@ export function buildSteps(f: TodayFacts, now: Date): NextStep[] {
     out.push({
       // As old as the last import: everything Ads shows (proposals included) is that old.
       id: "ads:import", workspace: "Ads", title: `Import a fresh bulk file for ${name}`, minutes: 5, priority: 1, since: last ?? first.startDate,
-      why: `Its campaigns started on ${shortDate(first.startDate)} and no bulk file has been imported since (${lastTxt}). Until then the dashboard and the rules can't see them.`,
-      cta: { label: "Import bulk file", href: "/ads/dashboard?import=1" }, help: { label: "Show me how", href: "/help/howto/ads-importing-reports" },
+      why: `Its campaigns started on ${shortDate(first.startDate)} and no bulk file has been imported since (${lastTxt}). Until then All products and the rules can't see them.`,
+      cta: { label: "Import bulk file", href: "/ads/launch?tab=imports&import=1" }, help: { label: "Show me how", href: "/help/howto/ads-importing-reports" },
       fingerprint: `${last ?? "none"}:${launchedSince.map((l) => l.asin).sort().join(",")}`,
     });
   } else if (f.ads.products.length && (!last || daysBetween(last, today) > BULK_STALE_DAYS)) {
@@ -264,7 +264,7 @@ export function buildSteps(f: TodayFacts, now: Date): NextStep[] {
     out.push({
       id: "ads:import", workspace: "Ads", title: `Import a fresh bulk file for ${name}${live.length > 1 ? ` and ${plural(live.length - 1, "other")}` : ""}`, minutes: 5, priority: 1, since: last ?? nowIso,
       why: `The ads figures stop at the last bulk file: ${lastTxt}. A fresh one (last 30 days) brings spend, sales and the proposals up to date.`,
-      cta: { label: "Import bulk file", href: "/ads/dashboard?import=1" }, help: { label: "Show me how", href: "/help/howto/ads-importing-reports" },
+      cta: { label: "Import bulk file", href: "/ads/launch?tab=imports&import=1" }, help: { label: "Show me how", href: "/help/howto/ads-importing-reports" },
       fingerprint: `stale:${last ?? "none"}`,
     });
   }
@@ -292,7 +292,7 @@ export function buildSteps(f: TodayFacts, now: Date): NextStep[] {
       out.push({
         id: `ads:milestone:${l.asin}:${m.key}`, workspace: "Ads", title: m.title, minutes: m.key === "week1" ? 15 : 10, priority: 1, since: m.date,
         why: MILESTONE_WHY[m.key](l, m),
-        cta: { label: "Open the dashboard", href: `/ads/dashboard?asin=${l.asin}` }, help: { label: "Show me how", href: "/help/ads-playbook" },
+        cta: { label: "Open the product", href: `/products/${l.asin}` }, help: { label: "Show me how", href: "/help/ads-playbook" },
         fingerprint: m.date,
       });
     });

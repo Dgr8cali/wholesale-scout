@@ -81,7 +81,7 @@ function leadFacts(leads: Raw["leads"]) {
 const productLinks = (asin: string | null, stock: Raw["stock"]) => {
   if (!asin) return [];
   const item = stock.find((s) => s.asin === asin && !s.archived_at);
-  return [{ label: "Ads", href: `/ads/dashboard?asin=${asin}` }, ...(item ? [{ label: "Stock", href: `/stock/levels?item=${item.id}` }] : [])];
+  return [{ label: "Product", href: `/products/${asin}` }, ...(item ? [{ label: "Stock", href: `/stock/levels?item=${item.id}` }] : [])];
 };
 
 /** Every candidate as a card, and the products selling without one; or just one candidate's card. */
@@ -125,7 +125,7 @@ export async function pipelineBoard(now = new Date(), only?: string): Promise<{ 
         id: `asin:${p.asin}`, kind: "product", name: p.title || item?.name || p.asin, stage: "live", derived: "live", moved: false, status: null, parked: false,
         verdict: null, gates: [], gatesPassed: 0, gateLabel: "", next: null,
         detail: `${p.asin} · ${p.phase === "launch" ? "ads in their launch phase" : p.phase === "steady" ? "ads steady" : "in Ads"}`,
-        asin: p.asin, href: `/ads/dashboard?asin=${p.asin}`, links: productLinks(p.asin, r.stock), updatedAt: p.updated_at ?? "",
+        asin: p.asin, href: `/products/${p.asin}`, links: productLinks(p.asin, r.stock), updatedAt: p.updated_at ?? "",
       });
     }
   }

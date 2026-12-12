@@ -73,8 +73,11 @@ describe("the sign-in gate", () => {
   it("…and a live session opens every one; the page asked for comes back after signing in", async () => {
     const token = await createSession("akin@dgr8cali.co.uk", "passkey", {});
     for (const r of all) expect(passed(await proxy(req(r.path, cookie(token)))), r.path).toBe(true);
-    const res = await proxy(req("/ads/dashboard?tab=terms"));
-    expect(res.headers.get("location")).toBe("https://ws.test/login?next=%2Fads%2Fdashboard%3Ftab%3Dterms");
+    const res = await proxy(req("/ads/keywords?tab=ngrams"));
+    expect(res.headers.get("location")).toBe("https://ws.test/login?next=%2Fads%2Fkeywords%3Ftab%3Dngrams");
+    // An old address moves first (signed in or not), so the sign-in returns to its new home.
+    const old = await proxy(req("/ads/dashboard?asin=B0H9ZKYYHZ"));
+    expect([old.status, old.headers.get("location")]).toEqual([308, "https://ws.test/products/B0H9ZKYYHZ"]);
   });
 
   it("the sign-in page and its calls are open; nothing else is", async () => {

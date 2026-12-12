@@ -130,8 +130,8 @@ export default function FindSuppliersPage() {
 
   return <>
     <PageHeader
-      title="Sourcing"
-      crumbs={[{ label: "Wholesale", href: "/runs" }, { label: "Sourcing" }]}
+      title="Find suppliers"
+      crumbs={[{ label: "Suppliers", href: "/suppliers" }, { label: "Find suppliers" }]}
       subtitle="Search the web for wholesalers or manufacturers of a product. Each search takes a minute or two and costs about 20 cents."
       info={<>
         <p>Every type, country and price is read from the supplier&apos;s own page. Check a price on the page before relying on it.</p>

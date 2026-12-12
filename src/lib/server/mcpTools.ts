@@ -12,6 +12,7 @@ import { NEGATIVE_ENTITIES } from "../ads/edit";
 import { RULE_IDS, type RuleId } from "../ads/rules";
 import { ukDate } from "../adsapi/reports";
 import { rangeTotals } from "../profit/calc";
+import { profitByAsin } from "../profit/byAsin";
 import { adsDashboard, adsSettings, saveAdsProduct, saveAdsTarget } from "./ads";
 import { applyProposals, applySettings, changeLog, saveApplySettings, undoChange, type ChangeLogRow } from "./adsApply";
 import { autoRuns } from "./adsAuto";
@@ -141,22 +142,7 @@ const readTools: ToolDef[] = [
       const now = ctx.now ?? new Date();
       const { from, to } = periodRange(a.period as (typeof PERIODS)[number], now);
       const { result, titles } = await profitResult(now);
-      const inRange = (d: string) => d >= from && d <= to;
-      const byAsin = new Map<string, { units: number; sales: number; fees: number; adSpend: number; landed: number; profit: number; landedMissingUnits: number; refunds: number }>();
-      const get = (asin: string) => byAsin.get(asin) ?? byAsin.set(asin, { units: 0, sales: 0, fees: 0, adSpend: 0, landed: 0, profit: 0, landedMissingUnits: 0, refunds: 0 }).get(asin)!;
-      for (const o of result.orders) {
-        if (!o.asin || !inRange(o.date) || (a.asin && o.asin !== a.asin)) continue;
-        const x = get(o.asin);
-        if (o.kind === "refund") x.refunds += o.sales; else x.units += o.units;
-        x.sales += o.sales; x.fees += o.fees; x.adSpend += o.adCost; x.landed += o.landed ?? 0;
-        if (o.profit == null) x.landedMissingUnits += o.units; else x.profit += o.profit;
-      }
-      // Ad spend on days with no sale isn't in any order: it comes off here.
-      for (const l of result.lossDays) {
-        if (!inRange(l.date) || (a.asin && l.asin !== a.asin)) continue;
-        const x = get(l.asin);
-        x.adSpend += l.adSpend; x.profit -= l.adSpend;
-      }
+      const byAsin = profitByAsin(result, from, to, a.asin as string | undefined);
       const row = (asin: string, x: NonNullable<ReturnType<typeof byAsin.get>>) => ({
         asin, title: titles.get(asin) ?? null, units: x.units, sales: r2(x.sales), refunds: r2(x.refunds), fees: r2(x.fees), ad_spend: r2(x.adSpend), landed_cost: r2(x.landed),
         profit: r2(x.profit), margin_pct: x.sales > 0 ? r2((x.profit / x.sales) * 100) : null, units_missing_landed_cost: x.landedMissingUnits,

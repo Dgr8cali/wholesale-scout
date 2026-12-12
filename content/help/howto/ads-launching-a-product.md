@@ -1,11 +1,11 @@
 ---
 title: "Ads: launching a product"
-summary: Build a new product's four launch campaigns on Ads → Launch and launch them in Amazon through the Ads API (paused first), or as one bulk Create sheet, with the 60-day plan the rules follow.
+summary: Build a new product's four launch campaigns on Advertising → Campaigns & launch and launch them in Amazon through the Ads API (paused first), or as one bulk Create sheet, with the 60-day plan the rules follow.
 synonyms: [launch, launcher, new product, campaign structure, auto campaign, broad, exact, product targeting, launch plan, 60 days, bulk create, launch in amazon, enable launch, archive launch, launches, create paused]
 workspace: ads
 order: 4
 ---
-**Ads → Launch** builds a new product's launch campaigns and either creates them in Amazon through the Ads API (**Launch in Amazon**) or writes them as one bulk sheet to upload (**Create launch sheet**), with a 60-day plan.
+**Advertising → Campaigns & launch** builds a new product's launch campaigns and either creates them in Amazon through the Ads API (**Launch in Amazon**) or writes them as one bulk sheet to upload (**Create launch sheet**), with a 60-day plan.
 
 ## What you enter
 
@@ -18,8 +18,8 @@ Start from an **Ads product** or a **private-label candidate**:
 | Head terms | A candidate's Gate 5: its top 8 Opportunity Explorer search terms by volume |
 | Competitor ASINs | A candidate's page-one list |
 | Daily budget, all four | A candidate's Gate 7 launch advertising ÷ 60 (else £10) |
-| Launch target ACoS | The product's launch target, else Ads → Rules → Ad settings |
-| Starting bid | The higher of the launch target ACoS × price × the smoothed conversion (the product's conversion, else the account's, else 7%) and the account's CPC × 0.8 (Ads → Rules → Ad settings). Both figures show under the field, with the one used marked, and follow the price and target as you change them |
+| Launch target ACoS | The product's launch target, else Advertising → Automation → Ad settings |
+| Starting bid | The higher of the launch target ACoS × price × the smoothed conversion (the product's conversion, else the account's, else 7%) and the account's CPC × 0.8 (Advertising → Automation → Ad settings). Both figures show under the field, with the one used marked, and follow the price and target as you change them |
 
 ## The campaigns
 
@@ -55,7 +55,7 @@ Each item is logged in Proposals → Change log, marked "launch". It has no Undo
 
 ### Launches
 
-The **Launches** list on Ads → Launch shows each launch, its items and their status:
+The **Launches** list on Advertising → Campaigns & launch shows each launch, its items and their status:
 
 - **Enable launch** switches a paused launch on. The ads, keywords, targets and ad groups go first and the campaigns last, so nothing runs half made. The auto campaign's loose match and complements stay paused. The cap is checked again first.
 - **Archive this launch** archives its campaigns in Amazon. Archiving is permanent in Amazon, so tick to confirm.

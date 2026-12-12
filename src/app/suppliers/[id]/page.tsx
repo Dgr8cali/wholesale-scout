@@ -246,7 +246,7 @@ function StockSection({ data }: { data: Detail }) {
             { id: "date", header: "Ordered", sortValue: (p) => p.ordered_on, cell: (p) => <span className="num whitespace-nowrap">{p.ordered_on}</span> },
             {
               id: "item", header: "Item", mobile: "title", className: "max-w-64", sortValue: (p) => p.item?.name ?? p.product?.title ?? p.asin,
-              cell: (p) => (p.stock_item_id ? <Link className="hover:underline" href={`/stock/levels?item=${p.stock_item_id}`}>{p.item?.name ?? p.asin}</Link> : <Link className="hover:underline" href={`/products/${p.asin}`}>{p.product?.title ?? p.asin}</Link>),
+              cell: (p) => (p.stock_item_id ? <Link className="hover:underline" href={`/stock/levels?item=${p.stock_item_id}`}>{p.item?.name ?? p.asin}</Link> : <Link className="hover:underline" href={`/sourced-products/${p.asin}`}>{p.product?.title ?? p.asin}</Link>),
             },
             {
               id: "order", header: "Order", sortValue: (p) => p.order_id,

@@ -153,7 +153,7 @@ export function Detail({ r, fav, onNote, onWaive, onWatch, onCost, stacked = fal
     {(r.status === "done" || asin) && (
       <div className="flex flex-wrap items-center gap-x-3">
         {r.status === "done" && <Checked at={r.updated_at} recheck={recheck} />}
-        {asin && <Link className="link text-xs font-medium" href={`/products/${asin}`} onClick={(e) => e.stopPropagation()}>Product page →</Link>}
+        {asin && <Link className="link text-xs font-medium" href={`/sourced-products/${asin}`} onClick={(e) => e.stopPropagation()}>Product page →</Link>}
       </div>
     )}
     <div className={cn("grid gap-4", !stacked && "lg:grid-cols-[2fr_1fr_1fr]")}>

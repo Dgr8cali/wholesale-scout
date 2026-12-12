@@ -48,7 +48,7 @@ test("phone: the menu drawer closes after choosing a page", async ({ page }) => 
   await page.getByRole("button", { name: "Menu" }).click();
   const drawer = page.locator("[data-mobile=true][data-sidebar=sidebar]");
   await expect(drawer).toBeVisible();
-  await drawer.getByRole("link", { name: "Products" }).click();
+  await drawer.getByRole("link", { name: "All products", exact: true }).click();
   await page.waitForURL("**/products");
   await expect(drawer).toBeHidden();
 });

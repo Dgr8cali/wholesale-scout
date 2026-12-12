@@ -167,7 +167,7 @@ export function alertEmail(asin: string, title: string | null, a: NewAlert, sell
     body: [namedDetail(a.detail, a.sellerId, sellerName)],
     sellers: seller ? [seller] : [],
     list: a.kind === "hijacker" && a.sellerId ? { heading: "What to do:", items: HIJACK_CHECKLIST, after: "The app doesn't contact sellers." } : undefined,
-    link: { label: "Listing watch in Wholesale Scout", url: `${appUrl()}/ads/dashboard?asin=${asin}` },
+    link: { label: "Listing watch in Wholesale Scout", url: `${appUrl()}/products/${asin}?tab=listing` },
   });
 }
 
@@ -250,7 +250,7 @@ export async function advanceListingWatch(opts: { now?: Date; sp?: SpApiClient |
     const msg = (e as Error).message.slice(0, 300);
     if (isSpTokenRejected(e)) {
       await patchState({ last_error: `Amazon rejected the SP-API token: ${msg}`, next_attempt_at: iso(plusMin(now, 60)) });
-      await notifySystem("sp-token", "Amazon Seller Central connection rejected", `Amazon rejected the SP-API token while checking offers for the listing watch (${msg.slice(0, 200)}). Hijacker and Buy Box checks stop until it's authorised again.`, "/ads/dashboard");
+      await notifySystem("sp-token", "Amazon Seller Central connection rejected", `Amazon rejected the SP-API token while checking offers for the listing watch (${msg.slice(0, 200)}). Hijacker and Buy Box checks stop until it's authorised again.`, "/products");
       return { state: "needs reconnect", error: msg };
     }
     // Still throttled after the client's backoff: wait a few minutes before the same batch again.
@@ -414,7 +414,7 @@ export async function matchEconomics(snaps: Snapshot[], now = new Date()): Promi
   }));
 }
 
-/* ---------- Ads → Listings: every watched ASIN in one table ---------- */
+/* ---------- All products: every watched ASIN in one table ---------- */
 
 export interface ListingRow {
   asin: string; title: string | null; type: ProductType; myPrice: number | null; lowestPrice: number | null;

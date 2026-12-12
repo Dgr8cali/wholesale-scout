@@ -24,7 +24,7 @@ export function RecordPurchaseDialog({ variant = "default" }: { variant?: "defau
   const [hits, setHits] = useState<Hit[] | null>(null);
   const [unknown, setUnknown] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const go = (asin: string) => { setOpen(false); router.push(`/products/${asin}?record=1#purchases`); };
+  const go = (asin: string) => { setOpen(false); router.push(`/sourced-products/${asin}?record=1#purchases`); };
 
   async function find() {
     const s = q.trim();

@@ -3,7 +3,7 @@ import { handle } from "@/lib/server/http";
 import { goalPresets, saveGoalPresets } from "@/lib/server/adsGoals";
 import { DEFAULT_PRESETS } from "@/lib/ads/goals";
 
-/** The goal presets (Ads → Rules → Ad settings → Goals), with the built-in defaults. */
+/** The goal presets (Advertising → Automation → Ad settings → Goals), with the built-in defaults. */
 export const GET = handle(async () => Response.json({ presets: await goalPresets(), defaults: DEFAULT_PRESETS }));
 
 /** { presets } (partial): saved over the current ones; bad values fall back to the defaults. */

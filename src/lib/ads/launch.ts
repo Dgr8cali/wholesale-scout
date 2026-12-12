@@ -77,7 +77,7 @@ export function buildLaunch(i: LaunchInput): Launch {
   const plan: PlanStep[] = [
     { from: i.startDate, to: addDays(i.startDate, 13), title: "Weeks 1–2: harvest only", detail: `Let the campaigns gather data at ${pct(i.targetAcos)} target ACoS. Approve harvests and clear-cut negatives only; the rules hold back bid changes.` },
     { from: addDays(i.startDate, 14), to: addDays(i.startDate, 27), title: "Week 3: first bid-downs", detail: "Bid-down proposals start: keywords with 10+ clicks far over target come down." },
-    { from: addDays(i.startDate, 28), to: addDays(i.startDate, 48), title: "Week 5: lower the target", detail: `Lower the launch target ACoS by 5 points, to ${pct(lowered)} (dashboard → the product's targets).` },
+    { from: addDays(i.startDate, 28), to: addDays(i.startDate, 48), title: "Week 5: lower the target", detail: `Lower the launch target ACoS by 5 points, to ${pct(lowered)} (the product's page → Price, costs and target).` },
     { from: addDays(i.startDate, 49), to: addDays(i.startDate, 59), title: "Week 8: steady state", detail: `Switch the product's phase to steady${i.steadyTargetAcos != null ? ` (target ${pct(i.steadyTargetAcos)})` : ""}.` },
   ];
   return { changes, campaigns, plan, warnings };

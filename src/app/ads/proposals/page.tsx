@@ -185,10 +185,10 @@ function AdsProposals() {
     <div className="space-y-6">
       <PageHeader
         title="Proposals"
-        crumbs={[{ label: "Ads", href: "/ads/dashboard" }, { label: "Proposals" }]}
+        crumbs={[{ label: "Advertising" }, { label: "Proposals" }]}
         subtitle={tab === "review" ? "What your rules suggest. Apply what you agree with to Amazon Ads, or approve it and export the bulk sheet." : tab === "log" ? "Every change sent to Amazon Ads, with an undo for each." : tab === "auto" ? "Each scheduled auto-apply run: what was applied, what was skipped and why." : "Every bulk sheet: download it, mark it uploaded, revert or discard it."}
         info={<>
-          <p>Proposals come from your <Link className="link" href="/ads/rules">rules</Link>, run on the imported data. Approve what you agree with, then export the bulk sheet and upload it in Amazon Ads (Campaign manager → Bulk operations).</p>
+          <p>Proposals come from your <Link className="link" href="/ads/automation">rules</Link>, run on the imported data. Approve what you agree with, then export the bulk sheet and upload it in Amazon Ads (Campaign manager → Bulk operations).</p>
           <p><b>Apply now</b> and <b>Apply selected</b> send the change straight to Amazon Ads through the API, held to the limits in Rules → Ad settings → Apply (off until you turn it on). A value Amazon has changed since the import is skipped as stale. Every change is in the Change log, with an undo.</p>
           <p>A bulk sheet changes nothing in Amazon Ads until you upload it. Skip keeps a proposal away for 30 days, Snooze for 14. Confidence: low under 10 clicks, medium 10–29, high from 30 clicks or 3 orders.</p>
         </>}
@@ -231,7 +231,7 @@ function AdsProposals() {
         </Button>
       </div>
 
-      {applyOn === false && <p className="text-sm text-muted-foreground">Applying to Amazon Ads is switched off. Turn it on in <Link className="link" href="/ads/rules?tab=settings">Rules → Ad settings → Apply</Link>, or export the bulk sheet.</p>}
+      {applyOn === false && <p className="text-sm text-muted-foreground">Applying to Amazon Ads is switched off. Turn it on in <Link className="link" href="/ads/automation?tab=settings">Rules → Ad settings → Apply</Link>, or export the bulk sheet.</p>}
       {run && <ApplyResults run={run.run} labels={run.labels} onClose={() => setRun(null)} />}
 
       <DataTable
@@ -243,7 +243,7 @@ function AdsProposals() {
         rowClassName={(p) => (p.status === "approved" ? "bg-success-soft/40" : undefined)}
         empty={data.proposals.length
           ? { icon: <LightbulbIcon />, title: "No proposals match the filters", description: "Clear a filter to see the rest.", action: <Button variant="secondary" onClick={() => { setRule(""); setConf(""); setCampaign(""); setPick(""); }}>Clear filters</Button> }
-          : { icon: <LightbulbIcon />, title: "No proposals", description: `Nothing for the rules to change in the data imported.${held ? ` ${data.held.skipped} skipped and ${data.held.snoozed} snoozed are held back.` : ""}`, action: <Button asChild><Link href="/ads/dashboard?import=1">Import a newer bulk export</Link></Button> }}
+          : { icon: <LightbulbIcon />, title: "No proposals", description: `Nothing for the rules to change in the data imported.${held ? ` ${data.held.skipped} skipped and ${data.held.snoozed} snoozed are held back.` : ""}`, action: <Button asChild><Link href="/ads/launch?tab=imports&import=1">Import a newer bulk export</Link></Button> }}
       />
 
       {grams && grams.rows.length > 0 && <NgramCard d={grams} />}
@@ -291,7 +291,7 @@ function NgramCard({ d }: { d: NgramData }) {
       <div className="flex flex-wrap items-baseline gap-2">
         <h2 className="font-semibold">N-grams</h2>
         <span className="text-xs text-muted-foreground">{fired.length ? `${fired.length} gram${fired.length === 1 ? "" : "s"} fire Rule 9 or 10: ${fired.map((r) => `"${r.gram}" (${r.trigger})`).join(", ")}` : "No gram fires Rule 9 (negative) or Rule 10 (winner) on this data"}</span>
-        <Link href="/ads/search-terms?tab=ngrams" className="link ml-auto text-xs font-medium whitespace-nowrap">All n-grams →</Link>
+        <Link href="/ads/keywords?tab=ngrams" className="link ml-auto text-xs font-medium whitespace-nowrap">All n-grams →</Link>
       </div>
       <div className="flex flex-wrap gap-2">{waste.map((r) => (
         <span key={r.asin + r.gram} className="rounded-full bg-subtle px-3 py-1 text-xs" title={`${r.clicks} clicks, £${r.cost.toFixed(2)} spent, ${r.orders} orders, in ${r.terms} terms (${r.convertingTerms} with an order)`}>

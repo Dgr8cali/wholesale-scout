@@ -1,11 +1,11 @@
 ---
-title: Plan
+title: Order planner
 summary: The order planner picks which products to buy, how many and from whom to make the most profit a month within your budget.
 synonyms: [order planner, purchase order, basket, budget, optimise, buy list, qogita cart]
 route: /plan
 order: 11
 ---
-The Plan page turns your passing products into an order. It picks the products and quantities that make the most profit a month within your budget, grouped into one order per supplier. You can pin, exclude and change quantities, and the plan recomputes as you go.
+The **Order planner** (Find products → Wholesale → Order planner, at /plan; it used to be called Plan) turns your passing products into an order. It picks the products and quantities that make the most profit a month within your budget, grouped into one order per supplier. You can pin, exclude and change quantities, and the plan recomputes as you go.
 
 ## What it plans from
 

@@ -19,7 +19,7 @@ interface DryRun { counts: Record<RuleId, { total: number; byAsin: Record<string
 
 const UNIT: Record<Threshold["unit"], string> = { count: "", times: "×", pct: "%", gbp: "£", days: "days", points: "points" };
 
-/** Ads → Rules → Rules: each rule's thresholds, on/off and mode, with what it would propose now. */
+/** Automation → Rules: each rule's thresholds, on/off and mode, with what it would propose now. */
 export function RulesTab() {
   const [saved, setSaved] = useState<RulesConfig | null>(null);
   const [draft, setDraft] = useState<RulesConfig | null>(null);

@@ -4,9 +4,8 @@ summary: One place per product for every search term worth knowing (Opportunity 
 synonyms: [keyword bank, keywords, search terms, opportunity explorer terms, head terms, add as exact, add as negative, track rank, keyword research]
 workspace: ads
 order: 6
-route: /ads/search-terms
 ---
-**Ads → Search terms → Keywords** (and **Keyword bank** under each product on the dashboard) keeps every term worth knowing for a product in one table.
+The **Keyword bank**, on the **Keywords** tab of each product's page, keeps every term worth knowing for a product in one table.
 
 ## Where its terms come from
 
@@ -37,11 +36,11 @@ Every column sorts.
 
 Tick terms, then:
 
-- **Add as exact**: an exact keyword in the product's newest enabled Exact campaign (or the one set in **Harvest into campaign** on the dashboard), at the bid for the target ACoS at the term's smoothed conversion (its own clicks and orders, pulled towards the product's; see [Ads: rules and proposals](/help/howto/ads-rules-and-proposals#the-rules)).
+- **Add as exact**: an exact keyword in the product's newest enabled Exact campaign (or the one set in **Harvest into campaign** on the product's page), at the bid for the target ACoS at the term's smoothed conversion (its own clicks and orders, pulled towards the product's; see [Ads: rules and proposals](/help/howto/ads-rules-and-proposals#the-rules)).
 - **Add as negative**: a campaign-level negative exact in each of the product's broad and auto campaigns that lack it.
 - **Track rank**: added to the [rank checks](/help/howto/ads-rank-checks).
 
-**Add as exact** and **Add as negative** are queued on **Ads → Proposals** as already approved (you chose them), and go out with the next bulk sheet. A term already exact, already negatived or already queued is skipped, and the message says so.
+**Add as exact** and **Add as negative** are queued on **Advertising → Proposals** as already approved (you chose them), and go out with the next bulk sheet. A term already exact, already negatived or already queued is skipped, and the message says so.
 
 ## The launcher
 

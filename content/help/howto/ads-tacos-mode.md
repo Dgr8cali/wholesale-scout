@@ -17,13 +17,13 @@ On the product's **Price, costs and target**: **Optimise for** → **TACoS**, an
 
 **Break-even TACoS** = margin ÷ price. The ads may take the whole margin of every unit sold, organic and ad, before the product loses money, not just the margin on the units the ads sold. The panel shows the figure, and the units split.
 
-The rules still see each keyword's ACoS, so TACoS mode turns the target TACoS into the ACoS it allows: target TACoS ÷ the ad share of sales (ad sales ÷ all sales), capped at 100%. At a 20% target TACoS with half the sales from ads, keywords may run at 40% ACoS. The product's target on the dashboard, its search-term chips and the bid rules all use that, and each reason ends "TACoS mode: target TACoS 20% ÷ 50% ad share of sales = 40% ACoS allowed". **Ranked — ease off** lowers bids 25% instead of 20%: an organic page-one slot is worth more in this mode.
+The rules still see each keyword's ACoS, so TACoS mode turns the target TACoS into the ACoS it allows: target TACoS ÷ the ad share of sales (ad sales ÷ all sales), capped at 100%. At a 20% target TACoS with half the sales from ads, keywords may run at 40% ACoS. The product's target on its product page, its search-term chips and the bid rules all use that, and each reason ends "TACoS mode: target TACoS 20% ÷ 50% ad share of sales = 40% ACoS allowed". **Ranked — ease off** lowers bids 25% instead of 20%: an organic page-one slot is worth more in this mode.
 
 ## Listing health
 
 Under each product's tile, **Listing health** compares the ad **CTR** (clicks ÷ impressions) and **CVR** (orders ÷ clicks) with the niche, over the last 30 days of the daily Campaign report, else the whole import (it says which), once there are 100+ clicks:
 
 - **CVR benchmark**: the linked private-label candidate's Gate 3 search conversion (Opportunity Explorer), else the account's median across products.
-- **CTR benchmark**: 0.4% (Ads → Rules → Ad settings → CTR benchmark).
+- **CTR benchmark**: 0.4% (Advertising → Automation → Ad settings → CTR benchmark).
 
-Under 60% of either benchmark, it turns amber: "Likely a listing problem, not a bidding one — fix images/price/title before raising bids". While it does, **Bid up** proposals are held back for the product, and Ads → Rules' notes say why. More bid on a listing that doesn't convert buys more clicks that don't convert.
+Under 60% of either benchmark, it turns amber: "Likely a listing problem, not a bidding one — fix images/price/title before raising bids". While it does, **Bid up** proposals are held back for the product, and Advertising → Automation' notes say why. More bid on a listing that doesn't convert buys more clicks that don't convert.

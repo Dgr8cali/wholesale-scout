@@ -1,7 +1,7 @@
 # Wholesale Scout: status
 
 Read this first in a new session. Keep it current: every commit that changes a feature updates
-it (what's built, the backlog, the rough edges). Last updated: 30 Dec 2026 (Ads goal modes, step 7.1: one goal per product from its break-even ACoS, every product on Custom, previews, launch-plan suggestions, set_product_goal in the MCP server; before that, stock in the MCP product tools; the MCP server: Claude, as a claude.ai custom connector, uses WS at /mcp with OAuth 2.1; 13 read tools and 11 write tools through the UI's own functions, logged as source 'mcp'; Settings → Security → Connected apps).
+it (what's built, the backlog, the rough edges). Last updated: 31 Dec 2026 (navigation reorganised: daily use first, one home per concept, 15 sidebar links, every old address redirected; before that, Ads goal modes, step 7.1: one goal per product from its break-even ACoS, every product on Custom, previews, launch-plan suggestions, set_product_goal in the MCP server; before that, stock in the MCP product tools; the MCP server: Claude, as a claude.ai custom connector, uses WS at /mcp with OAuth 2.1; 13 read tools and 11 write tools through the UI's own functions, logged as source 'mcp'; Settings → Security → Connected apps).
 
 Wholesale Scout is a single-user Amazon UK seller's workbench: Next.js 16 (App Router, `proxy.ts`
 sign-in gate: passkeys, email links, extension tokens), self-hosted Supabase (Postgres, RLS on, service-role access from the server only),
@@ -676,6 +676,45 @@ adsApply `emailRun`, reviewTracker `emailAlerts` (marks `emailed_at` when sent o
 Resend), `ALERT_EMAIL_TO`; a test email from Settings → Notifications reached the Gmail inbox. The `SMTP_*` settings were removed from
 the server: Netcup blocks outbound mail ports (from the host, `mail.dgr8cali.co.uk` timed out on 465 and 587 on 20 Dec), and Resend
 sends over HTTPS. The SMTP path stays in the code and would be preferred again if `SMTP_HOST/USER/PASS` were set.
+
+## Navigation reorganised (31 Dec 2026)
+
+Information architecture only; no feature changed. The sidebar (`src/lib/workspaces.ts` NAV, 15 links, no More toggles) is
+Today; **My products**: All products; **Advertising**: Proposals (badge), Campaigns & launch, Keywords, Automation; **Money**:
+Profit; **Stock**: Stock levels, Restock & purchases, Records; **Find products**: Wholesale, Private label, Suppliers; Settings
+and Help at the bottom. A menu item with `tabs` is a family of pages that keep their URLs (Wholesale: Runs, New run, Sourced
+products, Shortlist, Sellers, Brands, Order planner; Private label: Pipeline, Candidates, Niches; Suppliers: Suppliers, Find
+suppliers; Restock & purchases: Reorder, Purchases; Records: Movements, Sales, Import): `PageHeader` shows them as link tabs
+(`components/ui/link-tabs.tsx`) on each of those pages. Phones keep the drawer.
+
+- **All products** (`/products`, `lib/server/myProducts.ts`, `GET /api/my-products`): my Amazon products (listings watched,
+  ads, launch plans) in one table: stock and days of cover, Buy Box and offers, ACoS against target and break-even, profit over
+  30 days (`lib/profit/byAsin.ts`, shared with MCP `get_profit`), goal, open alerts, Auto-apply; Needs attention; the
+  unassigned and archived campaigns below. It replaces the Ads Dashboard picker and Ads → Listings.
+- **Product page** (`/products/[asin]`, `components/products/ProductPage.tsx`; the per-product parts in `ProductAds.tsx`,
+  moved from the old dashboard): Overview, Ads, Keywords, Listing & Buy Box, Reviews, Stock, Profit, History (the change log
+  filtered by `?asin=`), with a product switcher. An ASIN that isn't mine (`isMyProduct`) redirects (307) to
+  `/sourced-products/[asin]`, so the extension's Open in app and old links still land.
+- **Sourced products**: the wholesale Products list and product analysis moved to `/sourced-products` (`/products?<filters>`
+  and `/products/ASIN?record=1` redirect there).
+- **Keywords** (`/ads/keywords`): Search terms, Keyword finder, N-grams, Negatives check. A product's keyword bank and listing
+  keywords are on its page's Keywords tab.
+- **Automation** (`/ads/automation`): Rules, Ad settings (kill switch, Auto-apply, limits, caps), Goals (each product's goal
+  and the presets), Dayparting, Monthly AI review (under Automation: it judges the applied batches, maps its advice to rules
+  and is scheduled in Ad settings). Settings → Amazon → Connections keeps the Ads API, SP-API (status shown), profile and pulls.
+- **Campaigns & launch** (`/ads/launch`): Launch, Launches, SB / SD, Imports (Import sheet via `?import=1`).
+- **Suppliers** (`/suppliers?type=wholesale|pl|quotes`): wholesale suppliers, private-label supplier leads (candidate filter)
+  and quotes on one page; both data sources unchanged. "Sourcing" is now **Find suppliers**; "Plan" is the **Order planner**.
+- **Settings**: four tabs (General, Sourcing, Amazon, Stock) over the same `?tab=<section>` addresses.
+- **Redirects** (`lib/moved.ts`, 308 from the proxy before sign-in, query kept; tested case by case in `moved.test.ts`):
+  /ads/dashboard (→ /products, `?asin=` → /products/ASIN, `?import`/`?tab=imports` → Campaigns & launch → Imports),
+  /ads/imports, /ads/listings, /ads/rules (`?tab=settings` → Ad settings), /settings?tab=ads, /ads/dayparting, /ads/review,
+  /ads/search-terms (`?asin=` → the product's Keywords tab, `?tab=ngrams`), /ads/ngrams, /pl/suppliers (`?tab=quotes`),
+  /pl/quotes; `/ads` → /products. Emails, next steps, Ask Scout and the MCP tools link to the new addresses (alerts open the
+  product's Listing & Buy Box or Reviews tab).
+- ⌘K indexes every menu item, family tab and page tab (`PAGE_TABS`), with the old names as aliases ("dashboard", "rules",
+  "sourcing", "plan"). The shell's counts add `/` = open listing alerts (Today's badge).
+- e2e: `e2e/routes.ts` lists the new routes and each product-page tab; `E2E_ONLY=/products,/ads` limits a run to some paths.
 
 ## Ads goal modes (30 Dec 2026)
 

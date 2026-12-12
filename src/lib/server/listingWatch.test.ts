@@ -89,7 +89,7 @@ describe("the hourly listing watch", () => {
     expect(h).toMatchObject({ kind: "hijacker", dedupeKey: `listing:${OWN}:hijacker`, dedupeHours: 6 });
     expect(h.text).toContain("https://www.amazon.co.uk/sp?seller=HIJ");
     expect(h.text).toContain("brandregistry.amazon.co.uk");
-    expect(h.text).toContain(`/ads/dashboard?asin=${OWN}`);
+    expect(h.text).toContain(`/products/${OWN}?tab=listing`);
     // Seller names: from the cache (Keepa isn't set up in tests); unknown ones keep the id.
     expect(h.text).toContain("Seller on your listing: Seller name unknown\n  Seller ID: HIJ");
     const u = notified.calls.find((c) => c.subject.startsWith("Undercut"))!;

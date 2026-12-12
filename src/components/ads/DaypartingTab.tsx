@@ -8,7 +8,6 @@ import { ErrorState } from "@/components/States";
 import { DataTable, type DataColumn } from "@/components/ui/data-table";
 import { FileDrop } from "@/components/ui/file-drop";
 import { Kpi } from "@/components/ui/kpi";
-import { PageHeader } from "@/components/ui/page-header";
 import { TableSkeleton } from "@/components/ui/skeletons";
 import { StatusChip } from "@/components/ui/status-chip";
 import { HOURLY_COLUMNS_HINT } from "@/lib/ads/hourly";
@@ -29,10 +28,14 @@ const COLS: DataColumn<HourlyImport>[] = [
   { id: "note", header: "Note", cell: (r) => <span className="text-xs text-muted-foreground">{r.error ?? r.file_name ?? ""}</span> },
 ];
 
-export default function DaypartingPage() {
+/**
+ * Automation → Dayparting: lower bids in the hours that waste money (and, optionally, raise them in
+ * the hours that sell), from hourly data per campaign, with the hourly data it works from.
+ */
+export function DaypartingTab() {
   return (
     <div className="space-y-8">
-      <PageHeader title="Dayparting" subtitle="Lower bids in the hours that waste money (and, optionally, raise them in the hours that sell), from hourly data per campaign. UK time. WS moves the bids itself and puts the base bid back at each window's end." />
+      <p className="text-sm text-muted-foreground">Lower bids in the hours that waste money (and, optionally, raise them in the hours that sell), from hourly data per campaign. UK time. WS moves the bids itself and puts the base bid back at each window&apos;s end.</p>
       <DaypartEngine />
       <HourlyData />
     </div>

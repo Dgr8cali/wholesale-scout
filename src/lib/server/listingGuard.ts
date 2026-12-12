@@ -62,7 +62,7 @@ export function guardEmail(asin: string, title: string | null, a: GuardAlert) {
     label: ALERT_TITLE[a.kind], subjectLead: a.notByMe ? "Changed, not by you: " : "", asin, title,
     body: [first, ...(!changed && rest.length ? [rest.join(" ")] : [])],
     beforeAfter: changed ? { before: a.before, after: a.after } : undefined,
-    link: { label: "Listing guard in Wholesale Scout", url: `${appUrl()}/ads/dashboard?asin=${asin}` },
+    link: { label: "Listing guard in Wholesale Scout", url: `${appUrl()}/products/${asin}?tab=listing` },
   });
 }
 
@@ -136,7 +136,7 @@ export async function advanceListingGuard(opts: { now?: Date; sp?: SpApiClient |
       const msg = (e as Error).message.slice(0, 200);
       if (isSpTokenRejected(e)) {
         await patchState({ pending: pending.slice(done), last_error: `Amazon rejected the SP-API token: ${msg}`, next_attempt_at: iso(plusMin(now, 60)) });
-        await notifySystem("sp-token", "Amazon Seller Central connection rejected", `Amazon rejected the SP-API token while reading listings for the Listing guard (${msg}). Listing checks stop until it's authorised again.`, "/ads/listings");
+        await notifySystem("sp-token", "Amazon Seller Central connection rejected", `Amazon rejected the SP-API token while reading listings for the Listing guard (${msg}). Listing checks stop until it's authorised again.`, "/products");
         return { state: "needs reconnect", error: msg };
       }
       if (e instanceof SpApiError && e.status === 429) {

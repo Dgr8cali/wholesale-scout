@@ -5,7 +5,7 @@ synonyms: [quotes, supplier quote, compare suppliers, comparison, sample scores,
 workspace: pl
 order: 3
 ---
-**Private label → Suppliers & quotes → Quotes** (the old Quotes page; `/pl/quotes` opens it) lists every candidate with its quotes, chosen landed cost and price multiple (sort by any column); pick one to work on its quotes. Each candidate's page has the same **Quotes** section on its **Suppliers & quotes** tab, with a **List** / **Compare** switch (it remembers the one you used).
+**Suppliers → Quotes** (the old Quotes page; `/pl/quotes` opens it) lists every candidate with its quotes, chosen landed cost and price multiple (sort by any column); pick one to work on its quotes. Each candidate's page has the same **Quotes** section on its **Suppliers & quotes** tab, with a **List** / **Compare** switch (it remembers the one you used).
 
 ## Asking for quotes: RFQ text
 

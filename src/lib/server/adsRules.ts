@@ -291,7 +291,7 @@ export async function decide(ids: string[], action: "approve" | "skip" | "snooze
     const rows: { id: string; changes: BulkChange[] }[] = [];
     for (const c of chunks(ids)) rows.push(...(must(await db().from("ads_proposals").select("id, changes").in("id", c), "proposals") as typeof rows));
     ids = rows.filter((r) => r.changes?.length).map((r) => r.id);
-    if (!ids.length) throw new Error("No destination: pick a campaign in Harvest into campaign (Ads → Dashboard → Price, costs and target) first");
+    if (!ids.length) throw new Error("No destination: pick a campaign in Harvest into campaign (the product's page → Price, costs and target) first");
   }
   const now = new Date();
   const patch = action === "approve" ? { status: "approved", hold_until: null }

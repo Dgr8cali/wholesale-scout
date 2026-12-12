@@ -37,14 +37,16 @@ function value(field: string, v: string | null): string {
 const when = (iso: string) => new Date(iso).toLocaleString("en-GB", { timeZone: "Europe/London", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
 
 /** Proposals → Change log: every change sent to Amazon Ads, with an undo for each one applied. */
-export function ChangeLogTab() {
+export function ChangeLogTab({ asin }: { asin?: string } = {}) {
   const [rows, setRows] = useState<LogRow[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [confirm, setConfirm] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   // ?run=: one run's rows (from Auto runs).
   const run = useSearchParams().get("run");
-  const load = useCallback(() => api<{ rows: LogRow[] }>(`/api/ads/change-log${run ? `?run=${encodeURIComponent(run)}` : ""}`).then((r) => setRows(r.rows)).catch((e: Error) => setError(e.message)), [run]);
+  // asin: one product's rows (its page's History tab).
+  const query = new URLSearchParams([...(run ? [["run", run]] : []), ...(asin ? [["asin", asin]] : [])]).toString();
+  const load = useCallback(() => api<{ rows: LogRow[] }>(`/api/ads/change-log${query ? `?${query}` : ""}`).then((r) => setRows(r.rows)).catch((e: Error) => setError(e.message)), [query]);
   useEffect(() => { load(); }, [load]);
   if (error) return <ErrorState title="Couldn't load the change log" message={error} />;
   if (!rows) return <TableSkeleton rows={6} columns={6} />;

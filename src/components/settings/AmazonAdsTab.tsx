@@ -1,6 +1,7 @@
 "use client";
 
 import { DatabaseBackupIcon, PlugIcon, RefreshCwIcon, UnplugIcon } from "lucide-react";
+import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
 import { toast } from "sonner";
@@ -89,6 +90,8 @@ export function AmazonAdsTab() {
   const needsReconnect = c.needsReconnect || st?.connection.needsReconnect;
   return (
     <div className="space-y-5">
+      <p className="text-sm text-muted-foreground">The connections to Amazon: Selling Partner API, the Ads API, the advertiser profile and the automatic pulls. How the ads behave (rules, Apply, Auto-apply, limits and caps, goals, dayparting) is on <Link className="link" href="/ads/automation">Advertising → Automation</Link>.</p>
+      <SpApiStatus />
       <section className="panel space-y-4 p-4 sm:p-5">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <SectionTitle title={<>Amazon Ads API</>}>Connects through Login with Amazon (scope advertising::campaign_management) to the Europe Ads API, read only: the app asks Amazon for reports and never changes a campaign, bid, budget or keyword. The refresh token is stored encrypted. The bulk-sheet import keeps working whether or not this is connected.</SectionTitle>
@@ -178,11 +181,24 @@ const cell = (t: Totals | null, key: keyof Totals) => (t == null ? "—" : key =
 const same = (a: Totals | null, b: Totals | null, key: keyof Totals) => a != null && b != null && Math.abs(a[key] - b[key]) < 0.01;
 const COLS: [keyof Totals, string][] = [["cost", "Spend"], ["sales", "Sales"], ["orders", "Orders"], ["clicks", "Clicks"], ["impressions", "Impr."]];
 
+/** The Selling Partner API's state, as the top bar's status check reads it (the keys are server settings). */
+function SpApiStatus() {
+  const [check, setCheck] = useState<{ ok: boolean | null; detail: string } | null>(null);
+  useEffect(() => { api<{ checks: { key: string; ok: boolean | null; detail: string }[] }>("/api/shell").then((r) => setCheck(r.checks.find((c) => c.key === "spapi") ?? null)).catch(() => setCheck(null)); }, []);
+  return (
+    <section className="panel flex flex-wrap items-start justify-between gap-3 p-4 sm:p-5">
+      <SectionTitle title="Selling Partner API (SP-API)">Your seller account: FBA stock, orders and settlements, listings and offers, gating checks. Set on the server (SPAPI_CLIENT_ID, SPAPI_CLIENT_SECRET, SPAPI_REFRESH_TOKEN, SPAPI_SELLER_ID).</SectionTitle>
+      {check ? <StatusChip tone={check.ok ? "good" : "bad"}>{check.detail}</StatusChip> : <Skeleton className="h-6 w-40 rounded-full" />}
+    </section>
+  );
+}
+
 function CompareTable({ title, rows, first }: { title: string; rows: CompareRow[]; first: string }) {
   return (
     <div className="space-y-2">
       <h3 className="text-sm font-semibold">{title}</h3>
-      <div className="overflow-x-auto rounded-lg border border-border">
+      {/* Scrolls sideways on a phone: focusable, so the keyboard can scroll it too. */}
+      <div className="overflow-x-auto rounded-lg border border-border" tabIndex={0} role="region" aria-label={`${title}: API and imported`}>
         <table className="w-full text-sm">
           <caption className="sr-only">{title}: API and imported</caption>
           <thead className="bg-subtle text-left text-xs text-muted-foreground">

@@ -57,7 +57,7 @@ const ANSWER_SCHEMA = {
   type: "object",
   properties: {
     answer: { type: "string", description: "The answer in plain English, two to five sentences" },
-    figures: { type: "array", items: { type: "object", properties: { label: { type: "string" }, value: { type: "string" }, href: { type: "string", description: "The app page it comes from, e.g. /ads/dashboard?asin=…" } } } },
+    figures: { type: "array", items: { type: "object", properties: { label: { type: "string" }, value: { type: "string" }, href: { type: "string", description: "The app page it comes from, e.g. /products/…" } } } },
     links: { type: "array", items: { type: "object", properties: { label: { type: "string" }, href: { type: "string" } } } },
     missing: { type: "array", items: { type: "string" }, description: "Data that was needed and isn't there; empty when nothing was missing" },
     cannot: { type: "array", description: "Things asked for that Scout may not do or propose; empty otherwise", items: { type: "object", properties: { request: { type: "string", description: "What was asked, e.g. approve the bid changes" }, href: { type: "string", description: "The app page where the seller can do it" }, page: { type: "string", description: "That page's name, e.g. Ads → Proposals" } } } },

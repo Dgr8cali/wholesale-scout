@@ -136,8 +136,8 @@ export default function PlanPage() {
   const header = (
     <div className="space-y-2">
       <PageHeader
-        title="Plan"
-        crumbs={[{ label: "Wholesale", href: "/runs" }, { label: "Plan" }]}
+        title="Order planner"
+        crumbs={[{ label: "Wholesale", href: "/runs" }, { label: "Order planner" }]}
         subtitle={`The products and quantities that make the most profit a month${data ? ` on ${data.profile}` : ""}.`}
         info={<>
           <p>Each line stays within the line cap and sells within the months limit at your share, MOQs and case sizes kept, and a supplier is used only if its lines reach its MOV.</p>
@@ -283,7 +283,7 @@ function lineColumns({ lineCap, qty, onPin, onExclude, onQty }: {
       cell: (x) => {
         const c = x.c;
         return <>
-          <p className="line-clamp-2 text-sm">{c.asin ? <Link className="hover:text-link hover:underline" href={`/products/${c.asin}`}>{c.title ?? c.ean}</Link> : c.title ?? c.ean}</p>
+          <p className="line-clamp-2 text-sm">{c.asin ? <Link className="hover:text-link hover:underline" href={`/sourced-products/${c.asin}`}>{c.title ?? c.ean}</Link> : c.title ?? c.ean}</p>
           <p className="num text-xs font-normal text-muted-foreground">
             {c.brand} · {c.asin ? <a className="link" href={`https://www.amazon.co.uk/dp/${c.asin}`} target="_blank" rel="noreferrer">{c.asin}</a> : c.ean}
             {c.verdict === "warn" && <span className="font-sans text-warn-ink" title={gates(c.warnGates)}> · Check: {gates(c.warnGates) || "yes"}</span>}

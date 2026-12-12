@@ -34,7 +34,7 @@ export function AutoRunsTab() {
       <div className="flex flex-wrap items-center gap-2 text-sm">
         <span>Auto-apply</span>{data.autoEnabled ? <StatusChip tone="warn">On</StatusChip> : <StatusChip tone="neutral">Off</StatusChip>}
         <span className="ml-2">Kill switch</span>{data.killSwitch ? <StatusChip tone="warn">On</StatusChip> : <StatusChip tone="neutral">Off: nothing is sent</StatusChip>}
-        <Link className="link ml-2" href="/ads/rules">Switches and limits (Rules → Ad settings → Apply)</Link>
+        <Link className="link ml-2" href="/ads/automation">Switches and limits (Rules → Ad settings → Apply)</Link>
       </div>
       {data.offReason && !data.autoEnabled && <p role="status" className="rounded-lg bg-warn-soft px-3 py-2 text-sm text-warn-ink">Auto-apply switched itself off{data.offAt ? ` (${when(data.offAt)})` : ""}: {data.offReason}</p>}
       {!data.emailConfigured && <p className="text-xs text-muted-foreground">Run summaries aren&apos;t emailed yet: email isn&apos;t set up on the server (RESEND_API_KEY and ALERT_EMAIL_TO; see Settings → Notifications).</p>}

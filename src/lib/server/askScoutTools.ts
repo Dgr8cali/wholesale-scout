@@ -67,7 +67,7 @@ async function findProducts(input: { query?: string }): Promise<ToolResult> {
   ]);
   const out: { asin: string | null; name: string; where: string; href: string }[] = [];
   for (const p of must(ads, "ads products") as { asin: string; title: string | null }[]) {
-    if (asin ? p.asin === asin : matches(q, p.title, p.asin)) out.push({ asin: p.asin, name: p.title ?? p.asin, where: "Ads product", href: `/ads/dashboard?asin=${p.asin}` });
+    if (asin ? p.asin === asin : matches(q, p.title, p.asin)) out.push({ asin: p.asin, name: p.title ?? p.asin, where: "Ads product", href: `/products/${p.asin}` });
   }
   for (const s of must(stock, "stock items") as { id: string; sku: string; name: string; asin: string | null; status: string }[]) {
     if (asin ? s.asin === asin : matches(q, s.name, s.sku, s.asin)) out.push({ asin: s.asin, name: s.name, where: `Stock item (SKU ${s.sku}, ${s.status})`, href: "/stock/levels" });
@@ -84,7 +84,7 @@ async function findProducts(input: { query?: string }): Promise<ToolResult> {
     const prods = must(await (asin ? d.from("products").select("ean, asin, title").eq("asin", asin) : d.from("products").select("ean, asin, title").ilike("title", `%${longest}%`)).limit(60), "products") as { ean: string; asin: string | null; title: string | null }[];
     const hit = prods.filter((p) => p.asin && (asin || matches(q, p.title, p.asin))).filter((p, i, a) => a.findIndex((x) => x.asin === p.asin) === i).slice(0, 8);
     const favs = hit.length ? must(await d.from("favourites").select("ean, asin").in("ean", hit.map((h) => h.ean)), "shortlist") as { ean: string; asin: string | null }[] : [];
-    for (const p of hit) out.push({ asin: p.asin, name: p.title ?? p.asin!, where: `Wholesale product (EAN ${p.ean}${favs.some((f) => f.ean === p.ean && f.asin === p.asin) ? ", on Shortlist" : ", not on Shortlist"})`, href: `/products/${p.asin}` });
+    for (const p of hit) out.push({ asin: p.asin, name: p.title ?? p.asin!, where: `Wholesale product (EAN ${p.ean}${favs.some((f) => f.ean === p.ean && f.asin === p.asin) ? ", on Shortlist" : ", not on Shortlist"})`, href: `/sourced-products/${p.asin}` });
   }
   return { data: { query: q, found: out.slice(0, 15), note: out.length ? undefined : "Nothing of yours matches." }, links: out.slice(0, 5).map((o) => ({ label: o.name, href: o.href })) };
 }
@@ -126,7 +126,7 @@ async function productMetrics(input: { asin?: string; from?: string; to?: string
       amazonSales: { from, to, byChannel: Object.fromEntries(byChannel), note: byChannel.size ? undefined : "No Amazon orders recorded for this ASIN in these dates (the SP-API sync fills this)." },
       campaigns: camps.map((c) => ({ name: c.name, state: c.state, spend: r2(c.totals?.cost), sales: r2(c.totals?.sales), acosPct: pct(c.ratios?.acos) })).slice(0, 10),
     },
-    links: [{ label: "Ads dashboard", href: `/ads/dashboard?asin=${asin}` }, { label: "Product", href: `/products/${asin}` }],
+    links: [{ label: "Product page", href: `/products/${asin}` }, { label: "Sourcing analysis", href: `/sourced-products/${asin}` }],
   };
 }
 
@@ -204,7 +204,7 @@ async function suppliersLookup(input: { query?: string; status?: string }): Prom
       quotes: qs.map((x) => ({ supplier: x.supplier_name, candidate: candName.get(x.candidate_id) ?? null, unitPrice: r2(x.unit_price), currency: x.currency, moq: x.moq, leadTimeDays: x.lead_time_days, status: x.status, lastChanged: x.updated_at.slice(0, 10) })),
       note: "A lead's status is set by you on Suppliers & quotes: 'contacted' means messaged with no quote recorded yet.",
     },
-    links: [{ label: "Suppliers & quotes", href: "/pl/suppliers" }, { label: "Quotes", href: "/pl/suppliers?tab=quotes" }, { label: "Wholesale suppliers", href: "/suppliers" }],
+    links: [{ label: "Suppliers & quotes", href: "/suppliers?type=pl" }, { label: "Quotes", href: "/suppliers?type=quotes" }, { label: "Wholesale suppliers", href: "/suppliers" }],
   };
 }
 

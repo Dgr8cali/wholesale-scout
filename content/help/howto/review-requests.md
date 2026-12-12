@@ -36,7 +36,7 @@ The app waits at least a second between requests to Amazon. A long run carries o
 
 ## Did the requests bring reviews?
 
-The **Reviews gained since requests started** tile counts the ratings your products gained since the first request was sent. Each product's own figures are on **Ads → Dashboard**, under **Reviews**:
+The **Reviews gained since requests started** tile counts the ratings your products gained since the first request was sent. Each product's own figures are on **All products**, under **Reviews**:
 
 - the star rating and the ratings count today, with 90-day sparklines;
 - the last 8 weeks: requests sent that week, ratings gained and the star rating's change;

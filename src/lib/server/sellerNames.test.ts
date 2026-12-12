@@ -90,7 +90,7 @@ describe("alert emails", () => {
     expect(m.text).toContain("Seller Fish Direct (A2W) is at £4.00");
     expect(m.text).toContain("Cheapest other offer: Fish Direct\n  Seller ID: A2W\n  Storefront: https://www.amazon.co.uk/sp?seller=A2W\n  Fulfilment: FBA\n  Price: £4.00");
     expect(m.text).toContain("See all offers: https://www.amazon.co.uk/gp/offer-listing/B000LXUWU4");
-    expect(m.text).toMatch(/Listing watch in Wholesale Scout: https:\/\/.+\/ads\/dashboard\?asin=B000LXUWU4$/);
+    expect(m.text).toMatch(/Listing watch in Wholesale Scout: https:\/\/.+\/products\/B000LXUWU4\?tab=listing$/);
     expect(m.html).toContain(">Listing watch in Wholesale Scout</a>");
   });
 

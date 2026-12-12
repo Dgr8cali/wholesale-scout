@@ -68,7 +68,7 @@ function Controls({ o, reload }: { o: DaypartOverview; reload: () => void }) {
     <section aria-labelledby="dp-run" className="space-y-3">
       <h2 id="dp-run" className="text-base font-semibold">How it runs</h2>
       <p className="text-sm text-muted-foreground">
-        Bids move only when all three are on: <b>Apply</b> here, the <Link className="link" href="/ads/rules?tab=settings">Apply kill switch</Link> ({o.killSwitch ? "on" : "off"}), and the product&apos;s own <b>Dayparting</b> switch below (all off).
+        Bids move only when all three are on: <b>Apply</b> here, the <Link className="link" href="/ads/automation?tab=settings">Apply kill switch</Link> ({o.killSwitch ? "on" : "off"}), and the product&apos;s own <b>Dayparting</b> switch below (all off).
         Each window moves a campaign&apos;s enabled keyword and target bids from their base bid (never from a moved bid), within the bid floor and ceiling, and puts the base back at the window&apos;s end, also after WS was down. A bid changed in Amazon during a window is kept as the new base. A campaign whose bids another tool (such as AdPilotPro) or you changed in the last 7 days is left alone.
       </p>
       {o.offReason && <p className="text-sm text-danger">Dayparting set itself to Propose{o.offAt ? ` on ${hhmm(o.offAt)}` : ""}: {o.offReason}</p>}
@@ -109,7 +109,7 @@ function Products({ o, reload }: { o: DaypartOverview; reload: () => void }) {
     catch (e) { toast.error((e as Error).message); } finally { setBusy(null); }
   };
   const cols: DataColumn<DaypartOverview["products"][number]>[] = [
-    { id: "p", header: "Product", mobile: "title", cell: (r) => <Link className="link" href={`/ads/dashboard?asin=${r.asin}`}><span className="line-clamp-1">{r.title ?? r.asin}</span><span className="num text-xs text-muted-foreground">{r.asin}</span></Link> },
+    { id: "p", header: "Product", mobile: "title", cell: (r) => <Link className="link" href={`/products/${r.asin}`}><span className="line-clamp-1">{r.title ?? r.asin}</span><span className="num text-xs text-muted-foreground">{r.asin}</span></Link> },
     { id: "c", header: "Campaigns", numeric: true, cell: (r) => r.campaigns },
     { id: "s", header: "With a schedule", numeric: true, mobile: 1, cell: (r) => r.proposed },
     { id: "v", header: "Est. saving, 30 days", numeric: true, mobile: 2, cell: (r) => gbp(r.saving30) },
@@ -208,8 +208,9 @@ function HeatmapPanel({ products }: { products: DaypartOverview["products"] }) {
                     const share = max > 0 && v != null ? v / max : 0;
                     return (
                       <td key={c.hour} title={`${d} ${String(c.hour).padStart(2, "0")}:00 · £${c.cost.toFixed(2)} spend, ${c.clicks} clicks, ${c.orders} orders, ACoS ${c.acos == null ? "—" : c.acos === Infinity ? "no sales" : `${Math.round(c.acos * 100)}%`}`}
-                        className={cn("num h-7 w-9 rounded-sm text-center", c.thin && "opacity-40")}
-                        style={{ background: v != null && share > 0 ? `color-mix(in oklch, var(${m.worse ? "--destructive" : "--primary"}) ${Math.round(10 + share * 60)}%, transparent)` : undefined }}>
+                        // Too few clicks to read: greyed (muted text on a dashed outline, no colour), still legible.
+                        className={cn("num h-7 w-9 rounded-sm text-center", c.thin && "text-muted-foreground outline-1 -outline-offset-1 outline-border outline-dashed")}
+                        style={{ background: !c.thin && v != null && share > 0 ? `color-mix(in oklch, var(${m.worse ? "--destructive" : "--primary"}) ${Math.round(10 + share * 60)}%, transparent)` : undefined }}>
                         {m.fmt(c)}
                       </td>
                     );

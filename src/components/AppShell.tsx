@@ -1,14 +1,13 @@
 "use client";
 
-import { ChevronRightIcon } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { createContext, Fragment, useContext, useEffect, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from "react";
+import { createContext, Fragment, useContext, useEffect, useState, type CSSProperties, type ReactNode } from "react";
 import { CommandPaletteButton, CommandPaletteProvider } from "@/components/CommandPalette";
 import { Logo } from "@/components/Logo";
 import { AskScoutProvider } from "@/components/today/AskScout";
 import { NAV_ICON } from "@/components/navIcons";
-import { SHARED_NAV, WORKSPACES, type NavItem, type Workspace } from "@/lib/workspaces";
+import { FOOTER_NAV, NAV, navItemFor, navTabFor, type NavItem } from "@/lib/workspaces";
 import { CrumbsProvider, useCrumbs, useHasPageHeader } from "@/components/Crumbs";
 import { QogitaCartButton, QogitaCartProvider } from "@/components/QogitaCart";
 import { ThemeToggle } from "@/components/ThemeToggle";
@@ -23,11 +22,10 @@ import {
 import { StatusChip } from "@/components/ui/status-chip";
 import type { ShellCheck, ShellData } from "@/app/api/shell/route";
 import { api } from "@/lib/ui/client";
-import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 
-/** Home and a workspace's own root (/pl, the Pipeline) match only themselves, not the pages under them. */
-const isActive = (href: string, path: string) => (href === "/" || href === "/pl" ? path === href : path === href || path.startsWith(`${href}/`));
+/** The menu item a page belongs to is highlighted: its own page, its tabs' pages, and their detail pages. */
+const isActive = (n: NavItem, path: string) => navItemFor(path) === n;
 
 /** The top bar's checks and the sidebar's counts, refreshed every minute and on focus. */
 const ShellCtx = createContext<{ data: ShellData | null; down: boolean }>({ data: null, down: false });
@@ -51,7 +49,7 @@ function NavLink({ n, path }: { n: NavItem; path: string }) {
   const { isMobile, setOpenMobile } = useSidebar();
   return (
     <SidebarMenuItem>
-      <SidebarMenuButton asChild isActive={isActive(n.href, path)} tooltip={count ? `${n.label} (${count})` : n.label}>
+      <SidebarMenuButton asChild isActive={isActive(n, path)} tooltip={count ? `${n.label} (${count})` : n.label}>
         <Link href={n.href} onClick={() => isMobile && setOpenMobile(false)}>
           {Icon && <Icon />}
           <span>{n.label}</span>
@@ -62,50 +60,11 @@ function NavLink({ n, path }: { n: NavItem; path: string }) {
   );
 }
 
-// Each workspace's "More" is remembered in this browser (closed by default).
-const moreKey = (id: string) => `nav.more.${id}`;
-const moreListeners = new Set<() => void>();
-const readMore = (id: string) => { try { return localStorage.getItem(moreKey(id)) === "1"; } catch { return false; } };
-const writeMore = (id: string, open: boolean) => {
-  try { localStorage.setItem(moreKey(id), open ? "1" : "0"); } catch { /* not remembered */ }
-  moreListeners.forEach((l) => l());
-};
-const subscribeMore = (l: () => void) => { moreListeners.add(l); return () => { moreListeners.delete(l); }; };
-
-function WorkspaceGroup({ w, path }: { w: Workspace; path: string }) {
-  const main = w.nav.filter((n) => !n.more), more = w.nav.filter((n) => n.more);
-  const saved = useSyncExternalStore(subscribeMore, () => readMore(w.id), () => false);
-  // The page you're on is never hidden: its More opens (without changing what's remembered).
-  const here = more.some((n) => isActive(n.href, path));
-  const open = saved || here;
-  return (
-    <SidebarGroup>
-      <SidebarGroupLabel>{w.label}</SidebarGroupLabel>
-      <SidebarGroupContent>
-        <SidebarMenu>
-          {main.map((n) => <NavLink key={n.href} n={n} path={path} />)}
-          {more.length > 0 && (
-            <SidebarMenuItem>
-              <SidebarMenuButton onClick={() => writeMore(w.id, !saved)} aria-expanded={open} disabled={here && !saved}
-                tooltip={`${open ? "Fewer" : "More"} ${w.label} pages`} className="text-muted-foreground disabled:opacity-100">
-                <ChevronRightIcon className={cn("transition-transform", open && "rotate-90")} />
-                <span>More</span>
-              </SidebarMenuButton>
-            </SidebarMenuItem>
-          )}
-          {open && more.map((n) => <NavLink key={n.href} n={n} path={path} />)}
-        </SidebarMenu>
-      </SidebarGroupContent>
-    </SidebarGroup>
-  );
-}
-
 function AppSidebar() {
   const path = usePathname();
   // On a phone the menu is a drawer: any move to another page (a menu item, the logo, ⌘K) closes it.
   const { isMobile, setOpenMobile } = useSidebar();
   useEffect(() => { if (isMobile) setOpenMobile(false); }, [path, isMobile, setOpenMobile]);
-  const today = SHARED_NAV.filter((n) => n.href === "/"), pinned = SHARED_NAV.filter((n) => n.href !== "/");
   return (
     <Sidebar collapsible="icon">
       <SidebarHeader className="gap-3">
@@ -122,14 +81,15 @@ function AppSidebar() {
         <CommandPaletteButton />
       </SidebarHeader>
       <SidebarContent>
-        <SidebarGroup>
-          <SidebarGroupLabel>Home</SidebarGroupLabel>
-          <SidebarGroupContent><SidebarMenu>{today.map((n) => <NavLink key={n.href} n={n} path={path} />)}</SidebarMenu></SidebarGroupContent>
-        </SidebarGroup>
-        {WORKSPACES.map((w) => <WorkspaceGroup key={w.id} w={w} path={path} />)}
+        {NAV.map((g) => (
+          <SidebarGroup key={g.id} className={g.label ? undefined : "pb-0"}>
+            {g.label && <SidebarGroupLabel>{g.label}</SidebarGroupLabel>}
+            <SidebarGroupContent><SidebarMenu>{g.items.map((n) => <NavLink key={n.href} n={n} path={path} />)}</SidebarMenu></SidebarGroupContent>
+          </SidebarGroup>
+        ))}
       </SidebarContent>
       <SidebarFooter className="border-t border-sidebar-border">
-        <SidebarMenu>{pinned.map((n) => <NavLink key={n.href} n={n} path={path} />)}</SidebarMenu>
+        <SidebarMenu>{FOOTER_NAV.map((n) => <NavLink key={n.href} n={n} path={path} />)}</SidebarMenu>
       </SidebarFooter>
       <SidebarRail />
     </Sidebar>
@@ -175,8 +135,8 @@ function TopTitle() {
   const path = usePathname();
   const hasHeader = useHasPageHeader();
   if (hasHeader) return null;
-  const nav = [...SHARED_NAV, ...WORKSPACES.flatMap((w) => w.nav)].find((n) => isActive(n.href, path));
-  const title = crumbs.length ? crumbs[crumbs.length - 1].label : nav?.label;
+  const nav = navItemFor(path);
+  const title = crumbs.length ? crumbs[crumbs.length - 1].label : nav ? navTabFor(nav, path)?.label ?? nav.label : undefined;
   return title ? <p className="min-w-0 truncate text-sm font-medium">{title}</p> : null;
 }
 
@@ -202,7 +162,7 @@ function PageCrumbs() {
   );
 }
 
-/** Collapsible grouped sidebar (a drawer on phones), the top bar, the breadcrumb and the page. */
+/** The grouped sidebar (collapsible to icons; a drawer on phones), the top bar, the breadcrumb and the page. */
 export function AppShell({ defaultOpen, qogita, children }: { defaultOpen: boolean; qogita: boolean; children: ReactNode }) {
   // The sign-in page and the connect-an-app consent page stand alone: no sidebar, and none of the shell's data.
   const path = usePathname();

@@ -1,249 +1,106 @@
 "use client";
 
-import { ChevronRightIcon, FileUpIcon, HistoryIcon, KeyRoundIcon, LayoutDashboardIcon, MegaphoneIcon } from "lucide-react";
+/**
+ * A product's ads, shared by the product page (/products/[asin]) and All products: its header, key
+ * figures and economics, campaigns, keywords, stock, launch plan, and the campaigns no product owns.
+ * (Formerly the Ads dashboard, which listed every product's section on one page.)
+ */
+
+import { ChevronRightIcon, KeyRoundIcon, MegaphoneIcon } from "lucide-react";
 import Link from "next/link";
-import { useRouter, useSearchParams } from "next/navigation";
-import { Suspense, useCallback, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import { toast } from "sonner";
-import { EmptyState, ErrorState } from "@/components/States";
 import { Button } from "@/components/ui/button";
 import { DataTable, type DataColumn } from "@/components/ui/data-table";
 import { InfoTip, SectionTitle } from "@/components/ui/info-tip";
 import { Kpi } from "@/components/ui/kpi";
-import { PageHeader } from "@/components/ui/page-header";
 import { StatusChip, type Tone } from "@/components/ui/status-chip";
 import { Switch } from "@/components/ui/switch";
-import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { useTab } from "@/lib/ui/useTab";
 import { Input } from "@/components/ui/input";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import { Sparkline } from "@/components/results/Sparkline";
-import { ProductPicker, useAdsProduct } from "@/components/ads/ProductPicker";
 import { ProductThumb } from "@/components/ProductThumb";
 import { canTakeKeywords } from "@/lib/ads/destination";
 import type { Ratios, TermStatus, Totals } from "@/lib/ads/metrics";
 import { api } from "@/lib/ui/client";
 import { cn } from "@/lib/utils";
-import { KeywordBankPanel } from "@/components/ads/KeywordBank";
-import { ListingKeywordsPanel } from "@/components/ads/ListingKeywordsPanel";
-import { ReviewsPanel } from "@/components/ads/ReviewsPanel";
-import { ListingWatchPanel, WatchSettingsForm } from "@/components/ads/ListingWatchPanel";
-import { ListingGuardPanel } from "@/components/ads/ListingGuardPanel";
+import { WatchSettingsForm } from "@/components/ads/ListingWatchPanel";
 import { TextButton } from "@/components/ui/text-button";
 import { ChipToggle } from "@/components/ui/chip-toggle";
 import { ListButton } from "@/components/ui/list-button";
-import { KpiSkeleton, PanelSkeleton, TableSkeleton } from "@/components/ui/skeletons";
-import dynamic from "next/dynamic";
-import { ExplainPanel, TargetsPanel } from "@/components/ads/AiPanels";
-import { BidStateForm, BulkBidBar, CampaignDetailButton, EditButton, RecentEdits } from "@/components/ads/DirectEdit";
-import { AdTypeFilter, AdTypeSplit, AdTypeTag, isAdTypeFilter, type AdTypeFilterValue } from "@/components/ads/AdTypeBits";
+import { TargetsPanel } from "@/components/ads/AiPanels";
+import { BidStateForm, BulkBidBar, CampaignDetailButton, EditButton } from "@/components/ads/DirectEdit";
+import { AdTypeTag, type AdTypeFilterValue } from "@/components/ads/AdTypeBits";
 import type { AdType, Share, ShareBasis, TypeSplit } from "@/lib/ads/adType";
-import { GoalBadge, GoalPanel, type GoalState, type GoalSuggestion } from "@/components/ads/GoalBits";
+import { GoalBadge, type GoalState } from "@/components/ads/GoalBits";
 
-// The Import sheet and the imports history load when they're opened (the AI panels are on the
-// first screen, so they load with the page: lazily, their request would wait for their code).
-const ImportFlow = dynamic(() => import("@/components/ads/ImportFlow").then((m) => m.ImportFlow));
-const ImportsHistory = dynamic(() => import("@/components/ads/ImportFlow").then((m) => m.ImportsHistory), { loading: () => <TableSkeleton rows={6} columns={5} /> });
 
-interface Economics {
+export interface Economics {
   price: number; fees: number | null; landed: number | null; priceSource: "manual" | "keepa" | "ads" | null; referralCategory: string;
   referral: number | null; fba: number | null; storage: number | null; returns: number | null; sizeKnown: boolean; margin: number | null; breakEvenAcos: number | null; needs: string[];
 }
-interface Insights {
+export interface Insights {
   period: string; tacos: number | null; organicShare: number | null; share30: { value: number; period: string } | null; reviews: number | null; suggestTacos: boolean;
   split: { adUnits: number; totalUnits: number | null; adSales: number; totalSales: number | null };
   breakEvenTacos: number | null; optimise: "acos" | "tacos"; targetTacos: number | null; acosForTacos: { acos: number; adShare: number | null; capped: boolean } | null;
   health: { status: "ok" | "problem" | "not enough data"; message: string; problems: string[] };
 }
-interface AsinRow { asin: string; title: string | null; campaigns: number; totals: Totals; ratios: Ratios; economics: Economics; phase: "launch" | "steady"; targetAcos: number; profitAfterAds: number | null; from: string | null; to: string | null; insights?: Insights; harvestCampaignId: string | null; autoApply?: boolean; autoApplyDays?: number[];
+export interface AsinRow { asin: string; title: string | null; campaigns: number; totals: Totals; ratios: Ratios; economics: Economics; phase: "launch" | "steady"; targetAcos: number; profitAfterAds: number | null; from: string | null; to: string | null; insights?: Insights; harvestCampaignId: string | null; autoApply?: boolean; autoApplyDays?: number[];
   byType?: Record<AdType, TypeSplit>; shared?: { campaign: string; name: string; share: number; basis: ShareBasis }[]; goal?: GoalState }
-interface CampaignRow {
+export interface CampaignRow {
   id: string; campaign_id: string | null; name: string; state: string | null; targeting: string | null; asin: string | null; asin_source: string | null;
   totals: Totals | null; ratios: Ratios | null; source: string | null; from: string | null; to: string | null; breakEvenAcos: number | null; targetAcos: number; profitAfterAds: number | null;
   bidding_strategy: string | null; budget: number | null; keywords: number; negatives: number; advertised: string[];
   adType?: AdType; mainAsin?: string | null; shares?: Share[]; asins?: string[] | null;
   placements: { placement: string; percentage: number | null; totals: Totals; ratios: Ratios; from: string | null; to: string | null }[];
 }
-interface Matched { text: string; matchType: string | null; clicks: number; cost: number; orders: number }
-interface TermRow { campaign: string; campaignName: string; term: string; asin: string | null; totals: Totals; ratios: Ratios; status: TermStatus; why: string; from: string; to: string; breakEvenAcos: number | null; targetAcos: number; matched: Matched[] }
-interface Stock { fulfillable: number; inbound: number; home?: number; tiktok_fbt?: number; total?: number; unitsPerDay: number | null; daysOfCover: number | null; source: string; updatedAt: string | null }
-interface Plan { asin: string; start_date: string; input: { price: number; headTerms: string[] }; plan: { from: string; to: string | null; title: string; detail: string }[]; batch_id: string | null }
-interface KeywordRow { keywordId: string; campaign: string; campaignName: string; adType?: AdType; asin: string | null; text: string; matchType: string; bid: number | null; state: string | null; clicks: number; cost: number; orders: number; sales: number; ranks: { position: number | null; page: number | null; checkedAt: string }[] }
-interface Dash { settings: { targetAcos: number; cpc: number; cpcAuto: boolean }; adType?: AdTypeFilterValue; typeCounts?: Partial<Record<AdType, number>>; asins: AsinRow[]; campaigns: CampaignRow[]; terms: TermRow[]; imports: number; stock: Record<string, Stock>; plans: Plan[]; keywords: KeywordRow[];
+export interface Matched { text: string; matchType: string | null; clicks: number; cost: number; orders: number }
+export interface TermRow { campaign: string; campaignName: string; term: string; asin: string | null; totals: Totals; ratios: Ratios; status: TermStatus; why: string; from: string; to: string; breakEvenAcos: number | null; targetAcos: number; matched: Matched[] }
+export interface Stock { fulfillable: number; inbound: number; home?: number; tiktok_fbt?: number; total?: number; unitsPerDay: number | null; daysOfCover: number | null; source: string; updatedAt: string | null }
+export interface Plan { asin: string; start_date: string; input: { price: number; headTerms: string[] }; plan: { from: string; to: string | null; title: string; detail: string }[]; batch_id: string | null }
+export interface KeywordRow { keywordId: string; campaign: string; campaignName: string; adType?: AdType; asin: string | null; text: string; matchType: string; bid: number | null; state: string | null; clicks: number; cost: number; orders: number; sales: number; ranks: { position: number | null; page: number | null; checkedAt: string }[] }
+export interface Dash { settings: { targetAcos: number; cpc: number; cpcAuto: boolean }; adType?: AdTypeFilterValue; typeCounts?: Partial<Record<AdType, number>>; asins: AsinRow[]; campaigns: CampaignRow[]; terms: TermRow[]; imports: number; stock: Record<string, Stock>; plans: Plan[]; keywords: KeywordRow[];
   looks: Record<string, { title: string | null; image: string | null; candidate?: string | null }>; archived: { id: string; name: string; campaign_id: string | null; state: string | null }[] }
 
-const gbp = (v: number | null | undefined) => (v == null ? "—" : `${v < 0 ? "−" : ""}£${Math.abs(v).toFixed(2)}`);
-const pct = (v: number | null | undefined, dp = 1) => (v == null ? "—" : `${(v * 100).toFixed(dp)}%`);
-const n0 = (v: number | null | undefined) => (v == null ? "—" : Math.round(v).toLocaleString("en-GB"));
-const day = (d: string | null) => (d ? new Date(d).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" }) : "—");
+export const gbp = (v: number | null | undefined) => (v == null ? "—" : `${v < 0 ? "−" : ""}£${Math.abs(v).toFixed(2)}`);
+export const pct = (v: number | null | undefined, dp = 1) => (v == null ? "—" : `${(v * 100).toFixed(dp)}%`);
+export const n0 = (v: number | null | undefined) => (v == null ? "—" : Math.round(v).toLocaleString("en-GB"));
+export const day = (d: string | null) => (d ? new Date(d).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" }) : "—");
 
 /** ACoS against the target and break-even: green at or under the target, amber up to break-even, red over it. */
-function acosTone(acos: number | null, target: number, breakEven: number | null) {
+export function acosTone(acos: number | null, target: number, breakEven: number | null) {
   if (acos == null) return "";
   if (acos <= target) return "text-success";
   if (breakEven != null && acos > breakEven) return "text-danger";
   return "text-warn-ink";
 }
-const profitTone = (v: number | null) => (v == null ? "" : v >= 0 ? "text-success" : "text-danger");
+export const profitTone = (v: number | null) => (v == null ? "" : v >= 0 ? "text-success" : "text-danger");
 
 const SOURCE_LABEL: Record<string, string> = {
   campaign: "bulk export or campaign report", campaign_daily: "daily report", grid: "Campaign Manager export (range unknown)", search_term: "search terms summed",
 };
 
-/** Ads → Dashboard: per ASIN, per campaign and per search term, with break-even ACoS beside the actual. */
-export default function AdsDashboardPage() {
-  return <Suspense><AdsDashboard /></Suspense>;
-}
-
-const TABS = ["overview", "imports"] as const;
-type Tab = (typeof TABS)[number];
-
-function AdsDashboard() {
-  const [d, setD] = useState<Dash | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const params = useSearchParams();
-  const router = useRouter();
-  // ?type=SB (the ad-type filter) narrows every figure on the page; all by default.
-  const typeParam = params.get("type");
-  const adType: AdTypeFilterValue = isAdTypeFilter(typeParam) ? typeParam : "all";
-  const setAdType = (t: AdTypeFilterValue) => {
-    const q = new URLSearchParams(params.toString());
-    if (t === "all") q.delete("type"); else q.set("type", t);
-    router.replace(q.size ? `/ads/dashboard?${q}` : "/ads/dashboard", { scroll: false });
-  };
-  const load = useCallback(() => api<Dash>(`/api/ads/dashboard${adType === "all" ? "" : `?adType=${adType}`}`).then(setD).catch((e: Error) => setError(e.message)), [adType]);
-  useEffect(() => { load(); }, [load]);
-  // ?asin= (the product picker) and ?type= belong to the Overview tab but survive a trip to the history.
-  const [tab, setTab] = useTab(TABS, ["asin", "type"]);
-  // ?import=1 (⌘K's Import ads bulk file, the empty states) opens the import sheet; closing it drops the flag.
-  const [importing, setImportingState] = useState(() => params.get("import") === "1");
-  const setImporting = (open: boolean) => {
-    setImportingState(open);
-    if (!open && params.has("import")) {
-      const q = new URLSearchParams(params.toString());
-      q.delete("import");
-      router.replace(q.size ? `/ads/dashboard?${q}` : "/ads/dashboard", { scroll: false });
-    }
-  };
-  const [imported, setImported] = useState(0);
-
-  return (
-    <div className="space-y-6">
-      <PageHeader
-        title="Dashboard"
-        crumbs={[{ label: "Ads", href: "/ads/dashboard" }, { label: "Dashboard" }]}
-        subtitle={d ? `${adType === "all" ? "Sponsored Products, Brands and Display" : AD_LABEL[adType]} from ${d.imports} import${d.imports === 1 ? "" : "s"} and the Ads API, product by product.` : "Product by product."}
-        info={<>
-          <p>ACoS is green at or under the target, amber up to break-even, red past it.{d ? ` Default target ACoS ${d.settings.targetAcos}% (Ads → Rules → Ad settings, or per product).` : ""}</p>
-          <p><b>Import</b> takes the bulk export from Amazon Ads (Campaign manager → Bulk operations, with the search term data): campaigns, placements, ad groups, keywords with their IDs and bids, negatives, product ads (which map campaigns to ASINs) and search terms. CSV reports still work: Search term, Campaign, the Campaign Manager grid, and the daily Campaign and Placement reports, which the Bid up, Budget and Revive rules need. Importing the same data again doesn&apos;t double it.</p>
-        </>}
-        actions={<Button onClick={() => setImporting(true)}><FileUpIcon /> Import</Button>}
-      />
-      <Tabs value={tab} onValueChange={(v) => setTab(v as Tab)} className="gap-6">
-        <TabsList aria-label="Dashboard">
-          <TabsTrigger value="overview" className="px-3"><LayoutDashboardIcon /> Overview</TabsTrigger>
-          <TabsTrigger value="imports" className="px-3"><HistoryIcon /> Imports history</TabsTrigger>
-        </TabsList>
-        <TabsContent value="overview">
-          {error ? <ErrorState title="Couldn't load Ads" message={error} onRetry={load} />
-            : !d ? <div className="space-y-4"><KpiSkeleton /><PanelSkeleton lines={6} /><TableSkeleton rows={6} /></div>
-            : !d.campaigns.length && adType !== "all" ? (
-              <EmptyState icon={<MegaphoneIcon />} title={`No ${AD_LABEL[adType]} campaigns`} action={<Button variant="secondary" onClick={() => setAdType("all")}>Show all ad types</Button>}>
-                WS reads Sponsored Brands and Display campaigns from the Ads API once a day.
-              </EmptyState>
-            ) : !d.campaigns.length ? (
-              <EmptyState icon={<FileUpIcon />} title="No ad data yet" action={<Button variant="secondary" onClick={() => setImporting(true)}><FileUpIcon /> Import</Button>}>
-                Import the bulk export from Amazon Ads; <Link className="link" href="/help/ads-playbook">the playbook</Link> covers the rest.
-              </EmptyState>
-            ) : <Dashboard d={d} load={load} adType={adType} setAdType={setAdType} />}
-        </TabsContent>
-        <TabsContent value="imports"><ImportsHistory refresh={imported} /></TabsContent>
-      </Tabs>
-      <Sheet open={importing} onOpenChange={setImporting}>
-        <SheetContent className="w-full overflow-y-auto data-[side=right]:sm:max-w-3xl">
-          <SheetHeader>
-            <SheetTitle>Import Amazon Ads data</SheetTitle>
-            <SheetDescription>The bulk export (.xlsx) or CSV reports. Nothing is imported until you confirm.</SheetDescription>
-          </SheetHeader>
-          <div className="px-4 pb-6"><ImportFlow onImported={() => { load(); setImported((n) => n + 1); }} /></div>
-        </SheetContent>
-      </Sheet>
-    </div>
-  );
-}
-
-const AD_LABEL: Record<AdType, string> = { SP: "Sponsored Products", SB: "Sponsored Brands", SD: "Sponsored Display" };
+export const AD_LABEL: Record<AdType, string> = { SP: "Sponsored Products", SB: "Sponsored Brands", SD: "Sponsored Display" };
 /** A campaign counts towards a product when it's mapped to it or (SB showing several) shares its spend with it. */
-const countsFor = (c: CampaignRow, asin: string) => c.asin === asin || (!c.asin && !!c.shares?.some((s) => s.asin === asin));
+export const countsFor = (c: CampaignRow, asin: string) => c.asin === asin || (!c.asin && !!c.shares?.some((s) => s.asin === asin));
 
-/** One section per product (picked, or all), then the campaigns no product owns, then the archived ones. */
-function Dashboard({ d, load, adType, setAdType }: { d: Dash; load: () => void; adType: AdTypeFilterValue; setAdType: (t: AdTypeFilterValue) => void }) {
-  const unmapped = d.campaigns.filter((c) => !c.asin && !c.shares?.length);
-  const launchOnly = d.plans.filter((p) => !d.asins.some((a) => a.asin === p.asin));
-  const products = [...d.asins.map((a) => ({ asin: a.asin, title: d.looks?.[a.asin]?.title ?? a.title })), ...launchOnly.map((p) => ({ asin: p.asin, title: d.looks?.[p.asin]?.title ?? null }))];
-  const [pick, setPick] = useAdsProduct(products.map((p) => p.asin));
-  const shown = (asin: string) => !pick || pick === asin;
-  const unlisted = !!pick && !products.some((p) => p.asin === pick);
-  // Goal changes the launch plans suggest (a new phase), shown on their product.
-  const [suggestions, setSuggestions] = useState<GoalSuggestion[]>([]);
-  useEffect(() => { api<{ suggestions: GoalSuggestion[] }>("/api/ads/goals/suggestions").then((r) => setSuggestions(r.suggestions)).catch(() => setSuggestions([])); }, [d]);
+/** Archived campaigns: left out of the figures and the rules, with Unarchive. */
+export function ArchivedCampaigns({ archived, onSaved }: { archived: Dash["archived"]; onSaved: () => void }) {
+  if (!archived.length) return null;
   return (
-    <div className="space-y-5">
-      <div className="flex flex-wrap items-end gap-2">
-        {(products.length > 1 || unlisted) && <ProductPicker products={products} value={pick} onChange={setPick} />}
-        <AdTypeFilter value={adType} onChange={setAdType} counts={d.typeCounts} className="pb-1" />
-        <FetchStock onDone={load} />
-      </div>
-
-      {unlisted && (
-        <div className="panel space-y-3 p-4">
-          <p className="text-sm text-muted-foreground"><span className="num">{pick}</span> has no ads data yet: no imported campaign and no launch plan. <TextButton onClick={() => setPick("")}>Show all products</TextButton></p>
-          {/^[A-Z0-9]{10}$/.test(pick) && <><ListingWatchPanel asin={pick} withSettings /><ListingGuardPanel asin={pick} /></>}
-        </div>
-      )}
-      {!products.length && <p className="panel p-4 text-sm text-muted-foreground">No campaign is linked to a product yet: assign one below. Then see <Link className="link" href="/help/ads-playbook">Ads: the playbook</Link> for the weekly loop.</p>}
-      {d.asins.filter((a) => shown(a.asin)).map((a) => (
-        <ProductSection key={a.asin} asin={a.asin} look={d.looks?.[a.asin]} stock={d.stock[a.asin]} plan={d.plans.find((p) => p.asin === a.asin)} onSaved={load} goal={a.goal}
-          sub={`${a.campaigns} campaign${a.campaigns === 1 ? "" : "s"} · ${day(a.from)} – ${day(a.to)} · ${a.phase} · target ACoS ${pct(a.targetAcos, 0)}`}>
-          <GoalPanel asin={a.asin} state={a.goal} suggestion={suggestions.find((s) => s.asin === a.asin) ?? null} onChanged={load} />
-          <AsinTile a={a} campaigns={d.campaigns.filter((c) => countsFor(c, a.asin))} onSaved={load} />
-          <AdTypeSplit split={a.byType} shared={a.shared} />
-          {a.insights && <ListingHealth h={a.insights.health} />}
-          <ExplainPanel asin={a.asin} />
-          <ListingWatchPanel asin={a.asin} />
-          <ListingGuardPanel asin={a.asin} />
-          <ReviewsPanel asin={a.asin} />
-          <ListingKeywordsPanel asin={a.asin} />
-          <KeywordBankPanel asin={a.asin} />
-          <CampaignTable rows={d.campaigns.filter((c) => countsFor(c, a.asin))} onSaved={load} />
-          <KeywordTable rows={d.keywords.filter((k) => k.asin === a.asin)} onSaved={load} />
-          <RecentEdits asin={a.asin} refresh={d} onChanged={load} />
-          <p className="text-sm"><Link className="link font-medium" href={`/ads/search-terms?tab=all&asin=${a.asin}`}>Search terms (<span className="num">{d.terms.filter((t) => t.asin === a.asin).length}</span>) →</Link> <span className="text-muted-foreground">with their status, the n-grams and the keyword bank</span></p>
-        </ProductSection>
-      ))}
-      {launchOnly.filter((p) => shown(p.asin)).map((p) => (
-        <ProductSection key={p.asin} asin={p.asin} look={d.looks?.[p.asin]} stock={d.stock[p.asin]} plan={p} onSaved={load} sub={`launching at ${gbp(p.input.price)} · no campaign data imported yet`} />
-      ))}
-
-      <UnassignedSection campaigns={unmapped} onSaved={load} />
-      {d.archived.length > 0 && (
-        <details className="panel px-4 py-3 text-sm">
-          <summary className="cursor-pointer font-medium">Archived campaigns ({d.archived.length})</summary>
-          <p className="mt-1 text-xs text-muted-foreground">Left out of the dashboard and the rules. Their data stays.</p>
-          <ul className="mt-2 space-y-1">{d.archived.map((c) => (
-            <li key={c.id} className="flex items-center gap-2">{c.name} <span className="text-xs text-muted-foreground">{c.state}</span>
-              <Button size="sm" variant="ghost" onClick={async () => { await api(`/api/ads/campaigns/${c.id}`, { method: "PATCH", json: { archived: false } }); load(); }}>Unarchive</Button></li>
-          ))}</ul>
-        </details>
-      )}
-    </div>
+    <details className="panel px-4 py-3 text-sm">
+      <summary className="cursor-pointer font-medium">Archived campaigns ({archived.length})</summary>
+      <p className="mt-1 text-xs text-muted-foreground">Left out of the figures and the rules. Their data stays.</p>
+      <ul className="mt-2 space-y-1">{archived.map((c) => (
+        <li key={c.id} className="flex items-center gap-2">{c.name} <span className="text-xs text-muted-foreground">{c.state}</span>
+          <Button size="sm" variant="ghost" onClick={async () => { await api(`/api/ads/campaigns/${c.id}`, { method: "PATCH", json: { archived: false } }); onSaved(); }}>Unarchive</Button></li>
+      ))}</ul>
+    </details>
   );
 }
 
-/** A product: title, ASIN and image, stock, launch plan; open, its figures, campaigns, keywords and search terms. */
-function ProductSection({ asin, look, sub, stock, plan, onSaved, goal, children }: { asin: string; look?: { title: string | null; image: string | null; candidate?: string | null }; sub: string; stock: Stock | undefined; plan: Plan | undefined; onSaved: () => void; goal?: GoalState; children?: React.ReactNode }) {
-  const [open, setOpen] = useState(true);
+/** A product's header on its page: image, title, ASIN, stock and goal, a line about its ads, and (when Keepa hasn't been asked) its title and image. */
+export function ProductHead({ asin, look, sub, stock, goal, onSaved, switcher }: { asin: string; look?: { title: string | null; image: string | null; candidate?: string | null }; sub: string; stock: Stock | undefined; goal?: GoalState; onSaved: () => void; switcher?: React.ReactNode }) {
   const [busy, setBusy] = useState(false);
   const fetchLook = async () => {
     setBusy(true);
@@ -258,44 +115,36 @@ function ProductSection({ asin, look, sub, stock, plan, onSaved, goal, children 
     }
   };
   return (
-    <section className="panel space-y-4 p-4">
-      <div className="flex flex-wrap items-center gap-3">
-        <Button size="icon-sm" variant="ghost" onClick={() => setOpen((v) => !v)} aria-expanded={open} aria-label={open ? "Collapse" : "Expand"}>
-          <ChevronRightIcon className={cn("text-muted-foreground transition-transform", open && "rotate-90")} />
-        </Button>
-        <ProductThumb url={look?.image} asin={asin} title={look?.title ?? null} brand={null} size={44} />
-        <div className="min-w-0 flex-1">
-          <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-            <h2 className="section-title">{look?.title ?? asin}</h2>
-            <a className="link num text-xs" href={`https://www.amazon.co.uk/dp/${asin}`} target="_blank" rel="noreferrer">{asin}</a>
-            <StockChip s={stock} />
-            {goal && <GoalBadge goal={goal.goal} />}
-          </div>
-          <div className="text-meta text-muted-foreground">{sub}{look?.candidate && <> · <Link href={`/pl/candidates/${look.candidate}`} className="link">Private label candidate →</Link></>}</div>
+    <div className="flex flex-wrap items-start gap-3">
+      <ProductThumb url={look?.image} asin={asin} title={look?.title ?? null} brand={null} size={56} />
+      <div className="min-w-0 flex-[1_1_16rem]">
+        <h1 className="page-title line-clamp-2">{look?.title ?? asin}</h1>
+        <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1">
+          <a className="link num text-xs" href={`https://www.amazon.co.uk/dp/${asin}`} target="_blank" rel="noreferrer">{asin}</a>
+          <StockChip s={stock} />
+          {goal && <GoalBadge goal={goal.goal} />}
         </div>
-        {(!look?.image || !look?.title) && <Button size="sm" variant="secondary" loading={busy} onClick={fetchLook} title="Keepa: title, image, size and weight">Title and image (1 token)</Button>}
+        <p className="mt-1 text-meta text-muted-foreground">{sub}{look?.candidate && <> · <Link href={`/pl/candidates/${look.candidate}`} className="link">Private label candidate →</Link></>}</p>
       </div>
-      {open && (
-        <>
-          {plan && <PlanLine plan={plan} />}
-          {children}
-        </>
-      )}
-    </section>
+      <div className="flex max-w-full flex-wrap items-end gap-2">
+        {switcher}
+        {(!look?.image || !look?.title) && <Button variant="secondary" loading={busy} onClick={fetchLook} title="Keepa: title, image, size and weight">Title and image (1 token)</Button>}
+      </div>
+    </div>
   );
 }
 
 interface Match { asin: string; title: string | null; image: string | null; source: string }
 
 /** Campaigns no product owns: find the product by ASIN or name (free), check it, assign; or archive. */
-function UnassignedSection({ campaigns, onSaved }: { campaigns: CampaignRow[]; onSaved: () => void }) {
+export function UnassignedSection({ campaigns, onSaved }: { campaigns: CampaignRow[]; onSaved: () => void }) {
   if (!campaigns.length) return null;
   return (
     <section className="panel space-y-3 p-4">
       <div>
         <SectionTitle title={<>Campaigns without a product <span className="num">({campaigns.length})</span></>}>
           <p>They don&apos;t count towards any product until you assign one. Search by ASIN or by words of the title (Ads products, your wholesale products, Niche Hunt and Keepa&apos;s cache: free).</p>
-          <p>Archive the ones you don&apos;t care about: they leave the dashboard and the rules.</p>
+          <p>Archive the ones you don&apos;t care about: they leave All products and the rules.</p>
         </SectionTitle>
         <p className="text-meta text-muted-foreground">Assign each to the product it advertises, or archive it.</p>
       </div>
@@ -389,12 +238,12 @@ function UnassignedRow({ c, onSaved }: { c: CampaignRow; onSaved: () => void }) 
 }
 
 /** A product figure as a Kpi tile: the value in mono, coloured when it's judged (ACoS, profit). */
-function Metric({ label, value, sub, cls }: { label: string; value: string; sub?: string; cls?: string }) {
+export function Metric({ label, value, sub, cls }: { label: string; value: string; sub?: string; cls?: string }) {
   return <Kpi label={label} value={<span className={cn("num", cls)}>{value}</span>} hint={sub} />;
 }
 
 /** Days of cover: red under 3, amber under 10, plain to 21, green above. */
-function StockChip({ s }: { s: Stock | undefined }) {
+export function StockChip({ s }: { s: Stock | undefined }) {
   if (!s) return <StatusChip tone="neutral" title="No FBA inventory for this ASIN in the last sync">Stock unknown</StatusChip>;
   const d = s.daysOfCover;
   const tone: Tone = d == null ? "neutral" : d < 3 ? "bad" : d < 10 ? "warn" : d <= 21 ? "neutral" : "good";
@@ -407,7 +256,7 @@ function StockChip({ s }: { s: Stock | undefined }) {
   );
 }
 
-function FetchStock({ onDone }: { onDone: () => void }) {
+export function FetchStock({ onDone }: { onDone: () => void }) {
   const [busy, setBusy] = useState(false);
   return (
     <Button variant="secondary" loading={busy} onClick={async () => {
@@ -426,7 +275,7 @@ function FetchStock({ onDone }: { onDone: () => void }) {
 }
 
 /** Where a launch is in its 60-day plan. */
-function PlanLine({ plan }: { plan: Plan }) {
+export function PlanLine({ plan }: { plan: Plan }) {
   const today = new Date().toISOString().slice(0, 10);
   const cur = [...plan.plan].reverse().find((p) => p.from <= today);
   const next = plan.plan.find((p) => p.from > today);
@@ -440,7 +289,7 @@ function PlanLine({ plan }: { plan: Plan }) {
 }
 
 /** The product's figures and its "Price, costs and target" panel. */
-function AsinTile({ a, campaigns, onSaved }: { a: AsinRow; campaigns: CampaignRow[]; onSaved: () => void }) {
+export function AsinTile({ a, campaigns, onSaved }: { a: AsinRow; campaigns: CampaignRow[]; onSaved: () => void }) {
   const [open, setOpen] = useState(false);
   const e = a.economics;
   const t = a.totals, r = a.ratios;
@@ -552,8 +401,8 @@ function EconEditor({ a, campaigns, onSaved }: { a: AsinRow; campaigns: Campaign
             <NativeSelectOption value="launch">Launch</NativeSelectOption><NativeSelectOption value="steady">Steady</NativeSelectOption>
           </NativeSelect>
         </label>
-        {field("launch", "Target ACoS, launch (%)", undefined, "Blank: Ads → Rules → Ad settings")}
-        {field("steady", "Target ACoS, steady (%)", undefined, "Blank: Ads → Rules → Ad settings")}
+        {field("launch", "Target ACoS, launch (%)", undefined, "Blank: Advertising → Automation → Ad settings")}
+        {field("steady", "Target ACoS, steady (%)", undefined, "Blank: Advertising → Automation → Ad settings")}
         <label className="space-y-1 sm:col-span-3 lg:col-span-4">
           <span className="field-label">Harvest into campaign</span>
           <NativeSelect className="w-full" value={f.harvest} onChange={(ev) => setF({ ...f, harvest: ev.target.value })}>
@@ -636,7 +485,7 @@ const campaignMeta = (c: CampaignRow) => [c.state?.toLowerCase(), c.targeting?.t
 
 type PlacementRow = CampaignRow["placements"][number] & { c: CampaignRow };
 
-function CampaignTable({ rows, onSaved }: { rows: CampaignRow[]; onSaved: () => void }) {
+export function CampaignTable({ rows, onSaved }: { rows: CampaignRow[]; onSaved: () => void }) {
   const columns: DataColumn<CampaignRow>[] = [
     {
       id: "name", header: "Campaign", mobile: "title", sortValue: (c) => c.name, className: "min-w-[14rem]",
@@ -706,7 +555,7 @@ function RankCell({ ranks }: { ranks: KeywordRow["ranks"] }) {
   );
 }
 
-function KeywordTable({ rows, onSaved }: { rows: KeywordRow[]; onSaved: () => void }) {
+export function KeywordTable({ rows, onSaved }: { rows: KeywordRow[]; onSaved: () => void }) {
   const [all, setAll] = useState(false);
   const [sel, setSel] = useState<Set<string>>(new Set());
   if (!rows.length) return null;
@@ -754,7 +603,7 @@ function KeywordTable({ rows, onSaved }: { rows: KeywordRow[]; onSaved: () => vo
 }
 
 /** Listing health: the ad CTR and CVR against the niche; poor, and the listing (not the bids) needs work. */
-function ListingHealth({ h }: { h: Insights["health"] }) {
+export function ListingHealth({ h }: { h: Insights["health"] }) {
   return (
     <p className={cn("rounded-lg px-3 py-1.5 text-xs", h.status === "problem" ? "bg-warn-soft text-warn-ink" : "bg-subtle text-muted-foreground")}>
       <b className={h.status === "problem" ? "" : "text-foreground"}>Listing health:</b> {h.message}{h.status === "problem" ? " Bid up proposals are held back for this product meanwhile." : ""}

@@ -75,7 +75,7 @@ export function DetailDrawer({ r, index, count, sparks, onStep, onClose, childre
           <ProductThumb url={r.product?.image_url} asin={r.product?.asin} title={titleOf(r)} brand={brandOf(r)} size={72} />
           <div className="min-w-0">
             <h2 className="section-title leading-snug">
-              {r.product?.asin ? <Link className="hover:text-link hover:underline" href={`/products/${r.product.asin}`}>{titleOf(r)}</Link> : titleOf(r)}
+              {r.product?.asin ? <Link className="hover:text-link hover:underline" href={`/sourced-products/${r.product.asin}`}>{titleOf(r)}</Link> : titleOf(r)}
             </h2>
             <p className="num mt-0.5 text-xs text-muted-foreground">
               {[brandOf(r), r.product?.ean].filter(Boolean).join(" · ")}

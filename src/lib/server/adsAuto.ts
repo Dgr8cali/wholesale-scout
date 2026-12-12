@@ -73,7 +73,7 @@ async function claim(now: Date): Promise<boolean> {
 async function switchOff(reason: string, now: Date) {
   must(await db().from("ads_settings").upsert({ key: "autoApplyEnabled", value: 0, updated_at: iso(now) }, { onConflict: "key" }), "auto off");
   await patchState({ off_reason: reason, off_at: iso(now) });
-  await notifySystem("auto-off", "Ads auto-apply switched itself off", `Auto-apply switched itself off: ${reason}. Nothing more is applied on a schedule until you switch it on again.`, "/ads/rules?tab=settings");
+  await notifySystem("auto-off", "Ads auto-apply switched itself off", `Auto-apply switched itself off: ${reason}. Nothing more is applied on a schedule until you switch it on again.`, "/ads/automation?tab=settings");
 }
 
 /** Products due today: their own switch on and today (UK) one of their days. */

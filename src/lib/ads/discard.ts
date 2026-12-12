@@ -48,7 +48,7 @@ export function planDiscard(b: DiscardInput, batchId: string): DiscardPlan {
     return { ok: true, reopenProposals: b.kind === "proposals", plan: null, phase: null, notes };
   }
   const asin = b.undo?.asin ?? b.noteAsin;
-  if (!asin) return { ok: true, reopenProposals: false, plan: null, phase: null, notes: ["The launch's product couldn't be found: check its phase on Ads → Dashboard"] };
+  if (!asin) return { ok: true, reopenProposals: false, plan: null, phase: null, notes: ["The launch's product couldn't be found: check its phase on All products"] };
   // A later launch of the same ASIN owns the plan and the phase now: leave both.
   if (b.plan && b.plan.batchId !== batchId) {
     return { ok: true, reopenProposals: false, plan: null, phase: null, notes: [`${asin}'s launch plan and phase belong to a later launch, so they're left as they are`] };

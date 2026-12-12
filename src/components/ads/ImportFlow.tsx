@@ -25,7 +25,7 @@ const base64 = (u: Uint8Array) => { let s = ""; for (let i = 0; i < u.length; i 
 const LABEL: Record<string, string> = { ...REPORT_LABEL, bulk: "Bulk export" };
 
 /**
- * Ads → Dashboard → Import (a sheet): drop an Amazon Ads bulk export (or CSV reports), see what was
+ * Campaigns & launch → Import (a sheet): drop an Amazon Ads bulk export (or CSV reports), see what was
  * read, import. The reading and the import calls are exactly the old Imports page's.
  */
 export function ImportFlow({ onImported }: { onImported: () => void }) {
@@ -116,7 +116,7 @@ export function ImportFlow({ onImported }: { onImported: () => void }) {
   );
 }
 
-/** Ads → Dashboard → Imports history: every import, newest first, each one undoable. */
+/** Campaigns & launch → Imports: every import, newest first, each one undoable. */
 export function ImportsHistory({ refresh = 0 }: { refresh?: number }) {
   const [past, setPast] = useState<ImportRow[] | null>(null);
   const { confirm } = useDialogs();
@@ -138,7 +138,7 @@ export function ImportsHistory({ refresh = 0 }: { refresh?: number }) {
   ];
   return (
     <DataTable rows={past} columns={columns} getRowId={(i) => i.id} storageKey="ads.imports" caption="Past imports" initialSort={{ id: "imported", desc: true }}
-      empty={{ icon: <FileUpIcon />, title: "No imports yet", description: "Use Import at the top of the dashboard to bring in a bulk export or CSV reports." }} />
+      empty={{ icon: <FileUpIcon />, title: "No imports yet", description: "Use Import above to bring in a bulk export or CSV reports." }} />
   );
 }
 

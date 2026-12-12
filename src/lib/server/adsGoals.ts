@@ -183,7 +183,7 @@ export async function advanceGoalPhases(now: Date = new Date()): Promise<{ propo
     const ins = await d.from("ads_goal_suggestions").insert({ key, asin: p.asin, phase, from_goal: from, to_goal: to, reason, status: "open", created_at: now.toISOString() });
     if (ins.error) continue;
     proposed++;
-    const url = `${appUrl()}/ads/dashboard?asin=${p.asin}`;
+    const url = `${appUrl()}/products/${p.asin}`;
     const text = `${p.asin}: ${reason} Suggested goal: ${GOAL_LABEL[from]} → ${GOAL_LABEL[to]}. Nothing has changed: open the product to see the preview and set it.`;
     await notify("ads_goals", {
       subject: `Goal suggestion for ${p.asin}: ${GOAL_LABEL[to]}`,

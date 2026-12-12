@@ -7,6 +7,8 @@ order: 8
 ---
 The Suppliers page keeps one record for each supplier: their terms, your paperwork notes, and how their products screen on your default profile. A supplier's **MOV** (minimum order value) also feeds the [budget gate](/help/gates/budgetFit) and the [order planner](/help/pages/plan).
 
+**Show** at the top switches the page between three lists, each in the address as `?type=`: **Wholesale** (this ledger, the default), **Private label** (every candidate's Alibaba supplier leads, with a candidate filter; it was Private label → Suppliers & quotes) and **Quotes** (every candidate's quotes and landed cost). Both kinds keep their own data; only the page is shared. **Find suppliers** searches the web for new ones (see [Find suppliers](/help/pages/find-suppliers)).
+
 Suppliers are created for you. A new one appears the first time you upload a price list under a new supplier name, or pull from [Qogita](/help/pages/qogita). [Check ASINs](/help/pages/check) and [seller scans](/help/pages/sellers) go under a supplier called "Manual". You can also add one from [Stock](/help/pages/stock#a-new-supplier-from-stock) with **+ New supplier** on an item, an order or a receipt: those have no price lists.
 
 ## The list

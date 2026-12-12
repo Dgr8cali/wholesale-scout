@@ -67,8 +67,8 @@ describe("Ads rules", () => {
     const f = facts({ ads: { lastBulkImport: "2026-10-02T13:04:10Z", launches: [BELT], products: [{ asin: BELT.asin, title: BELT.title, enabled: true }] } });
     const s = one(f, "ads:import");
     expect(s.title).toBe("Import a fresh bulk file for Dog Seat Belt for Car");
-    expect(s.why).toBe("Its campaigns started on 19 Oct and no bulk file has been imported since (the last one is from 2 Oct, 18 days ago). Until then the dashboard and the rules can't see them.");
-    expect(s.cta.href).toBe("/ads/dashboard?import=1");
+    expect(s.why).toBe("Its campaigns started on 19 Oct and no bulk file has been imported since (the last one is from 2 Oct, 18 days ago). Until then All products and the rules can't see them.");
+    expect(s.cta.href).toBe("/ads/launch?tab=imports&import=1");
   });
   it("the import comes before the proposals it would refresh", () => {
     const f = facts({ ads: { lastBulkImport: "2026-10-02T13:04:10Z", launches: [BELT], products: [{ asin: BELT.asin, title: BELT.title, enabled: true }],
@@ -258,7 +258,7 @@ describe("Review alerts", () => {
       { id: "22222222-2222-2222-2222-222222222222", asin: "B0HM8FBX3T", title: "Dog Seat Belt for Car", kind: "low_rating", detail: "A new rating took the rating from 5.0 to 4.6: at least one is 1 or 2 stars (2026-10-19 → 2026-10-20).", createdAt: "2026-10-20T10:31:00Z" },
     ] } });
     const s = one(f, "ads:review-alert:11111111-1111-1111-1111-111111111111");
-    expect(s).toMatchObject({ workspace: "Ads", priority: 1, title: "Star rating down on Dog Seat Belt for Car", cta: { href: "/ads/dashboard?asin=B0HM8FBX3T" } });
+    expect(s).toMatchObject({ workspace: "Ads", priority: 1, title: "Star rating down on Dog Seat Belt for Car", cta: { href: "/products/B0HM8FBX3T?tab=reviews" } });
     expect(s.why).toMatch(/^Star rating fell from 4.6 to 4.5/);
     expect(one(f, "ads:review-alert:22222222-2222-2222-2222-222222222222").title).toBe("New 1- or 2-star rating on Dog Seat Belt for Car");
   });

@@ -263,7 +263,7 @@ export interface RulesInput {
    * window; without them, `terms` (summed) is used by every rule.
    */
   termRows?: RuleTerm[];
-  /** Smoothing weight in clicks (Ads → Rules → Ad settings; default 20). */
+  /** Smoothing weight in clicks (Advertising → Automation → Ad settings; default 20). */
   smoothingK?: number;
 }
 
@@ -385,7 +385,7 @@ export function runRules(input: RulesInput, config: RulesConfig = DEFAULT_RULES)
   const unexportable = (r: RuleId, c: RuleCampaign) => { if (!c.campaignId) { note(r, `"${c.name}" has no Amazon campaign ID yet (import a bulk export)`); return true; } return false; };
   const needsPrice = (r: RuleId, c: RuleCampaign) => {
     const p = product(c);
-    if (!p?.price) { if (c.clicks) note(r, c.asin ? `${c.asin} has no price yet (set it on the dashboard)` : `"${c.name}" has no ASIN: set one on the dashboard`); return null; }
+    if (!p?.price) { if (c.clicks) note(r, c.asin ? `${c.asin} has no price yet (set it on its product page)` : `"${c.name}" has no ASIN: set one on All products`); return null; }
     return p;
   };
   // Keywords, targets and placements carry the latest bulk export's figures: one range.
@@ -452,7 +452,7 @@ export function runRules(input: RulesInput, config: RulesConfig = DEFAULT_RULES)
       harvested.add(key);
       out.push({
         ...row, entity: { ...entity, destination: null }, proposed: "no destination",
-        reason: `${why} ${dest.why}, so there's nowhere to send it: enable or launch an Exact campaign, or pick one in "Harvest into campaign" (Ads → Dashboard → Price, costs and target).`,
+        reason: `${why} ${dest.why}, so there's nowhere to send it: enable or launch an Exact campaign, or pick one in "Harvest into campaign" (the product's page → Price, costs and target).`,
         effect: null, changes: [],
       });
       return;
@@ -906,7 +906,7 @@ export function runRules(input: RulesInput, config: RulesConfig = DEFAULT_RULES)
           ...base("negative", c), key: `blacklist:${c.id}`,
           entity: { type: "campaign", label: c.name, campaignId: c.campaignId, adGroupId: null, keywordId: null, targetId: null },
           current: `${missing.length} of ${plural(bl.length, "blacklist term")} not negatived`, proposed: `negative phrase: ${list}`,
-          reason: `${p.asin}'s blacklist (Ads → Rules → Ad settings → Keyword lists) says ${list} never fit${missing.length === 1 ? "s" : ""} the product: ${c.name} (${auto ? "auto" : "broad/phrase"}) gets ${missing.length === 1 ? "it" : "them"} as campaign-level negative phrase${missing.length === 1 ? "" : "s"} before it buys clicks on them.`,
+          reason: `${p.asin}'s blacklist (Advertising → Automation → Ad settings → Keyword lists) says ${list} never fit${missing.length === 1 ? "s" : ""} the product: ${c.name} (${auto ? "auto" : "broad/phrase"}) gets ${missing.length === 1 ? "it" : "them"} as campaign-level negative phrase${missing.length === 1 ? "" : "s"} before it buys clicks on them.`,
           confidence: "high", effect: "No clicks bought on searches the product can't sell to",
           changes: missing.map((text): BulkChange => ({ kind: "create_negative", campaignId: c.campaignId!, adGroupId: null, text, matchType: "Negative phrase" })),
           clicks: 0, orders: 0,

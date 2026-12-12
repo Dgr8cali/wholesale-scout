@@ -105,7 +105,7 @@ describe("Ask Scout actions", () => {
     expect(p.target).toMatchObject({ kind: "Ads proposal", id: PROPOSAL, href: "/ads/proposals?tab=review" });
     expect(l).toMatchObject({ summary: "Mark Xiamen Shinning, a lead for Lens cleaning wipes scoring 70, as contacted (it's new now).", target: { kind: "Supplier lead", href: `/pl/candidates/${CAND}?tab=suppliers` } });
     expect(n.summary).toBe(`Set the next-action note on Lens cleaning wipes to "Chase Tina for lead times".`);
-    expect(s.target).toMatchObject({ kind: "Product", label: "Muscle rub 100 ml (B0PRODUCT1)", href: "/products/B0PRODUCT1" });
+    expect(s.target).toMatchObject({ kind: "Product", label: "Muscle rub 100 ml (B0PRODUCT1)", href: "/sourced-products/B0PRODUCT1" });
   });
 
   it("Confirm runs it once, logs who and when; a second Confirm changes nothing; Undo puts it back", async () => {
@@ -183,7 +183,7 @@ describe("Ask Scout actions", () => {
     // Questions about these things aren't requests to do them.
     for (const q of ["Which proposals should I approve?", "When should I reorder the pill box?", "Is the seat belt making money after ads?", "What did my last export contain?", "Order the candidates by score"]) expect(neverAllowed(q), q).toBeNull();
     const a = withRefusal(cleanAnswer({ answer: "I can't approve bid changes." }, new Set()), "Approve the bid changes");
-    expect(a.cannot).toEqual([{ request: "approve or export Ads changes", href: "/ads/proposals?tab=review", page: "Ads → Proposals" }]);
+    expect(a.cannot).toEqual([{ request: "approve or export Ads changes", href: "/ads/proposals?tab=review", page: "Advertising → Proposals" }]);
     // The model's own "can't" (with an app page) is kept as it is.
     const own = withRefusal(cleanAnswer({ answer: "x", cannot: [{ request: "delete the lead", href: "/pl/suppliers", page: "Suppliers & quotes" }, { request: "y", href: "https://evil.example", page: "z" }] }, new Set()), "delete the lead");
     expect(own.cannot).toEqual([{ request: "delete the lead", href: "/pl/suppliers", page: "Suppliers & quotes" }]);
@@ -211,7 +211,7 @@ describe("Ask Scout actions", () => {
     const results = sent[1].messages[2].content as { is_error?: boolean; content: string }[];
     expect(results[1]).toMatchObject({ is_error: true });
     expect(results[1].content).toMatch(/isn't an action Scout can propose/);
-    expect(r.answer!.cannot).toEqual([{ request: "approve or export Ads changes", href: "/ads/proposals?tab=review", page: "Ads → Proposals" }]);
+    expect(r.answer!.cannot).toEqual([{ request: "approve or export Ads changes", href: "/ads/proposals?tab=review", page: "Advertising → Proposals" }]);
   });
 
   it("the module never reaches Amazon, exports, uploads or deletes beyond its own undo", () => {

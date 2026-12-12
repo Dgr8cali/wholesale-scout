@@ -5,7 +5,7 @@ import { checkListingNow, dismissListingAlert, listingsOverview, listingWatch, s
 export const maxDuration = 120;
 const ASIN = /^[A-Z0-9]{10}$/;
 
-/** ?asin=: a product's Listing watch (sellers, Buy Box, history, alerts); without it: every watched ASIN (Ads → Listings). */
+/** ?asin=: a product's Listing watch (sellers, Buy Box, history, alerts); without it: every watched ASIN (All products). */
 export const GET = handle(async (req: NextRequest) => {
   if (!req.nextUrl.searchParams.has("asin")) return Response.json(await listingsOverview());
   const asin = (req.nextUrl.searchParams.get("asin") ?? "").toUpperCase();

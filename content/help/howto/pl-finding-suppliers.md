@@ -4,7 +4,6 @@ summary: Search Alibaba with the right filters, send each results page to a cand
 synonyms: [supplier scout, suppliers, alibaba, rfq, request for quote, factory, manufacturer, moq, ex-works, trade assurance, verified supplier, sourcing]
 workspace: pl
 order: 3
-route: /pl/suppliers
 ---
 **Supplier Scout** turns Alibaba search results into a ranked shortlist, so you only message the few suppliers worth it. The extension reads the results pages you open, in your own browser; nothing is fetched from Alibaba by the app.
 
@@ -49,4 +48,4 @@ Open the top listings (**Listing**, **Store**), send the RFQ through Alibaba's c
 
 When a supplier answers, **Add quote** starts a quote in the candidate's **Quotes**, filled with the supplier, the price per unit of your product and the MOQ (links in its notes). Finish it there: the landed cost follows. **Reject** asks why and keeps the reason; **Notes** keeps anything else.
 
-**Private label → Suppliers & quotes → Suppliers** lists every candidate's suppliers together, with a candidate filter. On [Today](/help/pages/home), a Private label step lists the ones to contact: leads scoring 60 or more not yet messaged, and messaged suppliers with no quote after 7 days.
+**Suppliers**, set to Private label,** lists every candidate's suppliers together, with a candidate filter. On [Today](/help/pages/home), a Private label step lists the ones to contact: leads scoring 60 or more not yet messaged, and messaged suppliers with no quote after 7 days.

@@ -147,7 +147,7 @@ export function DataTable<T extends RowData>({
                   <th key={h.id} scope="col" aria-sort={dir === "asc" ? "ascending" : dir === "desc" ? "descending" : undefined}
                     className={cn("sticky top-0 z-10 border-b border-border bg-card text-left", dense ? "px-2 py-1.5" : "px-3 py-2.5", "text-xs font-semibold tracking-[0.06em] whitespace-nowrap text-muted-foreground uppercase", c.numeric && "text-right", c.pinEnd && PIN_END, c.pinEnd && "z-20", c.headerClassName)}>
                     {h.column.getCanSort() ? (
-                      <button type="button" onClick={h.column.getToggleSortingHandler()} className={cn("inline-flex cursor-pointer items-center gap-1 uppercase hover:text-foreground", c.numeric && "flex-row-reverse")}>
+                      <button type="button" onClick={h.column.getToggleSortingHandler()} className={cn("inline-flex cursor-pointer items-center gap-1 uppercase hover:text-foreground", dense && "max-sm:min-h-11", c.numeric && "flex-row-reverse")}>
                         {c.header}
                         {dir === "asc" ? <ArrowUpIcon className="size-3" /> : dir === "desc" ? <ArrowDownIcon className="size-3" /> : <span className="size-3" />}
                       </button>

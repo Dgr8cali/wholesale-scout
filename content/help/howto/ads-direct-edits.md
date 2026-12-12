@@ -9,12 +9,12 @@ Direct edits are one-off changes you make yourself, sent to Amazon Ads through t
 
 ## What you can edit, and where
 
-- **Ads → Dashboard**, each product:
+- **All products**, each product:
   - **Campaigns**: the pencil opens the campaign: daily budget, state, bidding strategy and the three placement adjustments (top of search, product pages, rest of search); its ad groups (default bid, state); its keywords and targets (bid, state, with ticks for bulk); its negatives (add, archive).
   - **Keywords**: the pencil on a row (bid, state); tick rows to set a bid in £ or by ± %, pause or enable them together.
   - **Recent edits**: the product's last edits, each with **Undo**.
-- **Ads → Search terms → All search terms**: **Negative** on a term adds it as a negative exact or phrase keyword, or a negative ASIN, in that term's campaign (an ad group or the whole campaign).
-- **Ads → Keywords**: the pencil on a keyword you already run edits its bid and state, in every campaign that has it.
+- **Advertising → Keywords → Search terms**: **Negative** on a term adds it as a negative exact or phrase keyword, or a negative ASIN, in that term's campaign (an ad group or the whole campaign).
+- **Advertising → Keywords**: the pencil on a keyword you already run edits its bid and state, in every campaign that has it.
 
 ## How an edit goes
 

@@ -7,7 +7,7 @@ order: 9
 ---
 ## What a goal does
 
-Each product has one **goal**. It's shown as a badge on Ads → Dashboard, on Ads → Listings and on the product's own section.
+Each product has one **goal**. It's shown as a badge on All products, on All products and on the product's own section.
 
 A goal works everything out from the product's **break-even ACoS** (BE: the ACoS at which an ad sale makes £0). It sets:
 
@@ -31,7 +31,7 @@ If the product has no break-even ACoS yet (no price or fees), the goal's rules a
 
 ## Change a goal
 
-1. Open the product on Ads → Dashboard.
+1. Open the product on All products.
 2. Pick the goal and select **Preview change**.
 3. Check the preview. It shows the old and new values side by side: the target ACoS, the bid floor and ceiling, which rules act and how, the budget and dayparting behaviour, and the proposals the rules would make right now.
 4. Select **Set goal**.
@@ -54,7 +54,7 @@ A goal can switch on a rule you switched off in Rules. That rule then only propo
 
 ## Change the presets
 
-Every number in the table can be changed under **Ads → Rules → Ad settings → Goals**. **Back to the defaults** restores the values above.
+Every number in the table can be changed under **Advertising → Automation → Ad settings → Goals**. **Back to the defaults** restores the values above.
 
 ## Launch plans
 

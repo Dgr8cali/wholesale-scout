@@ -637,7 +637,7 @@ function RowMenu({ r, actions }: { r: Result; actions: RowActions }) {
         )}
         {actions.onRescreen && <DropdownMenuItem onSelect={() => actions.onRescreen!(r)}><RefreshCwIcon /> Re-screen</DropdownMenuItem>}
         {(actions.onStar || actions.onRescreen) && asin && <DropdownMenuSeparator />}
-        {asin && <DropdownMenuItem asChild><Link href={`/products/${asin}`}><PackageIcon /> Product page</Link></DropdownMenuItem>}
+        {asin && <DropdownMenuItem asChild><Link href={`/sourced-products/${asin}`}><PackageIcon /> Product page</Link></DropdownMenuItem>}
         {asin && <DropdownMenuItem asChild><a href={`https://www.amazon.co.uk/dp/${asin}`} target="_blank" rel="noreferrer"><ExternalLinkIcon /> Open on Amazon</a></DropdownMenuItem>}
         {asin && (
           <DropdownMenuItem onSelect={() => {

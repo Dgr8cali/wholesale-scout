@@ -1,16 +1,16 @@
 ---
 title: "Profit per order"
-summary: How Ads → Profit works out profit per order, per product per week and for the account from Amazon's own financial events, and how to read it.
+summary: How Money → Profit works out profit per order, per product per week and for the account from Amazon's own financial events, and how to read it.
 synonyms: [profit, net profit, margin, payouts, settlement, finances, fees, refunds, reimbursements, accountant, csv, vat, break-even acos, tacos]
 workspace: ads
 order: 9
 ---
-**Ads → Profit** shows what each order, product and week actually made, from Amazon's own financial events (SP-API Finances, read-only: nothing is changed at Amazon).
+**Money → Profit** shows what each order, product and week actually made, from Amazon's own financial events (SP-API Finances, read-only: nothing is changed at Amazon).
 
 ## Where the numbers come from
 
 - **Orders, fees, refunds, reimbursements and account costs**: Amazon's financial events, per order line: sale price, shipping and gift wrap, promotions, referral fee, FBA fulfilment fee and every other fee, refunds with the fees Amazon gives back and its refund admin fee, and reimbursements. Nothing about the buyer is read or kept.
-- **Ad spend**: the Ads data the app already pulls, per product per day (a campaign counts for the product it's mapped to on the Dashboard).
+- **Ad spend**: the Ads data the app already pulls, per product per day (a campaign counts for the product it's mapped to on its product page).
 - **Landed cost**: the product's **Landed cost a unit** (Dashboard → Price, costs and target), else the stock item's unit and packaging cost. With neither, the product shows **Landed cost missing** instead of a profit, and a notice at the top lists it.
 - **Payouts**: Amazon's settlements, with the date the money reached your bank.
 

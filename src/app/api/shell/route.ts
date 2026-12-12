@@ -27,9 +27,11 @@ export async function GET() {
   const d = db();
   const keepa = getKeepa();
   if (keepa.available && (!keepaCache || Date.now() - keepaCache.at > TTL_MS)) keepaCache = { at: Date.now(), tokens: await keepa.tokenStatus().catch(() => null) };
-  const [pull, proposals] = await Promise.all([
+  const [pull, proposals, alerts] = await Promise.all([
     d.from("qogita_pulls").select("started_at, error").eq("kind", "nightly").order("started_at", { ascending: false }).limit(1),
     d.from("ads_proposals").select("id", { count: "exact", head: true }).eq("status", "open"),
+    // Today's badge: the listing alerts still open (per product on All products).
+    d.from("listing_alerts").select("id", { count: "exact", head: true }).is("resolved_at", null).is("dismissed_at", null),
   ]);
   const sp = spApiConfigFromEnv();
   const ads = await connectionStatus().catch(() => ({ connected: false, profileName: null as string | null }));
@@ -50,6 +52,6 @@ export async function GET() {
       ? { key: "cron", label: "Last cron run", ok: false, detail: "No nightly Qogita pull recorded yet" }
       : { key: "cron", label: "Last cron run", ok: !last.error && Date.now() - Date.parse(last.started_at) < CRON_STALE_MS, detail: `Qogita nightly ${ago(last.started_at)}${last.error ? `: ${last.error}` : ""}`, href: "/new-run?tab=qogita" },
   ];
-  const data: ShellData = { checks, issues: checks.filter((c) => c.ok === false).length, counts: { "/ads/proposals": proposals.count ?? 0 } };
+  const data: ShellData = { checks, issues: checks.filter((c) => c.ok === false).length, counts: { "/ads/proposals": proposals.count ?? 0, "/": alerts.error ? 0 : alerts.count ?? 0 } };
   return Response.json(data);
 }

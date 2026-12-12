@@ -7,9 +7,9 @@ order: 12
 ---
 Settings is where you decide how products are screened: which gates run and how strict they are, how the 0–100 score is built, and how fees and landed cost are worked out. It also holds the lists shared by every profile: compliance rules, the rate card, your waivers and your IP-risk brands.
 
-The page's tabs: **Business**, **Gates**, **Score**, **Fees**, **Profiles**, **Waived**, **IP risk**, **Filter sets**, **Private label**, **Stock**, **Amazon Ads**, **Security** and **Appearance**. The Ads settings moved to [Ads → Rules → Ad settings](/help/pages/ads) (the **Ads** link at the bottom of the tab list goes there). Settings is in every workspace. You can open a tab directly with `?tab=`, for example `/settings?tab=ip` (the Brands page links there).
+Settings has four tabs, each with its sections: **General** (Business, Appearance, Security with Connected apps, Notifications), **Sourcing** (Gates, Score, Fees, Profiles, Waived, IP risk, Filter sets, Private label), **Amazon** (Connections, Review requests) and **Stock**. How the ads rules behave (the Apply kill switch, Auto-apply, the limits and per-product caps) is on [Advertising → Automation](/help/pages/ads); Settings → Amazon → Connections keeps only the Ads API, SP-API, the profile and the pulls. A section opens directly with `?tab=`, for example `/settings?tab=ip` (the Brands page links there); `/settings?tab=ads` opens Automation → Ad settings.
 
-## Amazon Ads tab
+## Amazon → Connections
 
 Connects the app to the Amazon Ads API (Europe, the UK advertiser account). **Connect Amazon Ads** sends you to Amazon to approve access (Login with Amazon, scope `advertising::campaign_management`); you come back here and the status line reads **Connected**. The token is stored encrypted. Then pick the UK profile under **Advertiser profile**. **Pull last 7 days** fetches the last 7 full days of Sponsored Products campaign data from the API and shows it next to the daily rows you already imported from report files, by day and by campaign, so you can check they agree. Amazon builds the report in the background, so it can take a few minutes. The bulk-sheet import keeps working whether or not the API is connected. **Disconnect** deletes the stored token.
 
@@ -170,8 +170,8 @@ The thresholds and cost assumptions for [Private label](/help/pages/private-labe
 
 Your passkeys (add one on this device, remove a lost one), the browsers signed in (sign one out, or **Sign out everywhere**), and the Chrome extension's API tokens (create one per browser, shown once; revoke). See [Signing in](/help/pages/sign-in).
 
-## Ads settings (now on Ads → Rules)
+## Ads settings (now on Advertising → Automation)
 
-These are on the **Ad settings** tab of **Ads → Rules**, next to the rules that use them; `/settings?tab=ads` opens it.
+These are on the **Ad settings** tab of **Advertising → Automation**, next to the rules that use them; `/settings?tab=ads` opens it.
 
 **Target ACoS** is 30% by default: the Ads dashboard's default for every product (a product can have its own) and for the search-term chips. **CPC** (£0.60 to start) is what [Private label](/help/pages/private-label)'s ads-per-unit estimate uses. With **Follow the account's trailing CPC** on, each import sets it to the account's spend ÷ clicks over the last 60 days of dated data. **Break-even ACoS** is a product's margin before ads (profit before advertising ÷ sale price): above it, each ad sale loses money. Keep the target below each product's break-even. See [Ads](/help/pages/ads).

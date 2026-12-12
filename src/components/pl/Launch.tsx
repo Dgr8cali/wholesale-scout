@@ -104,7 +104,7 @@ export function LaunchSection({ candidateId, status, steps, listingAsin, ads, pl
           <div className="flex gap-2">
             <Input className="num h-8 w-40 uppercase" placeholder="B0…" value={asin} onChange={(e) => setAsin(e.target.value)} aria-label="Listing ASIN" />
             <Button size="sm" variant="secondary" onClick={saveAsin}>Save</Button>
-            {listingAsin && <Link href="/ads/dashboard" className="link self-center text-meta">Ads dashboard →</Link>}
+            {listingAsin && <Link href={`/products/${listingAsin}`} className="link self-center text-meta">Product page →</Link>}
           </div>
           {ads && (
             <div className="grid grid-cols-2 gap-2 text-sm sm:grid-cols-3">

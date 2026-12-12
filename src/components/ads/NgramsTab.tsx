@@ -22,7 +22,7 @@ const acosTxt = (g: GramRow) => (g.acos != null ? `${(g.acos * 100).toFixed(1)}%
 const day = (d: string) => new Date(d).toLocaleDateString("en-GB", { day: "numeric", month: "short" });
 
 /**
- * Ads → Search terms → N-grams: every search term's words and word pairs, summed for the product the
+ * Keywords → N-grams: every search term's words and word pairs, summed for the product the
  * page's picker chose (?asin=).
  */
 export function NgramsTab({ asin }: { asin: string }) {
@@ -57,7 +57,7 @@ export function NgramsTab({ asin }: { asin: string }) {
         {p && <span className="pb-2.5 text-sm text-muted-foreground">Price {p.price != null ? gbp(p.price) : "unknown"} · target ACoS {Math.round(p.targetAcos * 100)}%{d.range ? ` · ${day(d.range.from)} – ${day(d.range.to)}` : ""}</span>}
         <InfoTip label="About n-grams" className="mb-2">
           <p>Every search term split into words and adjacent word pairs (common words like &quot;for&quot; and &quot;with&quot; left out, numbers kept), with the terms&apos; figures summed per product. A word can waste money across many terms that each look too small to judge. <b>Waste</b> is spend in terms with no order.</p>
-          <p>Rule 9 (<b>N-gram negative</b>): {t.negative.minClicks}+ clicks or {t.negative.spendOfPrice}% of the price, no order, in {t.negative.minTerms}+ terms and none with an order. Rule 10 (<b>N-gram winner</b>): {t.winner.minOrders}+ orders at or under the target across {t.winner.minTerms}+ terms. Thresholds on <Link className="link" href="/ads/rules">Rules</Link>.</p>
+          <p>Rule 9 (<b>N-gram negative</b>): {t.negative.minClicks}+ clicks or {t.negative.spendOfPrice}% of the price, no order, in {t.negative.minTerms}+ terms and none with an order. Rule 10 (<b>N-gram winner</b>): {t.winner.minOrders}+ orders at or under the target across {t.winner.minTerms}+ terms. Thresholds on <Link className="link" href="/ads/automation">Rules</Link>.</p>
         </InfoTip>
       </div>
       <DataTable rows={rows} columns={columns} getRowId={(g) => `${g.asin}|${g.gram}`} storageKey="ads.ngrams" caption="N-grams" initialSort={{ id: "cost", desc: true }}

@@ -15,7 +15,6 @@ import { costTxt, type AiModel } from "@/lib/ads/ai";
 import { api } from "@/lib/ui/client";
 import { useDirty } from "@/lib/ui/useDirty";
 import { ApplySettingsBox } from "./ApplySettings";
-import { GoalPresetsEditor } from "./GoalBits";
 
 /** The Ads workspace's settings: the target ACoS, with what break-even means. */
 export function AdsSettingsTab() {
@@ -59,7 +58,7 @@ export function AdsSettingsTab() {
     <section className="panel space-y-4 p-4 sm:p-5">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="space-y-1">
-          <SectionTitle title="Ad settings">The default target ACoS for the Ads dashboard&apos;s products and search-term chips (a product can have its own), and the CPC behind Private label&apos;s ads-per-unit estimate.</SectionTitle>
+          <SectionTitle title="Ad settings">The default target ACoS for your products and the search-term chips (a product can have its own), and the CPC behind Private label&apos;s ads-per-unit estimate.</SectionTitle>
         </div>
         <Button onClick={save} disabled={!dirty} loading={busy}>Save</Button>
       </div>
@@ -71,7 +70,7 @@ export function AdsSettingsTab() {
           </InfoTip>
         </span>
         <Input className="num" type="number" step="any" min={1} max={99} value={acos} onChange={(e) => setAcos(e.target.value)} />
-        <span className="block text-xs text-muted-foreground">Default 30%. A product&apos;s own target (launch or steady) is set on the dashboard</span>
+        <span className="block text-xs text-muted-foreground">Default 30%. A product&apos;s own target (launch or steady) is set on its page</span>
       </label>
       <div className="flex flex-wrap items-end gap-4">
         <label className="block max-w-xs space-y-1.5">
@@ -97,9 +96,8 @@ export function AdsSettingsTab() {
       </div>
       <KeywordListsEditor />
       <p className="max-w-3xl text-sm text-muted-foreground">
-        Each rule&apos;s thresholds, on/off and mode are on the <Link className="link" href="/ads/rules">Rules</Link> tab.
+        Each rule&apos;s thresholds, on/off and mode are on the <Link className="link" href="/ads/automation">Rules</Link> tab; the goal presets on <Link className="link" href="/ads/automation?tab=goals">Goals</Link>.
       </p>
-      <GoalPresetsEditor />
       <AiSettings />
       <ApplySettingsBox />
     </section>
@@ -143,7 +141,7 @@ function AiSettings() {
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="space-y-1">
           <div className="flex items-center gap-1"><h3 className="text-sm font-semibold">AI review (Claude)</h3><InfoTip label="More about AI review (Claude)">
-            Explain this product, Recommend targets and the <Link className="link" href="/ads/review">monthly review</Link>. The API is called only when you click, or by the monthly schedule if you turn it on. {data.settings.keySet ? <span className="text-success">ANTHROPIC_API_KEY is set.</span> : <span className="text-warn-ink">ANTHROPIC_API_KEY isn&apos;t set.</span>}
+            Explain this product, Recommend targets and the <Link className="link" href="/ads/automation?tab=review">monthly review</Link>. The API is called only when you click, or by the monthly schedule if you turn it on. {data.settings.keySet ? <span className="text-success">ANTHROPIC_API_KEY is set.</span> : <span className="text-warn-ink">ANTHROPIC_API_KEY isn&apos;t set.</span>}
           </InfoTip></div>
           <p className="text-sm">Spent: <b className="num">{costTxt(data.spend.last30Gbp)}</b> over {data.spend.last30Calls} call{data.spend.last30Calls === 1 ? "" : "s"} in the last 30 days · {costTxt(data.spend.totalGbp)} in all ({data.spend.calls})</p>
         </div>
@@ -179,7 +177,7 @@ function AiSettings() {
 interface Lists { whitelist: string[]; blacklist: string[] }
 interface ListsData { account: Lists; products: Record<string, Lists & { useAccount: boolean }> }
 
-/** Ads → Rules → Ad settings → Keyword lists: the account's whitelist and blacklist, and a product's own. */
+/** Advertising → Automation → Ad settings → Keyword lists: the account's whitelist and blacklist, and a product's own. */
 function KeywordListsEditor() {
   const [data, setData] = useState<ListsData | null>(null);
   const [products, setProducts] = useState<{ asin: string; title: string | null }[]>([]);

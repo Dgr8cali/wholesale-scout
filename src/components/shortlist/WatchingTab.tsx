@@ -118,7 +118,7 @@ export function WatchingTab() {
             {
               id: "product", header: "Product", mobile: "title", className: "max-w-96 min-w-[14rem]", sortValue: (i) => i.latest?.product?.title ?? i.favourite.asin ?? i.favourite.ean,
               cell: ({ favourite: f, latest }) => <>
-                <p className="line-clamp-2 text-sm">{f.asin ? <Link className="hover:text-link hover:underline" href={`/products/${f.asin}`}>{latest?.product?.title ?? f.asin}</Link> : latest?.product?.title ?? f.ean}</p>
+                <p className="line-clamp-2 text-sm">{f.asin ? <Link className="hover:text-link hover:underline" href={`/sourced-products/${f.asin}`}>{latest?.product?.title ?? f.asin}</Link> : latest?.product?.title ?? f.ean}</p>
                 <p className="num text-xs font-normal text-muted-foreground">
                   {f.ean}{f.asin && <> · <a className="link" href={`https://www.amazon.co.uk/dp/${f.asin}`} target="_blank" rel="noreferrer">{f.asin}</a></>}
                   {f.note && <span className="font-sans"> · {f.note}</span>}

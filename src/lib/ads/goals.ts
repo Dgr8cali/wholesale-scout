@@ -1,7 +1,7 @@
 /**
  * Ads goal modes (step 7.1): one Goal per product that sets its target ACoS, the rules' bid limits,
  * which rules act and how, its budget behaviour and dayparting, all from the product's own break-even
- * ACoS ("BE"). Pure: the presets (editable in Ads → Rules → Ad settings → Goals), the values a goal
+ * ACoS ("BE"). Pure: the presets (editable in Advertising → Automation → Ad settings → Goals), the values a goal
  * works out to, the rules config a goal runs with, and the rules run per goal.
  *
  * Custom is today's per-product values, unchanged: a product on Custom runs exactly as before, and

@@ -50,6 +50,8 @@ import { SectionTitle } from "@/components/ui/info-tip";
 import { PageHeader } from "@/components/ui/page-header";
 import { ThemeChoice } from "@/components/ThemeToggle";
 import { cn } from "@/lib/utils";
+import { LinkTabs } from "@/components/ui/link-tabs";
+import { settingsGroupOf, SETTINGS_GROUPS } from "@/lib/workspaces";
 import { TextButton } from "@/components/ui/text-button";
 import { ListButton } from "@/components/ui/list-button";
 import { FormSkeleton } from "@/components/ui/skeletons";
@@ -111,7 +113,7 @@ const TABS: { id: ProfileTab | "business" | "waived" | "filters" | "ip" | "pl" |
   { id: "filters", label: "Filter sets", icon: <FilterIcon /> },
   { id: "pl", label: "Private label", icon: <TagIcon /> },
   { id: "stock", label: "Stock", icon: <BoxesIcon /> },
-  { id: "amazon-ads", label: "Amazon Ads", icon: <MegaphoneIcon /> },
+  { id: "amazon-ads", label: "Connections", icon: <MegaphoneIcon /> },
   { id: "reviews", label: "Review requests", icon: <MessageSquareHeartIcon /> },
   { id: "notifications", label: "Notifications", icon: <BellIcon /> },
   { id: "security", label: "Security", icon: <LockKeyholeIcon /> },
@@ -139,44 +141,54 @@ export default function SettingsPage() {
 }
 
 function Settings() {
-  // ?tab=ip opens a tab directly (the Brands page links to the IP-risk list).
+  // ?tab= names the section (?tab=ip opens the IP-risk list, as the Brands page links); its Settings tab follows from it.
   const params = useSearchParams();
   const router = useRouter();
   const path = usePathname();
-  const [tab, setTabState] = useState<string>(() => (TABS.some((t) => t.id === params.get("tab")) ? params.get("tab")! : "gates"));
-  // The tab is in the address too (?tab=), so a link or a reload opens it.
-  const setTab = (t: string) => { setTabState(t); router.replace(`${path}?tab=${t}`, { scroll: false }); };
+  const asked = params.get("tab") ?? "";
+  const tab = TABS.some((t) => t.id === asked) ? asked : "business";
+  const group = settingsGroupOf(tab) ?? SETTINGS_GROUPS[0];
+  const sections = TABS.filter((t) => group.sections.some((x) => x.id === t.id));
+  const setTab = (t: string) => router.replace(`${path}?tab=${t}`, { scroll: false });
   const editor = useProfileEditor();
   const profileTab = tab === "gates" || tab === "score" || tab === "fees" || tab === "profiles";
+  const groupHref = (g: (typeof SETTINGS_GROUPS)[number]) => `/settings?tab=${g.sections[0].id}`;
   return (
     <div className="space-y-6">
       <PageHeader
         title="Settings"
         crumbs={[{ label: "Home", href: "/" }, { label: "Settings" }]}
-        subtitle="How the app screens, scores and runs each workspace."
-        info={<p>Screening profiles (gates, score and fees), shared rules and rate card, waived gates, saved filter sets, the Business, Private label, Ads and Stock settings, and how the app looks.</p>}
+        subtitle="General, Sourcing, Amazon and Stock: how the app screens, connects and keeps your stock."
+        info={<>
+          <p><b>General</b>: your business, how the app looks, sign-in and connected apps, and notifications. <b>Sourcing</b>: screening profiles (gates, score and fees), waived gates, IP risk, saved filter sets and Private label. <b>Amazon</b>: the connections (Ads API, SP-API, advertiser profile, automatic pulls) and review requests. <b>Stock</b>: the Stock settings.</p>
+          <p>How the ads behave (rules, Apply and its limits, Auto-apply, goals, dayparting) is on <Link className="link" href="/ads/automation">Advertising → Automation</Link>.</p>
+        </>}
       />
-      {/* Phones: the tabs as a dropdown. */}
-      <label className="block space-y-1 lg:hidden"><span className="field-label">Section</span>
-        <NativeSelect value={tab} onChange={(e) => setTab(e.target.value)} className="w-full" aria-label="Settings section">
-          {TABS.map((t) => <NativeSelectOption key={t.id} value={t.id}>{t.label}</NativeSelectOption>)}
-        </NativeSelect>
-        <span className="block pt-1 text-meta text-muted-foreground">Ads settings are on <Link className="link" href="/ads/rules?tab=settings">Ads → Rules → Ad settings</Link>.</span>
-      </label>
-      <Tabs value={tab} onValueChange={setTab} orientation="vertical" className="gap-6 lg:grid lg:grid-cols-[13rem_minmax(0,1fr)] lg:items-start">
-        <div className="hidden w-full flex-col gap-0.5 lg:sticky lg:top-[calc(var(--app-header)+1.5rem)] lg:flex">
-          <TabsList variant="line" className="w-full gap-0.5" aria-label="Settings sections">
-            {TABS.map((t) => (
-              <TabsTrigger key={t.id} value={t.id} className="h-9 w-full justify-start rounded-lg px-3 after:hidden hover:bg-subtle data-active:bg-primary-soft! data-active:text-primary-ink!">
-                {t.icon}{t.label}
-              </TabsTrigger>
-            ))}
-          </TabsList>
-          {/* Ads settings live with the rules that use them (a link, so outside the tab list). */}
-          <Link href="/ads/rules?tab=settings" className="mt-2 flex h-9 w-full items-center gap-1.5 rounded-lg px-3 text-sm font-medium text-muted-foreground hover:bg-subtle hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/40 focus-visible:outline-none [&_svg]:size-4">
-            <MegaphoneIcon /> Ads <ArrowUpRightIcon className="ml-auto" />
-          </Link>
-        </div>
+      <LinkTabs label="Settings" items={SETTINGS_GROUPS.map((g) => ({ href: groupHref(g), label: g.label }))} active={groupHref(group)} />
+      {sections.length > 1 && (
+        <label className="block space-y-1 lg:hidden"><span className="field-label">Section</span>
+          <NativeSelect value={tab} onChange={(e) => setTab(e.target.value)} className="w-full" aria-label={`${group.label} section`}>
+            {sections.map((t) => <NativeSelectOption key={t.id} value={t.id}>{t.label}</NativeSelectOption>)}
+          </NativeSelect>
+        </label>
+      )}
+      <Tabs value={tab} onValueChange={setTab} orientation="vertical" className={cn("gap-6", sections.length > 1 && "lg:grid lg:grid-cols-[13rem_minmax(0,1fr)] lg:items-start")}>
+        {sections.length > 1 && (
+          <div className="hidden w-full flex-col gap-0.5 lg:sticky lg:top-[calc(var(--app-header)+1.5rem)] lg:flex">
+            <TabsList variant="line" className="w-full gap-0.5" aria-label={`${group.label} sections`}>
+              {sections.map((t) => (
+                <TabsTrigger key={t.id} value={t.id} className="h-9 w-full justify-start rounded-lg px-3 after:hidden hover:bg-subtle data-active:bg-primary-soft! data-active:text-primary-ink!">
+                  {t.icon}{t.label}
+                </TabsTrigger>
+              ))}
+            </TabsList>
+            {group.id === "amazon" && (
+              <Link href="/ads/automation?tab=settings" className="mt-2 flex h-9 w-full items-center gap-1.5 rounded-lg px-3 text-sm font-medium text-muted-foreground hover:bg-subtle hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/40 focus-visible:outline-none [&_svg]:size-4">
+                <MegaphoneIcon /> Ads automation <ArrowUpRightIcon className="ml-auto" />
+              </Link>
+            )}
+          </div>
+        )}
         <div className="min-w-0 flex-1 space-y-5">
         {profileTab && <ProfileBar editor={editor} manage={tab === "profiles"} />}
         <TabsContent value="gates" className="space-y-5">{editor.ready ? <GatesTab editor={editor} /> : editor.error ? <LoadError message={editor.error} /> : <LoadingBlocks />}</TabsContent>
@@ -778,7 +790,7 @@ function Waived() {
         storageKey="settings.waived"
         caption="Waived gates"
         initialSort={{ id: "since", desc: true }}
-        empty={{ icon: <UndoIcon />, title: "No gates waived", description: "Open a result, find a failed or warning gate, and choose Waive to accept it for that product.", action: <Button variant="secondary" asChild><Link href="/products">Go to products</Link></Button> }}
+        empty={{ icon: <UndoIcon />, title: "No gates waived", description: "Open a result, find a failed or warning gate, and choose Waive to accept it for that product.", action: <Button variant="secondary" asChild><Link href="/sourced-products">Go to sourced products</Link></Button> }}
         columns={[
           {
             id: "product", header: "Product", mobile: "title", className: "whitespace-normal", sortValue: (o) => o.title,

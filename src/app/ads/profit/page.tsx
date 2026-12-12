@@ -106,7 +106,7 @@ export default function ProfitPage() {
   }, [pick, data]);
 
   if (error) return <ErrorState title="Couldn't load profit" message={error} />;
-  if (!data || !vat) return <div className="space-y-6"><PageHeader title="Profit" crumbs={[{ label: "Ads", href: "/ads/dashboard" }, { label: "Profit" }]} /><TableSkeleton rows={8} columns={8} /></div>;
+  if (!data || !vat) return <div className="space-y-6"><PageHeader title="Profit" crumbs={[{ label: "Money" }, { label: "Profit" }]} /><TableSkeleton rows={8} columns={8} /></div>;
 
   const refresh = async () => {
     setBusy("refresh");
@@ -178,10 +178,10 @@ export default function ProfitPage() {
     <div className="space-y-6">
       <PageHeader
         title="Profit"
-        crumbs={[{ label: "Ads", href: "/ads/dashboard" }, { label: "Profit" }]}
+        crumbs={[{ label: "Money" }, { label: "Profit" }]}
         subtitle="Profit per order, per product per week and for the account, from Amazon's own financial events."
         info={<>
-          <p>Read-only from Amazon (SP-API Finances). Sales, promotions and Amazon&apos;s fees come per order line; ad spend per product per day from the Ads data, shared over that day&apos;s orders; landed cost from the product&apos;s settings (Dashboard → Price, costs and target).</p>
+          <p>Read-only from Amazon (SP-API Finances). Sales, promotions and Amazon&apos;s fees come per order line; ad spend per product per day from the Ads data, shared over that day&apos;s orders; landed cost from the product&apos;s settings (its product page → Price, costs and target).</p>
           <p>Refunds count in the week they post, against the product. A returned unit is assumed unsellable, so its landed cost isn&apos;t given back. Account costs (subscription, storage, inbound, removal…) come off the products&apos; profit for net profit. Ad charges Amazon takes from the balance are listed but not counted again.</p>
         </>}
         actions={<>
@@ -208,7 +208,7 @@ export default function ProfitPage() {
 
       {data.missingLanded.length > 0 && (
         <p role="alert" className="rounded-lg bg-warn-soft px-3 py-2 text-sm text-warn-ink">
-          Landed cost missing for {data.missingLanded.map((m) => `${m.asin ?? m.sku ?? "unknown"} (${m.units} unit${m.units === 1 ? "" : "s"})`).join(", ")}: their profit leaves the cost out and shows &ldquo;Landed cost missing&rdquo;. Set it on the <Link className="link" href="/ads/dashboard">Dashboard</Link> (Price, costs and target).
+          Landed cost missing for {data.missingLanded.map((m) => `${m.asin ?? m.sku ?? "unknown"} (${m.units} unit${m.units === 1 ? "" : "s"})`).join(", ")}: their profit leaves the cost out and shows &ldquo;Landed cost missing&rdquo;. Set it on the product&apos;s page, from <Link className="link" href="/products">All products</Link> (Price, costs and target).
         </p>
       )}
       {data.unparsed.length > 0 && <p className="rounded-lg bg-warn-soft px-3 py-2 text-sm text-warn-ink">Amazon events not counted (not recognised yet): {data.unparsed.join("; ")}.</p>}

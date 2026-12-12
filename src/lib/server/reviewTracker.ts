@@ -123,7 +123,7 @@ export function reviewEmail(asin: string, title: string | null, alerts: { kind: 
   return buildAlertEmail({
     label: kinds.length === 1 ? REVIEW_ALERT_TITLE[kinds[0]] : "Review alerts", asin, title,
     body: [...alerts.map((a) => `${REVIEW_ALERT_TITLE[a.kind]}: ${a.detail}`), "Read the newest reviews on Amazon and check the listing, stock and returns."],
-    link: { label: "Reviews in Wholesale Scout", url: `${appUrl()}/ads/dashboard?asin=${encodeURIComponent(asin)}` },
+    link: { label: "Reviews in Wholesale Scout", url: `${appUrl()}/products/${encodeURIComponent(asin)}?tab=reviews` },
   });
 }
 

@@ -9,35 +9,31 @@ export interface Route { name: string; path: string }
 
 const STATIC: Route[] = [
   { name: "Today", path: "/" },
+  { name: "All products", path: "/products" },
+  ...["review", "exports", "log", "auto"].map((t) => ({ name: `Proposals · ${t}`, path: `/ads/proposals?tab=${t}` })),
+  ...["launch", "launches", "sbsd", "imports"].map((t) => ({ name: `Campaigns & launch · ${t}`, path: `/ads/launch?tab=${t}` })),
+  ...["search-terms", "finder", "ngrams", "negatives"].map((t) => ({ name: `Keywords · ${t}`, path: `/ads/keywords?tab=${t}` })),
+  ...["rules", "settings", "goals", "dayparting", "review"].map((t) => ({ name: `Automation · ${t}`, path: `/ads/automation?tab=${t}` })),
+  { name: "Profit", path: "/ads/profit" },
+  { name: "Stock levels", path: "/stock/levels" },
+  { name: "Reorder", path: "/stock/reorder" },
+  { name: "Purchases", path: "/stock/purchases" },
+  { name: "Movements", path: "/stock/movements" },
+  { name: "Sales", path: "/stock/sales" },
+  { name: "Stock import", path: "/stock/import" },
   { name: "Runs", path: "/runs" },
   ...["upload", "check", "qogita", "hunt", "seller"].map((t) => ({ name: `New run · ${t}`, path: `/new-run?tab=${t}` })),
-  { name: "Products", path: "/products" },
-  { name: "Suppliers", path: "/suppliers" },
-  { name: "Sourcing", path: "/find-suppliers" },
+  { name: "Sourced products", path: "/sourced-products" },
   ...["products", "watching"].map((t) => ({ name: `Shortlist · ${t}`, path: `/shortlist?tab=${t}` })),
   { name: "Sellers", path: "/sellers" },
   { name: "Brands", path: "/brands" },
-  { name: "Plan", path: "/plan" },
+  { name: "Order planner", path: "/plan" },
   { name: "Pipeline", path: "/pl" },
   { name: "Candidates", path: "/pl/candidates" },
   ...["mine", "find"].map((t) => ({ name: `Niches · ${t}`, path: `/pl/niches?tab=${t}` })),
-  ...["suppliers", "quotes"].map((t) => ({ name: `Suppliers & quotes · ${t}`, path: `/pl/suppliers?tab=${t}` })),
-  ...["overview", "imports"].map((t) => ({ name: `Ads dashboard · ${t}`, path: `/ads/dashboard?tab=${t}` })),
-  ...["review", "exports"].map((t) => ({ name: `Proposals · ${t}`, path: `/ads/proposals?tab=${t}` })),
-  { name: "Launch", path: "/ads/launch" },
-  { name: "Profit", path: "/ads/profit" },
-  { name: "Keywords", path: "/ads/keywords" },
-  { name: "Listings", path: "/ads/listings" },
-  ...["keywords", "ngrams", "all"].map((t) => ({ name: `Search terms · ${t}`, path: `/ads/search-terms?tab=${t}` })),
-  ...["rules", "settings"].map((t) => ({ name: `Rules · ${t}`, path: `/ads/rules?tab=${t}` })),
-  { name: "Review", path: "/ads/review" },
-  { name: "Stock levels", path: "/stock/levels" },
-  { name: "Purchases", path: "/stock/purchases" },
-  { name: "Reorder", path: "/stock/reorder" },
-  { name: "Sales", path: "/stock/sales" },
-  { name: "Movements", path: "/stock/movements" },
-  { name: "Stock import", path: "/stock/import" },
-  ...["business", "gates", "score", "fees", "profiles", "waived", "ip", "filters", "pl", "stock", "notifications", "security", "appearance"].map((t) => ({ name: `Settings · ${t}`, path: `/settings?tab=${t}` })),
+  ...["wholesale", "pl", "quotes"].map((t) => ({ name: `Suppliers · ${t}`, path: `/suppliers?type=${t}` })),
+  { name: "Find suppliers", path: "/find-suppliers" },
+  ...["business", "appearance", "security", "notifications", "gates", "score", "fees", "profiles", "waived", "ip", "filters", "pl", "amazon-ads", "reviews", "stock"].map((t) => ({ name: `Settings · ${t}`, path: `/settings?tab=${t}` })),
   { name: "Sign in", path: "/login" },
   { name: "Help", path: "/help" },
   { name: "Help article", path: "/help/pages/runs" },
@@ -56,7 +52,10 @@ export async function allRoutes(request: APIRequestContext): Promise<Route[]> {
   const run = runs?.runs.find((r) => r.status === "done");
   if (run) out.push({ name: "Run detail", path: `/runs/${run.id}` });
   const products = await json<{ items: { asin: string }[] }>(request, "/api/products?size=10");
-  if (products?.items[0]) out.push({ name: "Product page", path: `/products/${products.items[0].asin}` });
+  if (products?.items[0]) out.push({ name: "Sourced product", path: `/sourced-products/${products.items[0].asin}` });
+  // My product's page, each tab (the first of All products: the most ad spend).
+  const mine = await json<{ rows: { asin: string }[] }>(request, "/api/my-products");
+  if (mine?.rows[0]) for (const t of ["overview", "ads", "keywords", "listing", "reviews", "stock", "profit", "history"]) out.push({ name: `My product · ${t}`, path: `/products/${mine.rows[0].asin}?tab=${t}` });
   const brands = await json<{ brands?: { key: string }[] } | { key: string }[]>(request, "/api/brands");
   const brand = Array.isArray(brands) ? brands[0] : brands?.brands?.[0];
   if (brand) out.push({ name: "Brand detail", path: `/brands/${encodeURIComponent(brand.key)}` });
@@ -70,5 +69,8 @@ export async function allRoutes(request: APIRequestContext): Promise<Route[]> {
   const ov = await json<{ candidates: { id: string; quotes: number }[] }>(request, "/api/pl/overview");
   const quoted = ov?.candidates.filter((c) => c.quotes > 0).sort((a, b) => b.quotes - a.quotes)[0];
   if (quoted) out.push({ name: "Candidate · compare quotes", path: `/pl/candidates/${quoted.id}?tab=suppliers&quotes=compare` });
-  return out;
+  // E2E_ONLY="/products,/ads/keywords": only the routes whose path starts with one of these.
+  const only = process.env.E2E_ONLY?.split(",").map((x) => x.trim()).filter(Boolean);
+  const under = (path: string, o: string) => path === o || path.startsWith(`${o}?`) || path.startsWith(`${o}/`) || (o.includes("?") && path.startsWith(o));
+  return only?.length ? out.filter((r) => only.some((o) => under(r.path, o))) : out;
 }

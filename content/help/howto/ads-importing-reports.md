@@ -5,7 +5,7 @@ synonyms: [ads import, bulk export, bulk file, bulk operations, xlsx, sponsored 
 workspace: ads
 order: 1
 ---
-Until the Amazon Ads API is connected, Ads works from files you export from Amazon Ads and import with **Import** on **Ads → Dashboard** (the old Ads → Imports page; its list of past imports is the Dashboard's **Imports history** tab). The **bulk export** is the one to use: one file gives everything.
+Until the Amazon Ads API is connected, Ads works from files you export from Amazon Ads and import with **Import** on **Advertising → Campaigns & launch** (the old Advertising → Campaigns & launch → Imports page; its list of past imports is the product page's **Imports history** tab). The **bulk export** is the one to use: one file gives everything.
 
 ## The bulk export (recommended)
 
@@ -40,7 +40,7 @@ The **daily Campaign report** (time unit Daily: one row per campaign per day) an
 
 ## Importing
 
-1. Drop the bulk export (.xlsx) or CSV files in the **Import** sheet (Ads → Dashboard → Import), or click to choose. One drop zone takes either, several at once.
+1. Drop the bulk export (.xlsx) or CSV files in the **Import** sheet (Advertising → Campaigns & launch → Import), or click to choose. One drop zone takes either, several at once.
 2. Each file shows what was read. A bulk export lists how many campaigns, placements, ad groups, product ads, keywords, negatives and search terms it holds, and each campaign with the ASIN its product ads advertise. A CSV shows its report type, rows, the dates it covers, its totals and first rows. A file the app doesn't know says why and isn't imported.
 3. Click **Import**.
 
@@ -55,11 +55,11 @@ The **daily Campaign report** (time unit Daily: one row per campaign per day) an
 
 ## Which product a campaign advertises
 
-A bulk export links each campaign to the ASIN its product ads advertise. That wins over an ASIN in the campaign's name, but never over a different ASIN you set yourself. A campaign whose product ads advertise several ASINs isn't linked: the import says so, and you pick one. Without a bulk export, a campaign named with an ASIN ("AD_READY: B0H9ZKYYHZ") is linked to it. For any other campaign, set the ASIN in the **ASIN** column of the dashboard's campaign table. A campaign without one is listed under **Campaigns without a product** and doesn't count towards any product.
+A bulk export links each campaign to the ASIN its product ads advertise. That wins over an ASIN in the campaign's name, but never over a different ASIN you set yourself. A campaign whose product ads advertise several ASINs isn't linked: the import says so, and you pick one. Without a bulk export, a campaign named with an ASIN ("AD_READY: B0H9ZKYYHZ") is linked to it. For any other campaign, set the ASIN in the **ASIN** column of the product page's campaign table. A campaign without one is listed under **Campaigns without a product** and doesn't count towards any product.
 
 ## The dashboard
 
-The dashboard is product by product: each product is a section (click its arrow to fold it) with its title, ASIN and image (from Keepa for 1 token if the app doesn't have them), its stock and launch plan, its figures and "Price, costs and target", then its campaigns (each opens to its placements), keywords and search terms. With more than one product, **Product** at the top picks one (remembered; Proposals and N-grams use the same choice). **Campaigns without a product** at the bottom lets you find the product for each one (by ASIN or words of the title, across the app's products, Niche Hunt and Keepa's cache, free; or look the ASIN up on Keepa for 1 token), see its title and image, and assign it; or **Archive** a campaign you don't care about (old tests): it leaves the dashboard and the rules, and **Archived campaigns** lists it to bring back.
+The dashboard is product by product: each product is a section (click its arrow to fold it) with its title, ASIN and image (from Keepa for 1 token if the app doesn't have them), its stock and launch plan, its figures and "Price, costs and target", then its campaigns (each opens to its placements), keywords and search terms. With more than one product, **Product** at the top picks one (remembered; Proposals and N-grams use the same choice). **Campaigns without a product** at the bottom lets you find the product for each one (by ASIN or words of the title, across the app's products, Niche Hunt and Keepa's cache, free; or look the ASIN up on Keepa for 1 token), see its title and image, and assign it; or **Archive** a campaign you don't care about (old tests): it leaves the product page and the rules, and **Archived campaigns** lists it to bring back.
 
 **Products**: one tile per ASIN, over all its campaigns. Spend, sales (orders and units), **ACoS**, **break-even ACoS**, profit after ads, cost per order, CPC, conversion (orders ÷ clicks), CTR (clicks ÷ impressions) and fees per unit. ACoS is green at or under the target, amber up to break-even, red past it.
 
@@ -68,7 +68,7 @@ The dashboard is product by product: each product is a section (click its arrow 
 - **Sale price**. Blank uses Keepa's Buy Box if the app has it, else the ads' average sale price (sales ÷ units).
 - **Landed cost a unit**. Needed for break-even and profit; the tile says so until it's set.
 - **FBA fee override**, **package weight and size** (or **Size and weight from Keepa**, 1 token).
-- **Phase** (launch or steady) and **target ACoS** for each phase. Blank uses Ads → Rules → Ad settings (30%).
+- **Phase** (launch or steady) and **target ACoS** for each phase. Blank uses Advertising → Automation → Ad settings (30%).
 
 **Profit after ads** = sales − fees × units − landed cost × units − spend.
 
@@ -83,8 +83,8 @@ The dashboard is product by product: each product is a section (click its arrow 
 | **Watch** | No order yet, under 15 clicks and under half the product's price spent |
 | **Waste** | No order after 15 clicks, or after spending half the product's price |
 
-The Negative rule's defaults are the same thresholds (15 clicks, or half the price, with no order): change them on [Ads → Rules](/help/howto/ads-rules-and-proposals).
+The Negative rule's defaults are the same thresholds (15 clicks, or half the price, with no order): change them on [Advertising → Automation](/help/howto/ads-rules-and-proposals).
 
 ## Private label's ad estimate
 
-Each import updates **Ads → Rules → Ad settings → CPC** to the account's trailing CPC: spend ÷ clicks over the last 60 days of dated data, while **Follow the account's trailing CPC** is on. [Private label](/help/pages/private-label)'s Gate 6 uses it: ads per unit at launch = CPC ÷ the candidate's search conversion.
+Each import updates **Advertising → Automation → Ad settings → CPC** to the account's trailing CPC: spend ÷ clicks over the last 60 days of dated data, while **Follow the account's trailing CPC** is on. [Private label](/help/pages/private-label)'s Gate 6 uses it: ads per unit at launch = CPC ÷ the candidate's search conversion.

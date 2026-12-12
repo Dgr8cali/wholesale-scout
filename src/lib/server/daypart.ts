@@ -315,7 +315,7 @@ async function alertRestore(rows: ActiveRow[], now: Date) {
   if (!due.length) return;
   const overdue = due.filter((r) => now.getTime() > Date.parse(r.window_end) + HOUR).length;
   const lines = due.map((r) => `${r.entity_type === "keywords" ? "Keyword" : "Target"} ${r.entity_id} (campaign ${r.campaign_id}${r.asin ? `, ${r.asin}` : ""}): at £${r.applied_bid.toFixed(2)}, base £${r.base_bid.toFixed(2)}, window ended ${new Date(r.window_end).toLocaleString("en-GB", { timeZone: "Europe/London", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}. ${r.last_error ?? ""}`.trim());
-  const url = `${appUrl()}/ads/dayparting`;
+  const url = `${appUrl()}/ads/automation?tab=dayparting`;
   const subject = `Dayparting couldn't put ${due.length} bid${due.length === 1 ? "" : "s"} back${overdue ? ` (${overdue} over an hour late)` : ""}`;
   const detail = `These bids are still at dayparting's value. WS keeps trying every minute. To fix by hand, set them to the base bid in Amazon Ads; WS will then keep yours.`;
   await notify("system", {
@@ -487,7 +487,7 @@ async function applyHour(now: Date, opts: { f?: typeof fetch; sleep?: (ms: numbe
 async function switchOff(reason: string, now: Date) {
   must(await db().from("ads_settings").upsert({ key: KEYS.apply, value: 0, updated_at: iso(now) }, { onConflict: "key" }), "dayparting off");
   await patchState({ off_reason: reason, off_at: iso(now) });
-  await notifySystem("daypart-off", "Dayparting switched itself to Propose", `Dayparting stopped moving bids: ${reason}. Bids already moved are put back at their window's end as usual.`, "/ads/dayparting");
+  await notifySystem("daypart-off", "Dayparting switched itself to Propose", `Dayparting stopped moving bids: ${reason}. Bids already moved are put back at their window's end as usual.`, "/ads/automation?tab=dayparting");
 }
 
 /* ===================== the watchdog ===================== */
@@ -604,7 +604,7 @@ async function sendSummary(now: Date): Promise<string> {
   const scheds = must(await db().from("ads_daypart_schedules").select("campaign_id, stats, data_from, data_to, campaign_name"), "schedules") as ScheduleRow[];
   const s = summaryOf(rows, scheds);
   if (!s) return "nothing changed";
-  const url = `${appUrl()}/ads/dayparting`;
+  const url = `${appUrl()}/ads/automation?tab=dayparting`;
   const log = `${appUrl()}/ads/proposals?tab=log`;
   await notify("dayparting", {
     subject: `Dayparting: est. £${s.saving.toFixed(2)} saved in the last 24 hours`,

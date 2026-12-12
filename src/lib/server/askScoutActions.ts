@@ -42,13 +42,13 @@ export interface Never { k: string; what: string; href: string; page: string }
 // An instruction, not a question about it: at the start, or after "please", "can you"…
 const ASK = String.raw`(?:^|\b(?:please|can you|could you|would you|will you|go ahead and|i want you to|i'd like you to|you should|scout,?|and|then|also)\s+)`;
 const NEVER_RULES: (Never & { re: RegExp })[] = [
-  { k: "ads", what: "approve or export Ads changes", href: "/ads/proposals?tab=review", page: "Ads → Proposals",
+  { k: "ads", what: "approve or export Ads changes", href: "/ads/proposals?tab=review", page: "Advertising → Proposals",
     re: new RegExp(`${ASK}(?:approve|export|apply|accept|push)\\b`, "i") },
-  { k: "amazon", what: "change anything on Amazon", href: "/ads/dashboard", page: "Ads → Dashboard (then Amazon itself)",
+  { k: "amazon", what: "change anything on Amazon", href: "/products", page: "All products (then Amazon itself)",
     re: new RegExp(`${ASK}(?:pause|enable|launch|start|stop|create|archive)\\b.*\\b(?:campaign|ad group|keyword|listing|on amazon)`, "i") },
   { k: "delete", what: "delete anything", href: "/", page: "the page the record is on",
     re: new RegExp(`${ASK}(?:delete|remove|erase|clear|get rid of|archive)\\b`, "i") },
-  { k: "upload", what: "upload files", href: "/ads/dashboard?tab=imports&import=1", page: "Ads → Dashboard → Import (or New run → Upload file)",
+  { k: "upload", what: "upload files", href: "/ads/launch?tab=imports&import=1", page: "Campaigns & launch → Import (or New run → Upload file)",
     re: new RegExp(`${ASK}(?:upload|import)\\b`, "i") },
   { k: "purchase", what: "make purchases or place orders", href: "/stock/purchases", page: "Stock → Purchases",
     re: new RegExp(`${ASK}(?:buy|purchase|place (?:an |the )?order|order (?:\\d+|more|some|another|samples|stock|units)|reorder)\\b`, "i") },
@@ -141,7 +141,7 @@ export async function resolveAction(input: Record<string, unknown>, now = new Da
       const fav = must(await d.from("favourites").select("id").eq("ean", p.ean).eq("asin", asin).limit(1), "shortlist") as { id: string }[];
       if (fav.length) return { error: `${p.title ?? asin} is already on Shortlist` };
       const name = p.title ? `${p.title.slice(0, 80)} (${asin})` : asin;
-      return make({ asin }, { kind: "Product", id: asin, label: name, href: `/products/${asin}` }, `Add ${name} to Shortlist → Products.`);
+      return make({ asin }, { kind: "Product", id: asin, label: name, href: `/sourced-products/${asin}` }, `Add ${name} to Shortlist → Products.`);
     }
     case "lead_contacted": {
       const lid = str(input.lead_id);

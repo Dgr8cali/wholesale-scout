@@ -25,7 +25,7 @@ describe("pipeline board (FakeDb)", () => {
     const lens = cards.find((x) => x.id === c.id)!;
     expect(lens).toMatchObject({ stage: "sourcing", moved: false, next: { label: "Chase 1 supplier" } });
     expect(lens.gates).toHaveLength(8);
-    expect(cards.find((x) => x.kind === "product")).toMatchObject({ stage: "live", asin: "B0HM8FBX3T", links: [{ label: "Ads", href: "/ads/dashboard?asin=B0HM8FBX3T" }, { label: "Stock", href: "/stock/levels?item=s1" }] });
+    expect(cards.find((x) => x.kind === "product")).toMatchObject({ stage: "live", asin: "B0HM8FBX3T", links: [{ label: "Product", href: "/products/B0HM8FBX3T" }, { label: "Stock", href: "/stock/levels?item=s1" }] });
   });
 
   it("moving stores the column and keeps the status in line; a backwards move sticks", async () => {

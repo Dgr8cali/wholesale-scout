@@ -3,13 +3,12 @@
 import { RefreshCwIcon, SparklesIcon } from "lucide-react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { Suspense, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { CostLine, DataSent, Uncited, type Run } from "@/components/ads/AiPanels";
 import { EmptyState } from "@/components/States";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { PageHeader } from "@/components/ui/page-header";
 import { StatusChip, type Tone } from "@/components/ui/status-chip";
 import type { ReviewResult } from "@/lib/ads/ai";
 import { RULES } from "@/lib/ads/rules";
@@ -22,12 +21,12 @@ const lastMonth = () => {
 const monthName = (m: string) => new Date(`${m}-01`).toLocaleDateString("en-GB", { month: "long", year: "numeric" });
 const VERDICT: Record<string, Tone> = { worked: "good", "did not work": "bad", "too early": "warn", "not measurable": "neutral" };
 
-export default function AdsReviewPage() {
-  return <Suspense><Review /></Suspense>;
-}
-
-/** Ads → Review: the monthly AI review, per product then account-wide, run on your click (or the schedule you turned on). */
-function Review() {
+/**
+ * Automation → Monthly AI review: Claude's review of a month, per product then account-wide, whether
+ * last month's applied batches worked, and three recommendations mapped to the rules. Run on your
+ * click (or on the 1st, if turned on in Ad settings). Needs a <Suspense> (useSearchParams).
+ */
+export function MonthlyReview() {
   const params = useSearchParams();
   const router = useRouter();
   const asked = params.get("month") ?? "";
@@ -59,21 +58,13 @@ function Review() {
 
   return (
     <div className="max-w-4xl space-y-6">
-      <PageHeader
-        title="Review"
-        crumbs={[{ label: "Ads", href: "/ads/dashboard" }, { label: "Review" }]}
-        subtitle={`The monthly AI review of ${monthName(month)}: what worked, and three recommendations.`}
-        info={<>
-          <p>Claude reads the month&apos;s figures from your imports, per product then account-wide, checks whether last month&apos;s applied batches worked (14 days before against 14 after) and ranks three recommendations by expected profit.</p>
-          <p>It never sets bids or budgets: changes still come from the <Link className="link" href="/ads/rules">rules</Link>. It runs only when you click, or on the 1st at 06:00 if you turn that on in Ads → Rules → Ad settings.</p>
-        </>}
-        actions={<>
-          <Input type="month" className="w-40" aria-label="Month" value={month} onChange={(e) => { if (e.target.value) router.replace(`/ads/review?month=${e.target.value}`); }} />
-          {run
-            ? <Button variant="secondary" loading={busy} onClick={() => go(true)} title="Ask again even if the data hasn't changed"><RefreshCwIcon /> Re-run</Button>
-            : <Button disabled={!ready} loading={busy} onClick={() => go(false)}><SparklesIcon /> Run review</Button>}
-        </>}
-      />
+      <p className="text-sm text-muted-foreground">The monthly AI review of {monthName(month)}: what worked, and three recommendations. Claude reads the month&apos;s figures, per product then account-wide, and checks whether last month&apos;s applied batches worked (14 days before against 14 after). It never sets bids or budgets: changes still come from the rules. It runs when you click, or on the 1st at 06:00 if that&apos;s on in Ad settings.</p>
+      <div className="flex flex-wrap items-center gap-2">
+        <Input type="month" className="w-40" aria-label="Month" value={month} onChange={(e) => { if (e.target.value) router.replace(`/ads/automation?tab=review&month=${e.target.value}`, { scroll: false }); }} />
+        {run
+          ? <Button variant="secondary" loading={busy} onClick={() => go(true)} title="Ask again even if the data hasn't changed"><RefreshCwIcon /> Re-run</Button>
+          : <Button disabled={!ready} loading={busy} onClick={() => go(false)}><SparklesIcon /> Run review</Button>}
+      </div>
 
       {busy && <p className="text-sm text-muted-foreground">Reviewing {monthName(month)}… (about 30 seconds)</p>}
       {ready && !run && !busy && (
@@ -94,7 +85,7 @@ function Review() {
                     <b>{r.title}</b>
                     {r.expected_profit_gbp_month != null && <span className="text-xs text-success">about <span className="num">£{r.expected_profit_gbp_month.toFixed(0)}</span> a month</span>}
                     <span className="ml-auto text-xs">
-                      {r.maps_to === "manual" ? <span className="text-muted-foreground">Manual action</span> : <Link className="link" href="/ads/rules">Rule: {ruleLabel(r.maps_to) ?? r.maps_to}</Link>}
+                      {r.maps_to === "manual" ? <span className="text-muted-foreground">Manual action</span> : <Link className="link" href="/ads/automation">Rule: {ruleLabel(r.maps_to) ?? r.maps_to}</Link>}
                     </span>
                   </div>
                   <p className="mt-1">{r.detail}</p>

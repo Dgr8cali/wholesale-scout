@@ -19,7 +19,7 @@ Numbered cards, the most important first (then the oldest). Each card shows its 
 
 | Control | What it does |
 | --- | --- |
-| The main button | Opens the page that does it, on the right tab: for example **Add costs** opens the purchase's edit on [Stock → Purchases](/help/pages/tracker), **Review proposals** opens Ads → Proposals. |
+| The main button | Opens the page that does it, on the right tab: for example **Add costs** opens the purchase's edit on [Stock → Purchases](/help/pages/tracker), **Review proposals** opens Advertising → Proposals. |
 | **Show me how** | The Help article for that job, when there is one. |
 | **Later** | Hides the step for 24 hours. |
 | **Done** | Hides it until its condition changes (a new import, a new proposal, another order missing a cost). A toast offers **Undo**. |

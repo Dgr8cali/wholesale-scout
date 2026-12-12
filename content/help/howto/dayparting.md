@@ -9,7 +9,7 @@ Dayparting means bidding less in the hours that waste money and, optionally, mor
 
 ## The heatmap
 
-**Ads → Dayparting → Heatmap**: pick a product (all its campaigns) or one campaign and 14, 30 or 60 days. Each cell is an hour of a day of the week; show spend, orders, ACoS or conversion. Faded cells have under 5 clicks: too little to judge. A warning shows when there are under 14 days of data. On one campaign, the hours its schedule would cut are outlined red, and raised hours green.
+**Advertising → Automation → Dayparting → Heatmap**: pick a product (all its campaigns) or one campaign and 14, 30 or 60 days. Each cell is an hour of a day of the week; show spend, orders, ACoS or conversion. Faded cells have under 5 clicks: too little to judge. A warning shows when there are under 14 days of data. On one campaign, the hours its schedule would cut are outlined red, and raised hours green.
 
 ## The Dayparting rule
 
@@ -47,7 +47,7 @@ Each daily report covers the **last 7 days**, so late clicks and orders that Ama
 
 ## See it
 
-**Ads → Dayparting** (under More) shows the days of hourly data on hand, the campaigns covered (and how many are linked to a product), any missing days, whether the report email is set up, and the latest imports. **Upload an hourly campaign report** takes a CSV: use it for a backfill or a day the email didn't come.
+**Advertising → Automation → Dayparting** (under More) shows the days of hourly data on hand, the campaigns covered (and how many are linked to a product), any missing days, whether the report email is set up, and the latest imports. **Upload an hourly campaign report** takes a CSV: use it for a backfill or a day the email didn't come.
 
 ## Set up the report in Amazon Ads (once)
 
@@ -57,7 +57,7 @@ Each daily report covers the **last 7 days**, so late clicks and orders that Ama
 4. Date range **Last 7 days**, schedule **Daily**.
 5. Recipients: the app's report address (below). A report can go to more than one address, so an existing schedule (for another tool) can simply have this address added.
 
-For a backfill, run the same report once with a longer date range, download the CSV and upload it on **Ads → Dayparting**.
+For a backfill, run the same report once with a longer date range, download the CSV and upload it on **Advertising → Automation → Dayparting**.
 
 ## The report address (on the server, once)
 

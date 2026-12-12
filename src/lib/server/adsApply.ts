@@ -467,9 +467,10 @@ async function emailRun(runId: string, results: ProposalResult[]): Promise<boole
 export interface ChangeLogRow extends LogRow { applied_at: string; run_id: string | null; proposal_id: string | null; product_asin: string | null; rule: string; api_error: string | null; source: string }
 
 /** The newest rows, or one run's (`runId`: an auto run's link). */
-export async function changeLog(limit = 300, runId?: string): Promise<ChangeLogRow[]> {
+export async function changeLog(limit = 300, runId?: string, asin?: string): Promise<ChangeLogRow[]> {
   let q = db().from("ads_change_log").select("id, applied_at, run_id, proposal_id, product_asin, rule, entity_type, entity_id, field, old_value, new_value, api_status, api_error, source, undo_of, undone_by");
   if (runId) q = q.eq("run_id", runId);
+  if (asin) q = q.eq("product_asin", asin);
   return must(await q.order("applied_at", { ascending: false }).limit(limit), "change log") as ChangeLogRow[];
 }
 
