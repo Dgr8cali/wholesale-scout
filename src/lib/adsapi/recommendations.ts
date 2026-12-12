@@ -1,7 +1,7 @@
 /**
  * Sponsored Products keyword recommendations for an ASIN (POST /sp/targets/keywords/recommendations,
  * KEYWORDS_FOR_ASINS). Read-only: Amazon answers with suggestions; nothing in the account changes.
- * v5 first (theme-based suggested bids); v4 if Amazon refuses the v5 media type for the profile.
+ * v5 first (theme-based suggested bids, in pence); v4 if Amazon refuses the v5 media type for the profile.
  */
 import { ADS_HOST, AdsApiError, type AdsEnv } from "./client";
 import { parseKeywordRecs, type KeywordRec } from "../keywords/finder";
@@ -20,7 +20,8 @@ export async function keywordRecommendations(ctx: { env: AdsEnv; token: string; 
       body: JSON.stringify(body),
     });
     const json = await res.json().catch(() => null);
-    if (res.ok) return parseKeywordRecs(json);
+    // v5's suggested bids are in the currency's minor unit (pence): 45 = £0.45 (seen live, 12 Dec 2026).
+    if (res.ok) return parseKeywordRecs(json, { minorUnits: v5 });
     const msg = (json as { message?: string; details?: string; code?: string } | null);
     last = new AdsApiError(`Amazon ${res.status}: ${msg?.message ?? msg?.details ?? msg?.code ?? "no detail"}`, res.status);
     // Only a media-type or version refusal moves on to v4; anything else is the answer.

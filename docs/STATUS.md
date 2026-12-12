@@ -632,7 +632,7 @@ settled. A CANCELLED report (no data) or FATAL is final for older weeks; the lat
 (the whole UK marketplace) is streamed (`SpApiClient.reportStream`, gunzip, `TopTermsScanner`: flat objects, string/escape aware) in the
 background (row PROCESSING; read again if stuck over 2 h) and only the rows for wanted terms kept (SQP queries, ad search terms, recommended
 keywords). Amazon Ads `POST /sp/targets/keywords/recommendations` (KEYWORDS_FOR_ASINS, v5 media type, v4 if refused;
-`src/lib/adsapi/recommendations.ts`): one product a tick, once a week each (an error waits the week too). Pure logic
+`src/lib/adsapi/recommendations.ts`; v5's bids are in pence, seen live, converted to pounds; v4's units unverified): one product a tick, once a week each (an error waits the week too). Pure logic
 `src/lib/keywords/finder.ts`: `parseSqp`, `parseKeywordRecs` (v5 `keywordTargetList`/`bidInfo` or a flat list), `termWindows` (7/30/60
 days ending yesterday; API daily rows, plus import ranges only when inside the window and before the API's first day; ASIN search terms
 out), `markKeyword` (targeted with live match types / negative / harvested / new), `buildFinder`. UI: **Ads → Keywords**
