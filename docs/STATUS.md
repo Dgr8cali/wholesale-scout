@@ -62,7 +62,6 @@ to the new page and tab, keeping their query string: `src/lib/moved.ts` (`MOVED`
 | `/ads/imports` | `/ads/dashboard?tab=imports` (`?import=1` opens the Import sheet) |
 | `/settings?tab=ads` | `/ads/rules?tab=settings` |
 | `/ads/proposals/exports` | `/ads/proposals?tab=exports` |
-| `/ads/keywords` | `/ads/search-terms?tab=keywords` (`?asin=` kept) |
 | `/ads/ngrams` | `/ads/search-terms?tab=ngrams` |
 | `/tracker` | `/stock/purchases` (`?new=stock&item=…` kept) |
 | `/stock/orders` | `/stock/purchases` |
@@ -618,6 +617,30 @@ tile "Reviews gained since requests started" (own products only: Ads products; w
 unemailed alerts per run via `sendEmail` once Resend is set up. `GET /api/reviews/tracker?asin=` / without asin (Settings);
 `POST {action:"dismiss",id}`, `{action:"run"}` (takes today's snapshot now).
 
+## Keyword finder (18 Dec 2026)
+
+Read-only against Amazon. Access checked on 12 Dec 2026: one `GET_BRAND_ANALYTICS_SEARCH_QUERY_PERFORMANCE_REPORT` for B0H9ZKYYHZ
+(week 29 Nov – 5 Dec, UK) was accepted (202) and DONE within 30 s with 56 queries, so Brand Analytics (Brand Registry) works for this
+account. Migration 20261218000100: `kw_sqp_weekly` (ASIN, BA week from Sunday, query: volume, score, impressions/clicks/cart
+adds/purchases in total and the ASIN's, shares as percentages, median prices), `kw_top_terms` (week, search term, click rank 1–3,
+clicked ASIN and title, click and conversion share), `kw_recommendations` (ASIN, keyword, match type, rank, suggested bid and range;
+replaced on each refresh), `kw_reports` (every BA report asked for: kind sqp/top_terms, ASIN or '', week, status, rows, error),
+`kw_finder_state` (lease, errors, `recs_fetched` per ASIN). `src/lib/server/keywordFinder.ts`, called by the watchdog: checks open
+reports (each at most once a minute, five a tick), asks for one missing report a tick: SQP per Ads product for the last 8 complete
+weeks newest first (`lastCompleteWeek`: the Saturday at least 2 days back), then Top Search Terms for the latest week once its SQP has
+settled. A CANCELLED report (no data) or FATAL is final for older weeks; the latest week is asked again after a day. Top Search Terms
+(the whole UK marketplace) is streamed (`SpApiClient.reportStream`, gunzip, `TopTermsScanner`: flat objects, string/escape aware) in the
+background (row PROCESSING; read again if stuck over 2 h) and only the rows for wanted terms kept (SQP queries, ad search terms, recommended
+keywords). Amazon Ads `POST /sp/targets/keywords/recommendations` (KEYWORDS_FOR_ASINS, v5 media type, v4 if refused;
+`src/lib/adsapi/recommendations.ts`): one product a tick, once a week each (an error waits the week too). Pure logic
+`src/lib/keywords/finder.ts`: `parseSqp`, `parseKeywordRecs` (v5 `keywordTargetList`/`bidInfo` or a flat list), `termWindows` (7/30/60
+days ending yesterday; API daily rows, plus import ranges only when inside the window and before the API's first day; ASIN search terms
+out), `markKeyword` (targeted with live match types / negative / harvested / new), `buildFinder`. UI: **Ads → Keywords**
+(`src/app/ads/keywords`, replaces the old redirect to Search terms → Keywords): product picker, window toggle, mark filter, source chips,
+search; columns keyword, source, mark, searches/wk, BA impressions/clicks/cart adds/purchases (mine of total, share), ad impressions,
+clicks, orders, ACoS, Amazon rank, suggested bid, top 3 clicked ASINs. Read-only; actions stay on the keyword bank.
+`GET /api/ads/keyword-finder` (status) / `?asin=`; `POST {action:"recs",asin}`, `{action:"run"}`. Help: `ads-keyword-finder`.
+
 ## Sourcing (7 Nov 2026; called Find suppliers until 8 Nov)
 
 Wholesale → **Sourcing** (`src/app/find-suppliers`, migration 20261107000100): type a product, choose Wholesalers or Manufacturers, and get suppliers with type, country, price and a link, each with the page's own words. Filters: type, country, has a price, hide retailers (on by default). `POST /api/supplier-searches` records the search and runs it in `after()`; the page polls `GET /api/supplier-searches/[id]`. A search still running after 10 minutes reads as failed. Results are JSON on `supplier_searches`.
@@ -657,7 +680,7 @@ The HTTP Basic `APP_PASSWORD` gate is gone. `src/proxy.ts` is the one gate on ev
 ## Backlog (priority order)
 
 1. **Ads: Phase 3, the Ads API connector**, continued (connection, profile choice and automatic read-only report pulls are built; see Settings → Amazon Ads): pull entities (campaign settings), hourly data for budget timing, impression share, keyword-level days.
-2. **Ads: keyword and competitor research** (the old Phase 4 idea: feeding the rules and the launcher; the AI layer now covers narrative, targets and the monthly review).
+2. **Ads: competitor research** (keyword research is built: Ads → Keywords; next: feed its new opportunities to the launcher and the rules, and watch the top clicked ASINs over time).
 3. **Stock: TikTok/eBay sales recording in use** (record real sales so demand, cover and reorder points mean something; a faster entry path or imports from TikTok Shop/eBay order exports).
 4. **General: move pg_net out of the public schema** (Supabase advisor: extension in public).
 5. **General: Resend email** configured on the server (sign-in links as well as alerts) (`RESEND_API_KEY`, `ALERT_EMAIL_TO` aren't set there yet) and extended beyond the Watchlist (stock low/out, reorder due, stock guard, hunt finished).

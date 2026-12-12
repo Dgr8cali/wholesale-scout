@@ -29,8 +29,8 @@ export const MOVED: Moved[] = [
   { from: "/settings", tab: "ads", to: "/ads/rules?tab=settings" },
   // 6. Bulk exports → the Exports tab of Proposals.
   { from: "/ads/proposals/exports", to: "/ads/proposals?tab=exports" },
-  // 7. Keywords and N-grams (and the Dashboard's search terms) → Search terms, one ?asin= for every tab.
-  { from: "/ads/keywords", to: "/ads/search-terms?tab=keywords" },
+  // 7. N-grams (and the Dashboard's search terms) → Search terms, one ?asin= for every tab. (/ads/keywords
+  // used to go to Search terms → Keywords; since 18 Dec 2026 it's the keyword finder's own page.)
   { from: "/ads/ngrams", to: "/ads/search-terms?tab=ngrams" },
   // 8. Tracker + Stock → Orders → Stock → Purchases (the same purchase records, shown once).
   { from: "/tracker", to: "/stock/purchases" },

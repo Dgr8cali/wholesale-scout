@@ -3,7 +3,7 @@ title: "Ads: TACoS mode"
 summary: Optimise a product for TACoS (ad spend ÷ all sales) instead of ACoS once organic sales carry it, what break-even TACoS means, organic share, and the listing-health check.
 synonyms: [tacos, total acos, organic share, organic sales, break-even tacos, listing health, ctr, cvr, conversion rate, benchmark, listing problem]
 workspace: ads
-order: 7
+order: 8
 ---
 ## ACoS or TACoS
 

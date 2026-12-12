@@ -1,0 +1,204 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { SpApiClient } from "../spapi/client";
+import { __setDbForTests } from "./db";
+import { FakeDb } from "./fakeDb";
+
+const recs = vi.hoisted(() => ({ calls: [] as string[], fail: null as string | null }));
+vi.mock("../adsapi/recommendations", () => ({
+  keywordRecommendations: vi.fn(async (_ctx: unknown, asin: string) => {
+    recs.calls.push(asin);
+    if (recs.fail) throw new Error(recs.fail);
+    return [{ keyword: "pill organiser", matchType: "exact", rank: 1, bid: 0.85, bidLow: 0.6, bidHigh: 1.2, impressionShare: null, impressionRank: null }];
+  }),
+}));
+import { advanceKeywordFinder, keywordFinder, needsReport } from "./keywordFinder";
+
+const A = "B0H9ZKYYHZ", B = "B0HM8FBX3T";
+// Saturday 12 Dec 2026, 09:00 UK: the latest complete week is 29 Nov – 5 Dec.
+const NOW = new Date("2026-12-12T09:00:00Z");
+const later = (min: number) => new Date(NOW.getTime() + min * 60_000);
+
+const sqpDoc = (asin: string, week: string, queries: [string, number][]) => ({
+  dataByAsin: queries.map(([q, v]) => ({
+    startDate: week, endDate: week, asin, searchQueryData: { searchQuery: q, searchQueryScore: 1, searchQueryVolume: v },
+    impressionData: { totalQueryImpressionCount: 100, asinImpressionCount: 5, asinImpressionShare: 5 },
+    clickData: { totalClickCount: 10, asinClickCount: 1, asinClickShare: 10 }, cartAddData: {}, purchaseData: {},
+  })),
+});
+
+/** A mocked SP-API: createReport hands out ids; getReport answers what the test set; documents per id. */
+function fakeSp() {
+  const created: { type: string; start: string; end: string; options?: Record<string, string> }[] = [];
+  const status = new Map<string, { status: string; documentId: string | null }>();
+  const docs = new Map<string, unknown>();
+  const streams = new Map<string, string>();
+  const sp = {
+    createReport: vi.fn(async (type: string, start: Date, end: Date, options?: Record<string, string>) => {
+      created.push({ type, start: start.toISOString(), end: end.toISOString(), options });
+      const id = `r${created.length}`;
+      status.set(id, { status: "IN_QUEUE", documentId: null });
+      return id;
+    }),
+    getReport: vi.fn(async (id: string) => status.get(id)!),
+    reportJson: vi.fn(async (doc: string) => docs.get(doc)),
+    reportStream: vi.fn(async (doc: string, on: (t: string) => void) => { const s = streams.get(doc)!; for (let i = 0; i < s.length; i += 50) on(s.slice(i, i + 50)); return s.length; }),
+  };
+  return { sp: sp as unknown as SpApiClient, raw: sp, created, status, docs, streams };
+}
+
+const noAds = async () => null;
+const ads = async () => ({ env: { clientId: "c", clientSecret: "s", redirectUri: "r" }, token: "t", profileId: "p" });
+
+let db: FakeDb;
+beforeEach(() => {
+  recs.calls = []; recs.fail = null;
+  db = new FakeDb();
+  __setDbForTests(db);
+  for (const t of ["kw_finder_state", "kw_reports", "kw_sqp_weekly", "kw_top_terms", "kw_recommendations", "ads_search_terms", "ads_proposals", "ads_keywords", "ads_negative_keywords"]) db.tables[t] = [];
+  db.tables.ads_products = [{ asin: A, title: "Pill organiser" }, { asin: B, title: "Dog seat belt" }];
+});
+
+describe("keyword finder: Brand Analytics pulls", () => {
+  it("asks for one SQP report a tick, newest week first, for each own ASIN; a whole Sunday–Saturday week", async () => {
+    const f = fakeSp();
+    const t1 = await advanceKeywordFinder({ now: NOW, sp: f.sp, ads: noAds });
+    expect(t1).toMatchObject({ state: "done", requested: `sqp ${A} 2026-11-29` });
+    expect(f.created[0]).toEqual({ type: "GET_BRAND_ANALYTICS_SEARCH_QUERY_PERFORMANCE_REPORT", start: "2026-11-29T00:00:00.000Z", end: "2026-12-05T23:59:59.000Z", options: { reportPeriod: "WEEK", asin: A } });
+    const t2 = await advanceKeywordFinder({ now: later(5), sp: f.sp, ads: noAds });
+    expect(t2.requested).toBe(`sqp ${B} 2026-11-29`);
+    const t3 = await advanceKeywordFinder({ now: later(10), sp: f.sp, ads: noAds });
+    expect(t3.requested).toBe(`sqp ${A} 2026-11-22`);
+    expect(f.created).toHaveLength(3);
+  });
+
+  it("stores a finished SQP report's rows; an empty week is noted and not asked for again", async () => {
+    const f = fakeSp();
+    await advanceKeywordFinder({ now: NOW, sp: f.sp, ads: noAds }); // r1: A, latest week
+    await advanceKeywordFinder({ now: later(5), sp: f.sp, ads: noAds }); // r2: B, latest week
+    f.status.set("r1", { status: "DONE", documentId: "d1" });
+    f.docs.set("d1", sqpDoc(A, "2026-11-29", [["pill box", 240], ["pill organiser", 90]]));
+    f.status.set("r2", { status: "CANCELLED", documentId: null });
+    const t = await advanceKeywordFinder({ now: later(10), sp: f.sp, ads: noAds });
+    expect(t.polled).toBe(2);
+    expect(db.tables.kw_sqp_weekly.map((r) => `${r.asin} ${r.query} ${r.volume}`)).toEqual([`${A} pill box 240`, `${A} pill organiser 90`]);
+    const rep = Object.fromEntries(db.tables.kw_reports.map((r) => [r.report_id, r]));
+    expect(rep.r1).toMatchObject({ status: "DONE", rows: 2 });
+    expect(rep.r2).toMatchObject({ status: "CANCELLED", error: "Amazon had no data for this week" });
+    // B's latest week isn't asked for again within a day.
+    expect(f.created.filter((c) => c.options?.asin === B && c.start.startsWith("2026-11-29"))).toHaveLength(1);
+  });
+
+  it("checks an open report at most once a minute", async () => {
+    const f = fakeSp();
+    await advanceKeywordFinder({ now: NOW, sp: f.sp, ads: noAds });
+    const t = await advanceKeywordFinder({ now: new Date(NOW.getTime() + 30_000), sp: f.sp, ads: noAds });
+    expect(t.polled).toBe(0);
+  });
+
+  it("then Top Search Terms for the latest week, read in the background and cut down to the terms that matter", async () => {
+    const f = fakeSp();
+    db.tables.ads_products = [{ asin: A, title: "Pill organiser" }];
+    db.tables.ads_search_terms = [{ id: "s1", term: "Dosette Box", campaign: "c" }, { id: "s2", term: "b0aaaaaaaa", campaign: "c" }];
+    // Every SQP week already settled.
+    db.tables.kw_reports = Array.from({ length: 8 }, (_, i) => {
+      const d = new Date(Date.UTC(2026, 10, 29 - 7 * i)).toISOString().slice(0, 10);
+      return { report_id: `old${i}`, kind: "sqp", asin: A, week_start: d, status: "DONE", requested_at: NOW.toISOString(), checked_at: NOW.toISOString() };
+    });
+    db.tables.kw_sqp_weekly = [{ asin: A, week_start: "2026-11-29", query: "pill box" }];
+    const t1 = await advanceKeywordFinder({ now: NOW, sp: f.sp, ads: noAds });
+    expect(t1.requested).toBe("top_terms 2026-11-29");
+    expect(f.created[0]).toMatchObject({ type: "GET_BRAND_ANALYTICS_SEARCH_TERMS_REPORT", options: { reportPeriod: "WEEK" } });
+    f.status.set("r1", { status: "DONE", documentId: "big" });
+    const row = (term: string, rank: number, asin: string) => JSON.stringify({ departmentName: "Amazon.co.uk", searchTerm: term, searchFrequencyRank: 9, clickedAsin: asin, clickedItemName: "x", clickShareRank: rank, clickShare: 0.3, conversionShare: 0.2 });
+    f.streams.set("big", `{"reportSpecification":{},"dataByDepartmentAndSearchTerm":[${[row("pill box", 1, "B000000001"), row("dosette box", 1, A), row("cat flap", 1, "B000000002")].join(",")}]}`);
+    const jobs: Promise<unknown>[] = [];
+    await advanceKeywordFinder({ now: later(5), sp: f.sp, ads: noAds, background: (p) => jobs.push(p) });
+    expect(db.tables.kw_reports.find((r) => r.report_id === "r1")!.status).toBe("PROCESSING");
+    await Promise.all(jobs);
+    expect(db.tables.kw_reports.find((r) => r.report_id === "r1")).toMatchObject({ status: "DONE", rows: 2 });
+    expect(db.tables.kw_top_terms.map((r) => `${r.search_term} ${r.clicked_asin}`).sort()).toEqual([`dosette box ${A}`, "pill box B000000001"]);
+  });
+
+  it("records Amazon's refusal (no Brand Registry) and carries on with recommendations", async () => {
+    const f = fakeSp();
+    f.raw.createReport.mockRejectedValueOnce(new Error("SP-API createReport 403: Access to requested resource is denied."));
+    const t = await advanceKeywordFinder({ now: NOW, sp: f.sp, ads });
+    expect(t).toMatchObject({ state: "error", error: "SP-API createReport 403: Access to requested resource is denied." });
+    expect(db.tables.kw_finder_state[0]).toMatchObject({ ba_error: "SP-API createReport 403: Access to requested resource is denied.", lease_until: null });
+    expect(recs.calls).toEqual([A]);
+  });
+
+  it("does nothing while another tick holds the lease", async () => {
+    db.tables.kw_finder_state = [{ id: 1, lease_until: later(2).toISOString() }];
+    expect(await advanceKeywordFinder({ now: NOW, sp: fakeSp().sp, ads: noAds })).toEqual({ state: "busy" });
+  });
+});
+
+describe("keyword finder: Amazon Ads recommendations", () => {
+  it("one product a tick, then not again for a week; stored, replacing the old", async () => {
+    db.tables.kw_recommendations = [{ asin: A, keyword: "stale", match_type: "broad" }];
+    const t1 = await advanceKeywordFinder({ now: NOW, sp: null, ads });
+    expect(t1.recs).toBe(`${A}: 1`);
+    expect(db.tables.kw_recommendations.map((r) => `${r.asin} ${r.keyword} ${r.bid}`)).toEqual([`${A} pill organiser 0.85`]);
+    await advanceKeywordFinder({ now: later(5), sp: null, ads });
+    await advanceKeywordFinder({ now: later(10), sp: null, ads });
+    expect(recs.calls).toEqual([A, B]);
+    await advanceKeywordFinder({ now: new Date(NOW.getTime() + 7 * 86_400_000 + 60_000), sp: null, ads });
+    expect(recs.calls).toEqual([A, B, A]);
+  });
+
+  it("an error is noted and the product waits a week rather than every tick", async () => {
+    recs.fail = "Amazon 403: Forbidden";
+    await advanceKeywordFinder({ now: NOW, sp: null, ads });
+    expect(db.tables.kw_finder_state[0].recs_error).toBe(`${A}: Amazon 403: Forbidden`);
+    await advanceKeywordFinder({ now: later(5), sp: null, ads });
+    expect(recs.calls).toEqual([A, B]);
+  });
+
+  it("nothing when Amazon Ads isn't connected", async () => {
+    const t = await advanceKeywordFinder({ now: NOW, sp: null, ads: noAds });
+    expect(t.recs).toBeNull();
+    expect(recs.calls).toEqual([]);
+  });
+});
+
+describe("whether a week still needs a report", () => {
+  const r = (status: string, requested = NOW.toISOString()) => ({ report_id: "x", kind: "sqp" as const, asin: A, week_start: "2026-11-29", status, requested_at: requested, checked_at: null, done_at: null, rows: null, error: null });
+  it("asks again for a recent week's failure after a day, never for an older week's", () => {
+    expect(needsReport([], "2026-11-01", "2026-11-29", NOW)).toBe(true);
+    expect(needsReport([r("DONE")], "2026-11-29", "2026-11-29", NOW)).toBe(false);
+    expect(needsReport([r("FATAL")], "2026-11-29", "2026-11-29", NOW)).toBe(false);
+    expect(needsReport([r("FATAL", "2026-12-10T00:00:00Z")], "2026-11-29", "2026-11-29", NOW)).toBe(true);
+    expect(needsReport([r("CANCELLED", "2026-12-01T00:00:00Z")], "2026-11-22", "2026-11-29", NOW)).toBe(false);
+  });
+});
+
+describe("the page's rows", () => {
+  it("joins the product's search terms, recommendations, SQP and top clicked, each marked", async () => {
+    const t = db.tables;
+    t.ads_campaigns = [{ id: "c1", campaign_id: "1", name: "Pill Exact", asin: A, state: "enabled", archived: false }, { id: "c2", campaign_id: "2", name: "Other", asin: B, state: "enabled", archived: false }];
+    t.ads_imports = []; t.ads_campaign_ranges = []; t.ads_campaign_daily = [];
+    const st = (id: string, campaign: string, term: string, date: string, clicks: number, orders: number) =>
+      ({ id, campaign, ad_group_id: "ag", keyword_id: "k", keyword_text: term, match_type: "EXACT", term, date_from: date, date_to: date, impressions: clicks * 20, clicks, cost: clicks * 0.5, orders, sales: orders * 9.99, units: orders, source: "api" });
+    t.ads_search_terms = [st("s1", "c1", "pill box", "2026-12-10", 4, 1), st("s2", "c1", "pill box", "2026-11-01", 6, 0), st("s3", "c2", "dog belt", "2026-12-10", 9, 1)];
+    t.ads_keywords = [{ keyword_id: "k", campaign: "c1", ad_group_id: "ag", keyword_text: "pill box", match_type: "Exact", state: "enabled" }];
+    t.ads_negative_keywords = [{ keyword_id: "n", campaign: "c1", keyword_text: "cheap", match_type: "Negative phrase" }];
+    t.ads_proposals = [{ id: "p", asin: A, rule: "harvest", status: "approved", entity: { type: "search term", label: "Weekly Pill Box" } }];
+    t.kw_recommendations = [{ asin: A, keyword: "weekly pill box", match_type: "exact", rank: 3, bid: 0.7 }, { asin: A, keyword: "cheap pill box", match_type: "broad", rank: 9, bid: 0.3 }];
+    t.kw_sqp_weekly = [{ asin: A, week_start: "2026-11-29", week_end: "2026-12-05", query: "pill box", volume: 240, impressions_total: 1000, impressions_asin: 50, impressions_share: 5 },
+      { asin: A, week_start: "2026-11-22", week_end: "2026-11-28", query: "old query", volume: 9 }];
+    t.kw_top_terms = [{ week_start: "2026-11-29", search_term: "pill box", click_rank: 1, clicked_asin: A, click_share: 0.4, conversion_share: 0.5 }];
+    t.kw_finder_state = [{ id: 1, recs_fetched: { [A]: "2026-12-12T08:00:00Z" } }];
+    const r = await keywordFinder(A, NOW);
+    expect(r).toMatchObject({ sqpWeek: "2026-11-29", topTermsWeek: "2026-11-29", recsFetchedAt: "2026-12-12T08:00:00Z", latestCompleteWeek: "2026-11-29" });
+    const by = Object.fromEntries(r.rows.map((x) => [x.norm, x]));
+    expect(Object.keys(by).sort()).toEqual(["cheap pill box", "pill box", "weekly pill box"]);
+    expect(by["pill box"]).toMatchObject({ mark: "targeted", matchTypes: ["exact"], sources: ["search_terms", "sqp"] });
+    expect(by["pill box"].ads![7]).toMatchObject({ clicks: 4, orders: 1 });
+    expect(by["pill box"].ads![60]).toMatchObject({ clicks: 10, orders: 1 });
+    expect(by["pill box"].sqp).toMatchObject({ volume: 240, impressionsShare: 5 });
+    expect(by["pill box"].top).toEqual([{ rank: 1, asin: A, title: null, clickShare: 0.4, conversionShare: 0.5, own: true }]);
+    expect(by["weekly pill box"]).toMatchObject({ mark: "harvested", rec: { rank: 3, bid: 0.7 } });
+    expect(by["cheap pill box"].mark).toBe("negative");
+  });
+});

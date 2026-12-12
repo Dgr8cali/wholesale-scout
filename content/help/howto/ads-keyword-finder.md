@@ -1,0 +1,38 @@
+---
+title: "Ads: keyword finder"
+summary: One table per product of every keyword worth knowing, from your ads' search terms, Amazon's keyword recommendations and Brand Analytics, each marked targeted, harvested, negative or new.
+synonyms: [keyword finder, keywords, brand analytics, search query performance, sqp, top search terms, keyword recommendations, suggested bid, search volume, click share, new keywords]
+workspace: ads
+order: 7
+route: /ads/keywords
+---
+**Ads → Keywords** shows, for one product, every keyword from three places, merged by keyword (case and punctuation ignored). The page only reads: nothing is added or changed in your account from here.
+
+## Where the keywords come from
+
+| Source | What | How often |
+|---|---|---|
+| **My search terms** | Every customer search that triggered the product's ads (the Amazon Ads search term report), with impressions, clicks, orders and ACoS over the last **7, 30 or 60 days** (the toggle). Searches that are ASINs (product targeting) are left out. | Daily, with the Ads pull |
+| **Amazon recommends** | Sponsored Products keyword recommendations for the ASIN: Amazon's rank and suggested bid (hover for the range and match type). | Weekly per product, or **Refresh recommendations** |
+| **Brand Analytics** | Search Query Performance for the ASIN's latest complete week (Sunday to Saturday): the query's searches that week, and impressions, clicks, cart adds and purchases, in all and yours, with your share. | Weekly; the last 8 weeks are fetched |
+
+**Top clicked** is Brand Analytics' Top Search Terms for the same week: the three ASINs most clicked for the search, with their share of its clicks and of its purchases (conversion share). Your own ASINs show as "(yours)". It's kept only for the searches that matter to your products (their Brand Analytics queries, ad search terms and Amazon's recommended keywords).
+
+Brand Analytics needs Amazon Brand Registry. It covers all traffic, organic and paid; the ad columns cover only your ads.
+
+## Marks
+
+| Mark | Means |
+|---|---|
+| **Already targeted** | A live keyword (not paused or archived) in the product's campaigns, with its match types: exact, phrase, broad. "negatived too" flags one that's also negatived somewhere. |
+| **Harvested** | Queued, exported or uploaded as a harvest (Rule 7 or an n-gram winner) but not a live keyword yet. |
+| **Negative** | A negative exact on it, or a negative phrase inside it. |
+| **New opportunity** | None of those. |
+
+To act on a keyword, use **Search terms → Keywords** (the keyword bank): Add as exact, Add as negative, Track rank.
+
+## When the data arrives
+
+- The ad windows end yesterday. Days from Amazon's API count day by day; an older bulk export counts only when its whole range sits inside the window and before the API's first day, so nothing is counted twice. The line above the table says where each window's data starts.
+- Brand Analytics publishes a week a day or two after it ends. One report is asked for every 5 minutes (newest week first, each product), so the 8 weeks for three products take about two hours the first time. A week Amazon has no data for is noted and not asked for again (the latest week is tried again after a day).
+- Top Search Terms is large (the whole UK marketplace), so it's read as it downloads and only the rows for your searches are kept.

@@ -1,0 +1,334 @@
+import "server-only";
+/**
+ * Keyword finder (Step 6.3), read-only against Amazon.
+ *
+ * Brand Analytics (needs Brand Registry; checked on 12 Dec 2026: Amazon accepts it for this account):
+ * Search Query Performance per own ASIN and week (the last 8 complete weeks, newest first, one report
+ * request per watchdog tick), then Top Search Terms for the latest week, read as a stream and cut down
+ * to the queries that matter to your products (their SQP queries, ad search terms and Amazon's
+ * recommended keywords). Amazon Ads: Sponsored Products keyword recommendations per own ASIN, once a
+ * week. The page joins these with the ad search terms (7/30/60 days) and marks each keyword against
+ * the product's targeting.
+ */
+import { keywordRecommendations } from "../adsapi/recommendations";
+import { ukDate } from "../adsapi/reports";
+import { normTerm } from "../ads/lists";
+import {
+  buildFinder, isAsinTerm, lastCompleteWeek, parseSqp, recentWeeks, termWindows, TopTermsScanner,
+  type FinderRow, type KeywordRec, type SqpRow, type TermFact, type TopTermRow, type WindowDays,
+} from "../keywords/finder";
+import { getSpApi, type SpApiClient } from "../spapi/client";
+import { loadAll } from "./ads";
+import { adsSession } from "./adsConnection";
+import { chunks, db, must, selectAll } from "./db";
+
+export const SQP_WEEKS = 8;
+const LEASE_MS = 5 * 60_000;
+/** A Top Search Terms read that hasn't finished in this long (the server restarted) is read again. */
+const STUCK_MS = 2 * 60 * 60_000;
+/** A failed or empty report for a recent week is asked for again after a day. */
+const RETRY_MS = 24 * 60 * 60_000;
+const RECS_EVERY_MS = 7 * 24 * 60 * 60_000;
+const POLL_EVERY_MS = 60_000;
+const OPEN = ["IN_QUEUE", "IN_PROGRESS"];
+const SQP_TYPE = "GET_BRAND_ANALYTICS_SEARCH_QUERY_PERFORMANCE_REPORT";
+const TOP_TYPE = "GET_BRAND_ANALYTICS_SEARCH_TERMS_REPORT";
+
+interface State { lease_until: string | null; last_tick_at: string | null; last_error: string | null; ba_error: string | null; recs_error: string | null; recs_fetched: Record<string, string> | null }
+interface ReportRow { report_id: string; kind: "sqp" | "top_terms"; asin: string; week_start: string; status: string; requested_at: string; checked_at: string | null; done_at: string | null; rows: number | null; error: string | null }
+type AdsCtx = { env: Awaited<ReturnType<typeof adsSession>>["env"]; token: string; profileId: string };
+interface Opts { now?: Date; sp?: SpApiClient | null; ads?: () => Promise<AdsCtx | null>; force?: boolean; background?: (p: Promise<unknown>) => void }
+export interface FinderTick { state: "not configured" | "busy" | "done" | "error"; polled?: number; requested?: string | null; recs?: string | null; error?: string }
+
+const iso = (d: Date) => d.toISOString();
+const day = (v: unknown) => String(v).slice(0, 10);
+
+async function state(): Promise<State> {
+  const r = must(await db().from("kw_finder_state").select("*").eq("id", 1).maybeSingle(), "keyword finder") as State | null;
+  return r ?? { lease_until: null, last_tick_at: null, last_error: null, ba_error: null, recs_error: null, recs_fetched: {} };
+}
+async function patch(p: Partial<State>) {
+  must(await db().from("kw_finder_state").upsert({ id: 1, ...p, updated_at: iso(new Date()) }, { onConflict: "id" }), "keyword finder");
+}
+async function setReport(id: string, p: Partial<ReportRow>) {
+  must(await db().from("kw_reports").update(p).eq("report_id", id), "keyword report");
+}
+
+const ownAsins = async () => (await selectAll<{ asin: string; title: string | null }>("ads_products", "asin, title", ["asin"])).sort((a, b) => a.asin.localeCompare(b.asin));
+
+async function defaultAds(): Promise<AdsCtx | null> {
+  try {
+    const s = await adsSession();
+    return s.profileId ? { env: s.env, token: s.token, profileId: s.profileId } : null;
+  } catch { return null; }
+}
+
+/** The terms whose Top Search Terms rows are kept: SQP queries, ad search terms and Amazon's recommended keywords. */
+async function wantedTerms(): Promise<Set<string>> {
+  const [sqp, terms, recs] = await Promise.all([
+    selectAll<{ query: string; asin: string; week_start: string }>("kw_sqp_weekly", "query, asin, week_start", ["asin", "week_start", "query"]),
+    selectAll<{ term: string; id: string }>("ads_search_terms", "term, id", ["id"]),
+    selectAll<{ keyword: string; asin: string; match_type: string }>("kw_recommendations", "keyword, asin, match_type", ["asin", "keyword", "match_type"]),
+  ]);
+  const out = new Set<string>();
+  for (const t of [...sqp.map((x) => x.query), ...terms.map((x) => x.term), ...recs.map((x) => x.keyword)]) {
+    const k = normTerm(t);
+    if (k && !isAsinTerm(k)) out.add(k);
+  }
+  return out;
+}
+
+/** Read a finished Top Search Terms report as a stream and keep the wanted terms' rows. */
+export async function storeTopTerms(sp: SpApiClient, r: ReportRow, documentId: string): Promise<number> {
+  const scanner = new TopTermsScanner(await wantedTerms());
+  await sp.reportStream(documentId, (t) => scanner.push(t));
+  const d = db();
+  must(await d.from("kw_top_terms").delete().eq("week_start", r.week_start), "top terms");
+  for (const c of chunks(scanner.rows, 500)) {
+    must(await d.from("kw_top_terms").upsert(c.map((x) => ({
+      week_start: r.week_start, search_term: x.searchTerm, frequency_rank: x.frequencyRank, click_rank: x.clickRank,
+      clicked_asin: x.asin, clicked_title: x.title, click_share: x.clickShare, conversion_share: x.conversionShare,
+    })), { onConflict: "week_start,search_term,click_rank" }), "top terms");
+  }
+  return scanner.rows.length;
+}
+
+async function storeSqp(sp: SpApiClient, documentId: string): Promise<number> {
+  const rows = parseSqp(await sp.reportJson(documentId));
+  const d = db();
+  for (const c of chunks(rows, 500)) {
+    must(await d.from("kw_sqp_weekly").upsert(c.map((x: SqpRow) => ({
+      asin: x.asin, week_start: x.weekStart, week_end: x.weekEnd, query: x.query, query_score: x.queryScore, volume: x.volume,
+      impressions_total: x.impressionsTotal, impressions_asin: x.impressionsAsin, impressions_share: x.impressionsShare,
+      clicks_total: x.clicksTotal, clicks_asin: x.clicksAsin, clicks_share: x.clicksShare, click_rate: x.clickRate,
+      cart_adds_total: x.cartAddsTotal, cart_adds_asin: x.cartAddsAsin, cart_adds_share: x.cartAddsShare,
+      purchases_total: x.purchasesTotal, purchases_asin: x.purchasesAsin, purchases_share: x.purchasesShare, purchase_rate: x.purchaseRate,
+      median_price: x.medianPrice, asin_median_price: x.asinMedianPrice, fetched_at: iso(new Date()),
+    })), { onConflict: "asin,week_start,query" }), "search query performance");
+  }
+  return rows.length;
+}
+
+/** Whether a (kind, asin, week) still needs a report: none asked for, or a failed or empty one from a recent week asked over a day ago. */
+export function needsReport(existing: ReportRow[], week: string, recentWeek: string, now: Date): boolean {
+  if (!existing.length) return true;
+  if (existing.some((r) => OPEN.includes(r.status) || r.status === "DONE" || r.status === "PROCESSING")) return false;
+  if (week < recentWeek) return false; // an older week that failed or had no data stays that way
+  const latest = existing.map((r) => Date.parse(r.requested_at)).sort((a, b) => b - a)[0];
+  return now.getTime() - latest > RETRY_MS;
+}
+
+/**
+ * The watchdog's tick: check the open reports (at most once a minute each), ask for one missing
+ * report, and refresh one product's keyword recommendations when they're a week old.
+ */
+export async function advanceKeywordFinder(opts: Opts = {}): Promise<FinderTick> {
+  const now = opts.now ?? new Date();
+  const s = await state().catch(() => null);
+  if (!s) return { state: "not configured" }; // before the migration
+  if (s.lease_until && Date.parse(s.lease_until) > now.getTime()) return { state: "busy" };
+  const sp = opts.sp === undefined ? getSpApi() : opts.sp;
+  const background = opts.background ?? ((p: Promise<unknown>) => { void p.catch(() => {}); });
+  await patch({ lease_until: iso(new Date(now.getTime() + LEASE_MS)), last_tick_at: iso(now) });
+  const out: FinderTick = { state: "done", polled: 0, requested: null, recs: null };
+  const errors: Partial<State> = {};
+  try {
+    const products = await ownAsins();
+    const d = db();
+    if (sp && products.length) {
+      try {
+        const reports = must(await d.from("kw_reports").select("*"), "keyword reports") as ReportRow[];
+        // 1. The open reports.
+        const due = reports.filter((r) => (OPEN.includes(r.status) && (opts.force || !r.checked_at || now.getTime() - Date.parse(r.checked_at) >= POLL_EVERY_MS))
+          || (r.status === "PROCESSING" && r.checked_at && now.getTime() - Date.parse(r.checked_at) > STUCK_MS)).slice(0, 5);
+        for (const r of due) {
+          out.polled!++;
+          const g = await sp.getReport(r.report_id);
+          if (g.status === "DONE" && g.documentId) {
+            if (r.kind === "sqp") {
+              const n = await storeSqp(sp, g.documentId);
+              await setReport(r.report_id, { status: "DONE", checked_at: iso(now), done_at: iso(new Date()), rows: n, error: null });
+              r.status = "DONE";
+            } else {
+              // Top Search Terms is big: read in the background; the row says PROCESSING until it's in.
+              await setReport(r.report_id, { status: "PROCESSING", checked_at: iso(now) });
+              r.status = "PROCESSING";
+              const docId = g.documentId;
+              background(storeTopTerms(sp, r, docId)
+                .then((n) => setReport(r.report_id, { status: "DONE", done_at: iso(new Date()), rows: n, error: null }))
+                .catch((e: Error) => setReport(r.report_id, { status: "FATAL", error: `Reading the report: ${e.message}`.slice(0, 300) })));
+            }
+          } else if (g.status === "CANCELLED" || g.status === "FATAL") {
+            await setReport(r.report_id, { status: g.status, checked_at: iso(now), rows: 0, error: g.status === "CANCELLED" ? "Amazon had no data for this week" : "Amazon couldn't make the report" });
+            r.status = g.status;
+          } else {
+            await setReport(r.report_id, { status: g.status, checked_at: iso(now) });
+            r.status = g.status;
+          }
+        }
+        // 2. One missing report: SQP for each own ASIN and week (newest first), then Top Search Terms for the latest week.
+        const today = ukDate(now);
+        const weeks = recentWeeks(today, SQP_WEEKS);
+        const latest = weeks[0].start;
+        const of = (kind: string, asin: string, week: string) => reports.filter((r) => r.kind === kind && r.asin === asin && day(r.week_start) === week);
+        let next: { kind: "sqp" | "top_terms"; asin: string; week: { start: string; end: string } } | null = null;
+        for (const w of weeks) {
+          for (const p of products) if (needsReport(of("sqp", p.asin, w.start), w.start, latest, now)) { next = { kind: "sqp", asin: p.asin, week: w }; break; }
+          if (next) break;
+        }
+        const latestSqpSettled = products.every((p) => of("sqp", p.asin, latest).some((r) => !OPEN.includes(r.status)));
+        if (!next && latestSqpSettled && needsReport(of("top_terms", "", latest), latest, latest, now)) next = { kind: "top_terms", asin: "", week: weeks[0] };
+        if (next) {
+          const start = new Date(`${next.week.start}T00:00:00Z`), end = new Date(`${next.week.end}T23:59:59Z`);
+          const id = next.kind === "sqp"
+            ? await sp.createReport(SQP_TYPE, start, end, { reportPeriod: "WEEK", asin: next.asin })
+            : await sp.createReport(TOP_TYPE, start, end, { reportPeriod: "WEEK" });
+          must(await d.from("kw_reports").insert({ report_id: id, kind: next.kind, asin: next.asin, week_start: next.week.start, status: "IN_QUEUE", requested_at: iso(now), checked_at: iso(now) }), "keyword report");
+          out.requested = `${next.kind}${next.asin ? ` ${next.asin}` : ""} ${next.week.start}`;
+        }
+        errors.ba_error = null;
+      } catch (e) {
+        errors.ba_error = (e as Error).message.slice(0, 300);
+      }
+    }
+    // 3. Keyword recommendations: one product a tick, once a week.
+    const fetched = { ...(s.recs_fetched ?? {}) };
+    const stale = products.find((p) => !fetched[p.asin] || now.getTime() - Date.parse(fetched[p.asin]) >= RECS_EVERY_MS);
+    if (stale) {
+      const ctx = await (opts.ads ?? defaultAds)();
+      if (ctx) {
+        try {
+          const n = await refreshRecs(stale.asin, ctx, now);
+          fetched[stale.asin] = iso(now);
+          errors.recs_fetched = fetched;
+          errors.recs_error = null;
+          out.recs = `${stale.asin}: ${n}`;
+        } catch (e) {
+          errors.recs_error = `${stale.asin}: ${(e as Error).message}`.slice(0, 300);
+          // Try again next week rather than every tick.
+          fetched[stale.asin] = iso(now);
+          errors.recs_fetched = fetched;
+        }
+      }
+    }
+    await patch({ ...errors, last_error: null });
+    if (errors.ba_error) return { ...out, state: "error", error: errors.ba_error };
+    return out;
+  } catch (e) {
+    const error = (e as Error).message.slice(0, 300);
+    await patch({ ...errors, last_error: error }).catch(() => {});
+    return { state: "error", error };
+  } finally {
+    await patch({ lease_until: null }).catch(() => {});
+  }
+}
+
+/** Replace a product's stored recommendations with Amazon's latest answer. */
+export async function refreshRecs(asin: string, ctx: AdsCtx, now = new Date()): Promise<number> {
+  const recs: KeywordRec[] = await keywordRecommendations(ctx, asin);
+  const d = db();
+  must(await d.from("kw_recommendations").delete().eq("asin", asin), "recommendations");
+  const rows = new Map<string, Record<string, unknown>>();
+  for (const r of recs) rows.set(`${r.keyword}|${r.matchType}`, { asin, keyword: r.keyword, match_type: r.matchType, rank: r.rank, bid: r.bid, bid_low: r.bidLow, bid_high: r.bidHigh, impression_share: r.impressionShare, impression_rank: r.impressionRank, fetched_at: iso(now) });
+  for (const c of chunks([...rows.values()], 500)) must(await d.from("kw_recommendations").upsert(c, { onConflict: "asin,keyword,match_type" }), "recommendations");
+  return rows.size;
+}
+
+/** Refresh one product's recommendations now (the page's button). */
+export async function refreshRecsNow(asin: string): Promise<{ asin: string; recommendations: number }> {
+  const ctx = await defaultAds();
+  if (!ctx) throw new Error("Amazon Ads isn't connected (or no profile is chosen): Settings → Amazon Ads");
+  const now = new Date();
+  const n = await refreshRecs(asin, ctx, now);
+  const s = await state();
+  await patch({ recs_fetched: { ...(s.recs_fetched ?? {}), [asin]: iso(now) }, recs_error: null });
+  return { asin, recommendations: n };
+}
+
+/* ===================== the page ===================== */
+
+export interface FinderStatus {
+  products: { asin: string; title: string | null }[];
+  ba: { weeks: { week: string; done: number; open: number; empty: number; failed: number }[]; topTerms: { week: string; status: string; rows: number | null; error: string | null } | null; error: string | null };
+  recs: { fetched: Record<string, string>; error: string | null };
+  lastTickAt: string | null;
+}
+
+export async function finderStatus(): Promise<FinderStatus> {
+  const [products, s, reports] = await Promise.all([ownAsins(), state(), selectAll<ReportRow>("kw_reports", "*", ["report_id"])]);
+  const byWeek = new Map<string, { week: string; done: number; open: number; empty: number; failed: number }>();
+  for (const r of reports.filter((x) => x.kind === "sqp")) {
+    const w = byWeek.get(day(r.week_start)) ?? { week: day(r.week_start), done: 0, open: 0, empty: 0, failed: 0 };
+    if (r.status === "DONE") w.done++; else if (OPEN.includes(r.status)) w.open++; else if (r.status === "CANCELLED") w.empty++; else w.failed++;
+    byWeek.set(w.week, w);
+  }
+  const top = reports.filter((x) => x.kind === "top_terms").sort((a, b) => day(b.week_start).localeCompare(day(a.week_start)) || b.requested_at.localeCompare(a.requested_at))[0];
+  return {
+    products,
+    ba: { weeks: [...byWeek.values()].sort((a, b) => b.week.localeCompare(a.week)), topTerms: top ? { week: day(top.week_start), status: top.status, rows: top.rows, error: top.error } : null, error: s.ba_error },
+    recs: { fetched: s.recs_fetched ?? {}, error: s.recs_error },
+    lastTickAt: s.last_tick_at,
+  };
+}
+
+export interface KeywordFinder {
+  asin: string; title: string | null; rows: FinderRow[];
+  sqpWeek: string | null; sqpWeeks: string[]; topTermsWeek: string | null; recsFetchedAt: string | null;
+  coverage: Record<WindowDays, { from: string; to: string; covered: string | null }>;
+  latestCompleteWeek: string;
+}
+
+/** One product's keyword finder: its ad search terms, Amazon's recommendations and Brand Analytics, each keyword marked. */
+export async function keywordFinder(asin: string, now = new Date()): Promise<KeywordFinder> {
+  const d = db();
+  const [products, all, sqpAll, recRows, harvestRows, s] = await Promise.all([
+    ownAsins(), loadAll(),
+    selectAll<Record<string, unknown>>("kw_sqp_weekly", "*", ["week_start", "query"], (q) => q.eq("asin", asin)),
+    selectAll<Record<string, unknown>>("kw_recommendations", "*", ["keyword", "match_type"], (q) => q.eq("asin", asin)),
+    d.from("ads_proposals").select("entity, status").eq("asin", asin).in("rule", ["harvest", "ngram_winner"]).in("status", ["approved", "exported", "uploaded", "applied"]),
+    state(),
+  ]);
+  const camps = all.campaigns.filter((c) => c.asin === asin);
+  const ids = camps.map((c) => c.id);
+  const campSet = new Set(ids);
+  const [kws, negs] = ids.length ? await Promise.all([
+    selectAll<{ keyword_text: string; match_type: string; state: string | null }>("ads_keywords", "keyword_text, match_type, state", ["keyword_id"], (q) => q.in("campaign", ids)),
+    selectAll<{ keyword_text: string; match_type: string }>("ads_negative_keywords", "keyword_text, match_type", ["keyword_id"], (q) => q.in("campaign", ids)),
+  ]) : [[], []];
+  const facts: TermFact[] = (all.terms as Record<string, unknown>[]).filter((t) => campSet.has(t.campaign as string)).map((t) => ({
+    term: String(t.term), dateFrom: day(t.date_from), dateTo: day(t.date_to), impressions: t.impressions == null ? null : Number(t.impressions),
+    clicks: Number(t.clicks), cost: Number(t.cost), orders: Number(t.orders), sales: Number(t.sales), source: t.source === "api" ? "api" : "import",
+  }));
+  const { byTerm, coverage } = termWindows(facts, ukDate(now));
+  // Brand Analytics: the latest week with data for this product.
+  const sqpWeeks = [...new Set(sqpAll.map((r) => day(r.week_start)))].sort().reverse();
+  const sqpWeek = sqpWeeks[0] ?? null;
+  const num = (v: unknown) => (v == null ? null : Number(v));
+  const sqp: SqpRow[] = sqpAll.filter((r) => day(r.week_start) === sqpWeek).map((r) => ({
+    asin, weekStart: day(r.week_start), weekEnd: day(r.week_end), query: String(r.query), queryScore: num(r.query_score), volume: num(r.volume),
+    impressionsTotal: num(r.impressions_total), impressionsAsin: num(r.impressions_asin), impressionsShare: num(r.impressions_share),
+    clicksTotal: num(r.clicks_total), clicksAsin: num(r.clicks_asin), clicksShare: num(r.clicks_share), clickRate: num(r.click_rate),
+    cartAddsTotal: num(r.cart_adds_total), cartAddsAsin: num(r.cart_adds_asin), cartAddsShare: num(r.cart_adds_share),
+    purchasesTotal: num(r.purchases_total), purchasesAsin: num(r.purchases_asin), purchasesShare: num(r.purchases_share), purchaseRate: num(r.purchase_rate),
+    medianPrice: num(r.median_price), asinMedianPrice: num(r.asin_median_price),
+  }));
+  const topWeekRow = must(await d.from("kw_top_terms").select("week_start").order("week_start", { ascending: false }).limit(1), "top terms") as { week_start: string }[];
+  const topTermsWeek = topWeekRow[0] ? day(topWeekRow[0].week_start) : null;
+  const top: TopTermRow[] = topTermsWeek
+    ? (await selectAll<Record<string, unknown>>("kw_top_terms", "*", ["search_term", "click_rank"], (q) => q.eq("week_start", topTermsWeek))).map((r) => ({
+      searchTerm: String(r.search_term), frequencyRank: num(r.frequency_rank), clickRank: Number(r.click_rank), asin: String(r.clicked_asin), title: (r.clicked_title as string | null) ?? null,
+      clickShare: num(r.click_share), conversionShare: num(r.conversion_share),
+    }))
+    : [];
+  const recs: KeywordRec[] = recRows.map((r) => ({ keyword: String(r.keyword), matchType: String(r.match_type ?? ""), rank: num(r.rank), bid: num(r.bid), bidLow: num(r.bid_low), bidHigh: num(r.bid_high), impressionShare: num(r.impression_share), impressionRank: num(r.impression_rank) }));
+  const harvested = new Set(((harvestRows.data ?? []) as { entity: { label?: string; type?: string } }[]).filter((p) => p.entity?.type === "search term" && p.entity.label).map((p) => normTerm(p.entity.label!)));
+  const rows = buildFinder({
+    terms: byTerm, recs, sqp, top, ownAsins: new Set(products.map((p) => p.asin)),
+    keywords: kws.map((k) => ({ text: k.keyword_text, matchType: k.match_type, state: k.state })),
+    negatives: negs.map((n) => ({ text: n.keyword_text, matchType: n.match_type })), harvested,
+  });
+  return {
+    asin, title: products.find((p) => p.asin === asin)?.title ?? null, rows, sqpWeek, sqpWeeks, topTermsWeek,
+    recsFetchedAt: s.recs_fetched?.[asin] ?? null, coverage, latestCompleteWeek: lastCompleteWeek(ukDate(now)).start,
+  };
+}

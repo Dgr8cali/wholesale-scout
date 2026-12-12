@@ -10,6 +10,7 @@ import { advanceReviewRequests } from "@/lib/server/reviewRequests";
 import { advanceAutoApply } from "@/lib/server/adsAuto";
 import { advanceProfit } from "@/lib/server/profit";
 import { advanceReviewTracker } from "@/lib/server/reviewTracker";
+import { advanceKeywordFinder } from "@/lib/server/keywordFinder";
 
 /**
  * Restart processing chains that have died (Supabase pg_cron calls this every minute; see
@@ -34,5 +35,7 @@ export const GET = handle(async (req: NextRequest) => {
   const profit = await advanceProfit().catch((e: Error) => ({ error: e.message.slice(0, 200) }));
   // Review tracker: once a day after the review-request run (from 10:30 UK), one batched Keepa call for ratings.
   const reviewTracker = await advanceReviewTracker().catch((e: Error) => ({ error: e.message.slice(0, 200) }));
-  return Response.json({ restarted: stalled, hunts, sync, ads, reviews, autoApply, profit, reviewTracker });
+  // Keyword finder: Brand Analytics reports (one request a tick, open ones checked) and weekly Ads keyword recommendations, read-only.
+  const keywordFinder = await advanceKeywordFinder().catch((e: Error) => ({ error: e.message.slice(0, 200) }));
+  return Response.json({ restarted: stalled, hunts, sync, ads, reviews, autoApply, profit, reviewTracker, keywordFinder });
 });

@@ -301,7 +301,7 @@ export async function loadAll() {
     d.from("ads_imports").select("id, imported_at"),
     selectAll<Record<string, unknown>>("ads_campaign_ranges", "campaign, source, date_from, date_to, impressions, clicks, cost, orders, sales, units, import_id", ["id"]),
     selectAll<Record<string, unknown>>("ads_campaign_daily", "campaign, date, impressions, clicks, cost, orders, sales, units, source", ["campaign", "date", "source"]),
-    selectAll<Record<string, unknown>>("ads_search_terms", "campaign, ad_group_id, ad_group_name, keyword_id, keyword_text, match_type, term, date_from, date_to, impressions, clicks, cost, orders, sales, units, import_id", ["id"]),
+    selectAll<Record<string, unknown>>("ads_search_terms", "campaign, ad_group_id, ad_group_name, keyword_id, keyword_text, match_type, term, date_from, date_to, impressions, clicks, cost, orders, sales, units, import_id, source", ["id"]),
   ]);
   // Archived campaigns (old tests you don't care about) are left out of everything that reads this.
   const active = (must(camps, "campaigns") as CampaignRow[]).filter((c) => !c.archived);

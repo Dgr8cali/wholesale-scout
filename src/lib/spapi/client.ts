@@ -282,6 +282,33 @@ export class SpApiClient {
     return (d.compressionAlgorithm === "GZIP" ? gunzipSync(buf) : buf).toString("latin1");
   }
 
+  /** A finished JSON report (Brand Analytics), parsed. */
+  async reportJson(documentId: string): Promise<unknown> {
+    const d = await this.request<{ url: string; compressionAlgorithm?: string }>("getReportDocument", "GET", `/reports/2021-06-30/documents/${documentId}`);
+    const res = await this.fetchImpl(d.url);
+    if (!res.ok) throw new SpApiError(`Report download ${res.status}`, res.status, undefined);
+    const buf = Buffer.from(await res.arrayBuffer());
+    const { gunzipSync } = await import("node:zlib");
+    return JSON.parse((d.compressionAlgorithm === "GZIP" ? gunzipSync(buf) : buf).toString("utf8"));
+  }
+
+  /** A finished report read a piece at a time (for reports too big to hold: Top Search Terms), as UTF-8 text. */
+  async reportStream(documentId: string, onText: (text: string) => void): Promise<number> {
+    const d = await this.request<{ url: string; compressionAlgorithm?: string }>("getReportDocument", "GET", `/reports/2021-06-30/documents/${documentId}`);
+    const res = await this.fetchImpl(d.url);
+    if (!res.ok || !res.body) throw new SpApiError(`Report download ${res.status}`, res.status, undefined);
+    const { Readable } = await import("node:stream");
+    const { createGunzip } = await import("node:zlib");
+    const { StringDecoder } = await import("node:string_decoder");
+    let src = Readable.fromWeb(res.body as import("node:stream/web").ReadableStream<Uint8Array>) as NodeJS.ReadableStream;
+    if (d.compressionAlgorithm === "GZIP") src = src.pipe(createGunzip());
+    const dec = new StringDecoder("utf8");
+    let bytes = 0;
+    for await (const chunk of src as AsyncIterable<Buffer>) { bytes += chunk.length; onText(dec.write(chunk)); }
+    onText(dec.end());
+    return bytes;
+  }
+
   /** Your FBA stock per SKU (fulfillable, inbound, reserved, unsellable), every page. */
   async fbaInventory(): Promise<{ sku: string; asin: string; fulfillable: number; inbound: number; reserved: number; unsellable: number; total: number }[]> {
     const out: { sku: string; asin: string; fulfillable: number; inbound: number; reserved: number; unsellable: number; total: number }[] = [];
