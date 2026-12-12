@@ -614,7 +614,7 @@ UK day), `detectAlerts` (rating down ≥ 0.1; `newLowRatings`: the stars added s
 that can't reach 5·(k−1)+3), `weeklyReviews` (Monday weeks: review_requests sent that week by sent_at, ratings gained and rating change
 from the counts at the week's ends), `gainedSince`. UI: **Reviews** on each product in Ads → Dashboard (`ReviewsPanel`: rating, count,
 90-day sparklines, 8 weeks of requests vs ratings, alerts with dismiss, the correlation-not-match note); Settings → Review requests
-tile "Reviews gained since requests started"; Today's next steps carry each open alert (`ads:review-alert:<id>`). Email: one digest of
+tile "Reviews gained since requests started" (own products only: Ads products; wholesale ASINs a request went to are tracked but their ratings are the whole listing's, so not totalled); Today's next steps carry each open alert (`ads:review-alert:<id>`). Email: one digest of
 unemailed alerts per run via `sendEmail` once Resend is set up. `GET /api/reviews/tracker?asin=` / without asin (Settings);
 `POST {action:"dismiss",id}`, `{action:"run"}` (takes today's snapshot now).
 

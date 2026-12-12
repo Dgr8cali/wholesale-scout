@@ -81,7 +81,7 @@ export function ReviewRequestsTab() {
           label="Reviews gained since requests started"
           value={since?.gained == null ? "—" : `${since.gained > 0 ? "+" : ""}${since.gained}`}
           hint={since?.from
-            ? <>Ratings across your products since the first request ({new Date(`${since.from}T12:00:00Z`).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" })}), from Keepa daily. Amazon doesn&apos;t say which buyer left which review: a correlation, not a match.</>
+            ? <>Ratings across your own products (Ads products; wholesale listings share their ratings with other sellers, so they aren&apos;t counted) since the first request ({new Date(`${since.from}T12:00:00Z`).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" })}), from Keepa daily. Amazon doesn&apos;t say which buyer left which review: a correlation, not a match.</>
             : "Shows once the first request has been sent."}
         />
       </div>

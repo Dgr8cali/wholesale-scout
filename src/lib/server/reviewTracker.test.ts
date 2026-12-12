@@ -160,7 +160,15 @@ describe("the dashboard and Settings", () => {
     expect(r.weeks.find((w) => w.week === "2026-12-07")).toMatchObject({ requestsSent: 1, ratingsGained: 0 });
     const since = await reviewsGainedSinceRequests();
     expect(since).toMatchObject({ from: "2026-12-01", gained: 4 });
-    expect(since.products.find((p) => p.asin === A)).toMatchObject({ before: 20, now: 24, gained: 4 });
+    expect(since.products.find((p) => p.asin === A)).toMatchObject({ own: true, before: 20, now: 24, gained: 4 });
+  });
+
+  it("a wholesale listing a request went to is tracked but not added to the total (its ratings are every seller's)", async () => {
+    db.tables.review_requests.push({ order_id: "202-5", asin: B, status: "sent", sent_at: "2026-12-02T10:01:00Z" });
+    await advanceReviewTracker({ now: NOW, keepa: keepa([product(A, HIST), product(B, { rating: [["2026-11-20", 4.2], ["2026-12-05", 4.2]], count: [["2026-11-20", 9000], ["2026-12-05", 9050]] })]).client });
+    const since = await reviewsGainedSinceRequests();
+    expect(since.gained).toBe(4);
+    expect(since.products.find((p) => p.asin === B)).toMatchObject({ own: false, gained: 50 });
   });
 
   it("no request sent yet: nothing to show", async () => {

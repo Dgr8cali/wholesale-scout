@@ -41,14 +41,14 @@ async function patch(p: Partial<State>) {
 }
 
 /** The products tracked: every Ads product, and any ASIN a review request went to. */
-export async function trackedAsins(): Promise<{ asin: string; title: string | null }[]> {
+export async function trackedAsins(): Promise<{ asin: string; title: string | null; own: boolean }[]> {
   const [prods, reqs] = await Promise.all([
     selectAll<{ asin: string; title: string | null }>("ads_products", "asin, title", ["asin"]),
     selectAll<{ asin: string | null; order_id: string }>("review_requests", "asin, order_id", ["order_id"], (q) => q.not("asin", "is", null)),
   ]);
-  const out = new Map(prods.map((p) => [p.asin, p.title]));
-  for (const r of reqs) if (r.asin && !out.has(r.asin)) out.set(r.asin, null);
-  return [...out].map(([asin, title]) => ({ asin, title })).sort((a, b) => a.asin.localeCompare(b.asin));
+  const out = new Map(prods.map((p) => [p.asin, { title: p.title, own: true }]));
+  for (const r of reqs) if (r.asin && !out.has(r.asin)) out.set(r.asin, { title: null, own: false });
+  return [...out].map(([asin, v]) => ({ asin, ...v })).sort((a, b) => a.asin.localeCompare(b.asin));
 }
 
 /** Whether the review-request run of today is still going (it started today and hasn't finished). */
@@ -167,17 +167,21 @@ export async function productReviews(asin: string, now = new Date()): Promise<Pr
   };
 }
 
-export interface ReviewsSince { from: string | null; gained: number | null; products: { asin: string; title: string | null; before: number | null; now: number | null; gained: number | null }[] }
+/**
+ * own: an Ads product (your listing). Other ASINs a request went to (wholesale listings) share their
+ * ratings with every seller on the listing, so they're listed but not added to the total.
+ */
+export interface ReviewsSince { from: string | null; gained: number | null; products: { asin: string; title: string | null; own: boolean; before: number | null; now: number | null; gained: number | null }[] }
 
-/** Settings → Review requests: ratings gained since the first request was sent, per product and in all. */
+/** Settings → Review requests: ratings gained since the first request was sent, per product, and in all for your own products. */
 export async function reviewsGainedSinceRequests(): Promise<ReviewsSince> {
   const sent = await selectAll<{ order_id: string; asin: string | null; sent_at: string | null }>("review_requests", "order_id, asin, sent_at", ["order_id"], (q) => q.eq("status", "sent"));
   const first = sent.map((r) => r.sent_at).filter((x): x is string => !!x).sort()[0] ?? null;
   if (!first) return { from: null, gained: null, products: [] };
-  const products = await Promise.all((await trackedAsins()).map(async (p) => ({ asin: p.asin, title: p.title, ...gainedSince(await daysOf(p.asin), first) })));
-  const counted = products.filter((p) => p.gained != null);
+  const products = await Promise.all((await trackedAsins()).map(async (p) => ({ asin: p.asin, title: p.title, own: p.own, ...gainedSince(await daysOf(p.asin), first) })));
+  const counted = products.filter((p) => p.own && p.gained != null);
   return {
     from: ukDate(new Date(first)), gained: counted.length ? counted.reduce((a, p) => a + p.gained!, 0) : null,
-    products: products.map(({ asin, title, before, now, gained }) => ({ asin, title, before, now, gained })),
+    products: products.map(({ asin, title, own, before, now, gained }) => ({ asin, title, own, before, now, gained })),
   };
 }

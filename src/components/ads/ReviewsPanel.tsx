@@ -56,7 +56,7 @@ export function ReviewsPanel({ asin }: { asin: string }) {
                 </div>
               ))}
               {!r.latest ? (
-                <p className="text-sm text-muted-foreground">No ratings recorded yet: the tracker reads them from Keepa once a day from 10:30 UK time.{r.lastRun.error ? ` Last attempt: ${r.lastRun.error}` : ""}</p>
+                <p className="text-sm text-muted-foreground">{r.lastRun.on ? `No ratings yet: Keepa shows none for this product (checked ${day(r.lastRun.on)}). They're read again daily from 10:30 UK time.` : "No ratings recorded yet: the tracker reads them from Keepa once a day from 10:30 UK time."}{r.lastRun.error ? ` Last attempt: ${r.lastRun.error}` : ""}</p>
               ) : (
                 <div className="flex flex-wrap items-center gap-x-6 gap-y-2 text-sm">
                   <span className="flex items-center gap-1"><StarIcon aria-hidden className="size-4 text-warn" /><b className="num text-lg">{r.latest.rating?.toFixed(1) ?? "—"}</b> stars</span>
