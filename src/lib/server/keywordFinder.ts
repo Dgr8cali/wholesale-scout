@@ -14,11 +14,13 @@ import { keywordRecommendations } from "../adsapi/recommendations";
 import { ukDate } from "../adsapi/reports";
 import { normTerm } from "../ads/lists";
 import {
-  buildFinder, isAsinTerm, lastCompleteWeek, parseSqp, recentWeeks, termWindows, TopTermsScanner,
-  type FinderRow, type KeywordRec, type SqpRow, type TermFact, type TopTermRow, type WindowDays,
+  buildFinder, isAsinTerm, lastCompleteWeek, parseSqp, recentWeeks, termWindows, tooBroad, TopTermsScanner,
+  type FinderRow, type TooBroad, type KeywordRec, type SqpRow, type TermFact, type TopTermRow, type WindowDays,
 } from "../keywords/finder";
 import { getSpApi, type SpApiClient } from "../spapi/client";
 import { loadAll } from "./ads";
+import { applySettings } from "./adsApply";
+import { queueExact } from "./adsKeywords";
 import { adsSession } from "./adsConnection";
 import { chunks, db, must, selectAll } from "./db";
 
@@ -276,6 +278,12 @@ export interface KeywordFinder {
   sqpWeek: string | null; sqpWeeks: string[]; topTermsWeek: string | null; recsFetchedAt: string | null;
   coverage: Record<WindowDays, { from: string; to: string; covered: string | null }>;
   latestCompleteWeek: string;
+  /** The first and last day of the product's stored ad search terms. */
+  adsDays: { from: string | null; to: string | null };
+  /** Negatives that block searches with purchases (SQP) or orders (ad search terms). */
+  tooBroad: TooBroad[];
+  /** The product's listing keywords (normalised), to show which rows are already on the list. */
+  listing: string[];
 }
 
 /** One product's keyword finder: its ad search terms, Amazon's recommendations and Brand Analytics, each keyword marked. */
@@ -293,8 +301,9 @@ export async function keywordFinder(asin: string, now = new Date()): Promise<Key
   const campSet = new Set(ids);
   const [kws, negs] = ids.length ? await Promise.all([
     selectAll<{ keyword_text: string; match_type: string; state: string | null }>("ads_keywords", "keyword_text, match_type, state", ["keyword_id"], (q) => q.in("campaign", ids)),
-    selectAll<{ keyword_text: string; match_type: string }>("ads_negative_keywords", "keyword_text, match_type", ["keyword_id"], (q) => q.in("campaign", ids)),
+    selectAll<{ keyword_text: string; match_type: string; campaign: string; level: string | null }>("ads_negative_keywords", "keyword_text, match_type, campaign, level", ["keyword_id"], (q) => q.in("campaign", ids)),
   ]) : [[], []];
+  const listing = await selectAll<{ norm: string }>("listing_keywords", "norm", ["norm"], (q) => q.eq("asin", asin)).catch(() => [] as { norm: string }[]);
   const facts: TermFact[] = (all.terms as Record<string, unknown>[]).filter((t) => campSet.has(t.campaign as string)).map((t) => ({
     term: String(t.term), dateFrom: day(t.date_from), dateTo: day(t.date_to), impressions: t.impressions == null ? null : Number(t.impressions),
     clicks: Number(t.clicks), cost: Number(t.cost), orders: Number(t.orders), sales: Number(t.sales), source: t.source === "api" ? "api" : "import",
@@ -327,8 +336,69 @@ export async function keywordFinder(asin: string, now = new Date()): Promise<Key
     keywords: kws.map((k) => ({ text: k.keyword_text, matchType: k.match_type, state: k.state })),
     negatives: negs.map((n) => ({ text: n.keyword_text, matchType: n.match_type })), harvested,
   });
+  const campName = new Map(camps.map((c) => [c.id, c.name]));
+  const broad = tooBroad(
+    negs.map((n) => ({ text: n.keyword_text, matchType: n.match_type, campaign: campName.get(n.campaign) ?? n.campaign, level: n.level })),
+    sqpAll.map((r) => ({ query: String(r.query), purchasesTotal: num(r.purchases_total), purchasesAsin: num(r.purchases_asin), weekStart: day(r.week_start) })),
+    facts.map((f) => ({ term: f.term, orders: f.orders })),
+  );
+  const factDays = facts.flatMap((f) => [f.dateFrom, f.dateTo]).sort();
   return {
     asin, title: products.find((p) => p.asin === asin)?.title ?? null, rows, sqpWeek, sqpWeeks, topTermsWeek,
     recsFetchedAt: s.recs_fetched?.[asin] ?? null, coverage, latestCompleteWeek: lastCompleteWeek(ukDate(now)).start,
+    adsDays: { from: factDays[0] ?? null, to: factDays.at(-1) ?? null }, tooBroad: broad, listing: listing.map((l) => l.norm),
   };
 }
+
+/* ===================== actions (nothing is sent to Amazon) ===================== */
+
+/**
+ * "Add as exact" from the finder: approved harvest proposals (exact in the product's harvest
+ * destination) at Amazon's suggested bid (the exact match type's if there is one, else the
+ * best-ranked), kept within the product's Apply floor and ceiling (else the account's). They wait
+ * on Ads → Proposals for Apply now, with its safety limits; nothing goes to Amazon here.
+ */
+export async function finderAddExact(asin: string, keywords: string[]) {
+  const recs = await selectAll<{ keyword: string; match_type: string; rank: number | null; bid: number | null }>("kw_recommendations", "keyword, match_type, rank, bid", ["keyword", "match_type"], (q) => q.eq("asin", asin));
+  const bids: Record<string, number | null> = {};
+  const best = new Map<string, { exact: boolean; rank: number; bid: number }>();
+  for (const r of recs) {
+    if (r.bid == null) continue;
+    const k = normTerm(r.keyword), cand = { exact: r.match_type === "exact", rank: Number(r.rank ?? 1e9), bid: Number(r.bid) };
+    const cur = best.get(k);
+    if (!cur || (cand.exact && !cur.exact) || (cand.exact === cur.exact && cand.rank < cur.rank)) best.set(k, cand);
+  }
+  for (const [k, v] of best) bids[k] = v.bid;
+  const settings = await applySettings();
+  const p = settings.products.find((x) => x.asin === asin);
+  return queueExact(asin, keywords, { origin: "finder", bids, limits: { floor: p?.floor ?? settings.floor, ceiling: p?.ceiling ?? settings.ceiling } });
+}
+
+/* ===================== listing keywords ===================== */
+
+export interface ListingKeyword { keyword: string; norm: string; source: string; addedAt: string }
+
+export async function listingKeywords(asin: string): Promise<ListingKeyword[]> {
+  const rows = await selectAll<{ keyword: string; norm: string; source: string; added_at: string }>("listing_keywords", "keyword, norm, source, added_at", ["norm"], (q) => q.eq("asin", asin));
+  return rows.sort((a, b) => (a.added_at ?? "").localeCompare(b.added_at ?? "") || a.norm.localeCompare(b.norm)).map((r) => ({ keyword: r.keyword, norm: r.norm, source: r.source, addedAt: r.added_at }));
+}
+
+/** Copy keywords to the product's listing keywords (kept in the app; the Amazon listing isn't touched). */
+export async function addListingKeywords(asin: string, keywords: string[], source = "keyword finder"): Promise<{ added: number; skipped: number }> {
+  const existing = new Set((await listingKeywords(asin)).map((k) => k.norm));
+  const rows = new Map<string, Record<string, unknown>>();
+  for (const k of keywords) {
+    const norm = normTerm(k);
+    if (!norm || existing.has(norm) || rows.has(norm)) continue;
+    rows.set(norm, { asin, keyword: k.trim().toLowerCase().slice(0, 200), norm, source });
+  }
+  if (rows.size) must(await db().from("listing_keywords").upsert([...rows.values()], { onConflict: "asin,norm", ignoreDuplicates: true }), "listing keywords");
+  return { added: rows.size, skipped: keywords.length - rows.size };
+}
+
+export async function removeListingKeyword(asin: string, norm: string) {
+  must(await db().from("listing_keywords").delete().eq("asin", asin).eq("norm", normTerm(norm)), "listing keywords");
+}
+
+/** The list as text, one keyword a line, for the title, bullets and backend search terms. */
+export const listingText = (rows: ListingKeyword[]) => rows.map((r) => r.keyword).join("\n") + (rows.length ? "\n" : "");

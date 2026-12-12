@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  buildFinder, isAsinTerm, lastCompleteWeek, markKeyword, parseKeywordRecs, parseSqp, recentWeeks, termWindows, TopTermsScanner, type TermFact,
+  buildFinder, isAsinTerm, lastCompleteWeek, markKeyword, negativeBlocks, parseKeywordRecs, tooBroad, parseSqp, recentWeeks, termWindows, TopTermsScanner, type TermFact,
 } from "./finder";
 
 describe("Brand Analytics weeks", () => {
@@ -177,5 +177,41 @@ describe("the finder's rows", () => {
     // The latest week's SQP wins for a query seen in two.
     expect(rows[2].sqp).toMatchObject({ week: "2026-11-29", volume: 6 });
     expect(rows[1]).toMatchObject({ mark: "new", sources: ["recommendation"], ads: null, sqp: null });
+  });
+});
+
+
+describe("Too broad? negatives that block buyers", () => {
+  it("a negative exact blocks only its own search; a negative phrase any search with its words in order", () => {
+    expect(negativeBlocks({ text: "Pill Box", matchType: "Negative exact" }, "pill box")).toBe(true);
+    expect(negativeBlocks({ text: "pill box", matchType: "negativeExact" }, "weekly pill box")).toBe(false);
+    expect(negativeBlocks({ text: "dispenser", matchType: "Negative phrase" }, "pill dispenser 14 day")).toBe(true);
+    expect(negativeBlocks({ text: "14 day", matchType: "Negative phrase" }, "day 14 pill")).toBe(false);
+    expect(negativeBlocks({ text: "pill", matchType: "Negative phrase" }, "pills")).toBe(false);
+  });
+
+  it("lists each negative with the searches it blocks that had SQP purchases or ad orders, most buyers first", () => {
+    const out = tooBroad(
+      [
+        { text: "dispenser", matchType: "Negative phrase", campaign: "Broad", level: "campaign" },
+        { text: "dispenser", matchType: "Negative phrase", campaign: "Auto", level: "campaign" },
+        { text: "free", matchType: "Negative phrase", campaign: "Auto", level: "campaign" },
+        { text: "pill box xl", matchType: "Negative exact", campaign: "Broad", level: "ad group" },
+      ],
+      [
+        { query: "pill dispenser 14 day", purchasesTotal: 3, purchasesAsin: 1, weekStart: "2026-11-29" },
+        { query: "pill dispenser 14 day", purchasesTotal: 2, purchasesAsin: 0, weekStart: "2026-11-22" },
+        { query: "tablet dispenser", purchasesTotal: 0, purchasesAsin: 0, weekStart: "2026-11-29" },
+        { query: "pill box xl", purchasesTotal: 1, purchasesAsin: null, weekStart: "2026-11-29" },
+      ],
+      [{ term: "automatic pill dispenser", orders: 1 }, { term: "free pill box", orders: 0 }],
+    );
+    expect(out).toEqual([
+      { negative: "dispenser", matchType: "phrase", campaigns: ["Auto", "Broad"], blocked: [
+        { search: "automatic pill dispenser", sqpPurchases: 0, sqpMine: 0, sqpWeeks: 0, adOrders: 1 },
+        { search: "pill dispenser 14 day", sqpPurchases: 5, sqpMine: 1, sqpWeeks: 2, adOrders: 0 },
+      ] },
+      { negative: "pill box xl", matchType: "exact", campaigns: ["Broad"], blocked: [{ search: "pill box xl", sqpPurchases: 1, sqpMine: 0, sqpWeeks: 1, adOrders: 0 }] },
+    ]);
   });
 });

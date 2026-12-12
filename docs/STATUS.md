@@ -638,8 +638,18 @@ days ending yesterday; API daily rows, plus import ranges only when inside the w
 out), `markKeyword` (targeted with live match types / negative / harvested / new), `buildFinder`. UI: **Ads → Keywords**
 (`src/app/ads/keywords`, replaces the old redirect to Search terms → Keywords): product picker, window toggle, mark filter, source chips,
 search; columns keyword, source, mark, searches/wk, BA impressions/clicks/cart adds/purchases (mine of total, share), ad impressions,
-clicks, orders, ACoS, Amazon rank, suggested bid, top 3 clicked ASINs. Read-only; actions stay on the keyword bank.
-`GET /api/ads/keyword-finder` (status) / `?asin=`; `POST {action:"recs",asin}`, `{action:"run"}`. Help: `ads-keyword-finder`.
+clicks, orders, ACoS, Amazon rank, suggested bid, top 3 clicked ASINs. Sources notice at the top (SQP weeks covered, Top Search
+Terms week, ad search terms' first and last day, recommendations fetched). Row and ticked-row actions (19 Dec 2026), nothing sent to
+Amazon: **Add as exact** (`finderAddExact` → `queueExact` in `adsKeywords.ts`, shared with the keyword bank's Add as exact): an
+approved `harvest` proposal (grp "keyword finder", key `bank:exact:<asin>:<term>` so the bank and the finder queue a term once) in the
+harvest destination at Amazon's suggested bid (exact match type's, else best-ranked; the bank's formula when none), clamped to the
+product's Apply floor/ceiling else the account's (`exactBid`); approved because a rules refresh deletes open proposals it didn't raise;
+it goes out by Apply now or the bulk sheet. **Add to listing keywords**: migration 20261219000100 `listing_keywords` (asin, keyword,
+norm, source), shown as **Listing keywords** on each product in Ads → Dashboard (`ListingKeywordsPanel`: add, remove, copy, download
+.txt via `GET /api/ads/listing-keywords?asin=&format=txt`); the Amazon listing isn't touched. **Too broad?** (`tooBroad`,
+`negativeBlocks`): each negative phrase/exact of the product's campaigns with the searches it blocks that had SQP purchases (any stored
+week) or ad orders (any stored day). `GET /api/ads/keyword-finder` (status) / `?asin=`; `POST {action:"recs"|"exact"|"listing",asin,keywords}`,
+`{action:"run"}`. Help: `ads-keyword-finder`.
 
 ## Sourcing (7 Nov 2026; called Find suppliers until 8 Nov)
 

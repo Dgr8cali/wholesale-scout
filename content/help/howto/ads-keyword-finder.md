@@ -1,12 +1,14 @@
 ---
 title: "Ads: keyword finder"
-summary: One table per product of every keyword worth knowing, from your ads' search terms, Amazon's keyword recommendations and Brand Analytics, each marked targeted, harvested, negative or new.
-synonyms: [keyword finder, keywords, brand analytics, search query performance, sqp, top search terms, keyword recommendations, suggested bid, search volume, click share, new keywords]
+summary: One table per product of every keyword worth knowing, from your ads' search terms, Amazon's keyword recommendations and Brand Analytics, each marked targeted, harvested, negative or new; Add as exact, Add to listing keywords, and a check for negatives that block buyers.
+synonyms: [keyword finder, listing keywords, too broad, negatives blocking buyers, add as exact, keywords, brand analytics, search query performance, sqp, top search terms, keyword recommendations, suggested bid, search volume, click share, new keywords]
 workspace: ads
 order: 7
 route: /ads/keywords
 ---
-**Ads → Keywords** shows, for one product, every keyword from three places, merged by keyword (case and punctuation ignored). The page only reads: nothing is added or changed in your account from here.
+**Ads → Keywords** shows, for one product, every keyword from three places, merged by keyword (case and punctuation ignored). Nothing on the page sends anything to Amazon: **Add as exact** queues a proposal for you to apply on Proposals, and **Add to listing keywords** keeps a list in the app.
+
+The box at the top says which sources are on and how fresh each is: the Brand Analytics weeks covered, the Top Search Terms week, the first and last day of the ad search terms, and when Amazon's recommendations were fetched.
 
 ## Where the keywords come from
 
@@ -29,7 +31,18 @@ Brand Analytics needs Amazon Brand Registry. It covers all traffic, organic and 
 | **Negative** | A negative exact on it, or a negative phrase inside it. |
 | **New opportunity** | None of those. |
 
-To act on a keyword, use **Search terms → Keywords** (the keyword bank): Add as exact, Add as negative, Track rank.
+## Acting on a keyword
+
+Each row has **Exact** and **Listing**; tick rows to do several at once.
+
+- **Add as exact** queues an approved **harvest** proposal on **Ads → Proposals**: an exact keyword in the product's harvest destination campaign (the one picked in "Harvest into campaign", else its newest enabled Exact campaign), at Amazon's suggested bid (the exact match type's if there is one), kept within the product's bid floor and ceiling (Rules → Ad settings → Apply; the account's if the product has none). With no suggestion it gets the keyword bank's bid (target ACoS × price × smoothed conversion). Nothing is sent to Amazon until you press **Apply now** (with all its safety limits) or export the bulk sheet. A keyword already exact in the destination, or already queued from here or the keyword bank, is skipped.
+- **Add to listing keywords** copies it to the product's **Listing keywords** on Ads → Dashboard, for the title, bullets and backend search terms. **Copy** or **Download .txt** there gives one keyword a line. The Amazon listing isn't changed.
+
+Add as negative and Track rank are on **Search terms → Keywords** (the keyword bank).
+
+## Too broad? Negatives that block buyers
+
+Under the table, each negative phrase or exact in the product's campaigns that blocks a search with purchases in Brand Analytics (any stored week; everyone's, and yours) or orders from your ads (any stored day: from before the negative was added, or in another campaign). A negative phrase blocks any search with its words in that order; a negative exact only that search. Use it to spot a negative that keeps buyers away.
 
 ## When the data arrives
 

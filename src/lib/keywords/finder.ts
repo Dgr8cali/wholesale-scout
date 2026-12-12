@@ -294,3 +294,55 @@ export function buildFinder(x: {
   const score = (r: FinderRow) => (r.sqp?.volume ?? 0) * 10 + (r.ads?.[30].orders ?? 0) * 1000 + (r.ads?.[30].clicks ?? 0) * 20 + (r.rec?.rank != null ? Math.max(0, 200 - r.rec.rank) : 0);
   return [...rows.values()].sort((a, b) => score(b) - score(a) || a.norm.localeCompare(b.norm));
 }
+
+/* ===================== "Too broad?": negatives that block buyers ===================== */
+
+export interface NegativeIn { text: string; matchType: string; campaign: string; level: string | null }
+export interface BlockedSearch { search: string; sqpPurchases: number; sqpMine: number; sqpWeeks: number; adOrders: number }
+export interface TooBroad { negative: string; matchType: "exact" | "phrase"; campaigns: string[]; blocked: BlockedSearch[] }
+
+/** Whether a negative blocks a search: negative exact the same search; negative phrase its words in order inside it. */
+export function negativeBlocks(neg: { text: string; matchType: string }, search: string): boolean {
+  const n = normTerm(neg.text), s = normTerm(search);
+  if (!n || !s) return false;
+  if (/exact/i.test(neg.matchType)) return n === s;
+  if (/phrase/i.test(neg.matchType)) return has(s, n);
+  return false;
+}
+
+/**
+ * For each negative (phrase or exact; the same text and match type across campaigns is one), the
+ * searches it blocks that had purchases in Brand Analytics (any stored week, the search's in all and
+ * yours) or orders in the ad search terms (any stored days, typically from before the negative or in
+ * another campaign). Only negatives that block at least one such search, most buyers first.
+ */
+export function tooBroad(negatives: NegativeIn[], sqp: { query: string; purchasesTotal: number | null; purchasesAsin: number | null; weekStart: string }[], terms: { term: string; orders: number }[]): TooBroad[] {
+  const buyers = new Map<string, BlockedSearch>();
+  const at = (q: string) => { const k = normTerm(q); let b = buyers.get(k); if (!b) buyers.set(k, (b = { search: k, sqpPurchases: 0, sqpMine: 0, sqpWeeks: 0, adOrders: 0 })); return b; };
+  const weeks = new Map<string, Set<string>>();
+  for (const r of sqp) {
+    if (!(r.purchasesTotal ?? 0) && !(r.purchasesAsin ?? 0)) continue;
+    const b = at(r.query);
+    b.sqpPurchases += r.purchasesTotal ?? 0; b.sqpMine += r.purchasesAsin ?? 0;
+    const w = weeks.get(b.search) ?? new Set(); w.add(r.weekStart); weeks.set(b.search, w); b.sqpWeeks = w.size;
+  }
+  for (const t of terms) if (t.orders > 0 && !isAsinTerm(t.term)) at(t.term).adOrders += t.orders;
+  const byNeg = new Map<string, TooBroad>();
+  for (const n of negatives) {
+    const mt = /exact/i.test(n.matchType) ? "exact" : /phrase/i.test(n.matchType) ? "phrase" : null;
+    const text = normTerm(n.text);
+    if (!mt || !text) continue;
+    const key = `${mt}|${text}`;
+    const cur = byNeg.get(key) ?? { negative: text, matchType: mt, campaigns: [], blocked: [] };
+    if (!cur.campaigns.includes(n.campaign)) cur.campaigns.push(n.campaign);
+    byNeg.set(key, cur);
+  }
+  const out: TooBroad[] = [];
+  for (const t of byNeg.values()) {
+    t.blocked = [...buyers.values()].filter((b) => negativeBlocks({ text: t.negative, matchType: t.matchType }, b.search))
+      .sort((a, b) => b.sqpPurchases + b.adOrders * 10 - (a.sqpPurchases + a.adOrders * 10) || a.search.localeCompare(b.search));
+    if (t.blocked.length) { t.campaigns.sort(); out.push(t); }
+  }
+  const weight = (t: TooBroad) => t.blocked.reduce((s, b) => s + b.sqpPurchases + b.adOrders * 10, 0);
+  return out.sort((a, b) => weight(b) - weight(a) || a.negative.localeCompare(b.negative));
+}

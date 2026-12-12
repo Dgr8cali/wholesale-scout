@@ -112,14 +112,14 @@ export async function removeBankTerm(asin: string, norm: string) {
 const gbp = (v: number) => `£${v.toFixed(2)}`;
 const pct = (v: number) => `${(v * 100).toFixed(0)}%`;
 
-async function queue(p: { rule: "harvest" | "negative"; key: string; asin: string; campaign: { id: string; name: string; state: string | null; campaign_id: string | null } | null; label: string; current: string; proposed: string; reason: string; effect: string; changes: BulkChange[]; clicks: number; orders: number; destination?: HarvestDestination }) {
+async function queue(p: { rule: "harvest" | "negative"; key: string; asin: string; campaign: { id: string; name: string; state: string | null; campaign_id: string | null } | null; label: string; current: string; proposed: string; reason: string; effect: string; changes: BulkChange[]; clicks: number; orders: number; destination?: HarvestDestination; grp?: string }) {
   const d = db();
   const dup = must(await d.from("ads_proposals").select("id").eq("rule", p.rule).eq("entity_key", p.key).in("status", ["open", "approved", "exported"]), "existing") as unknown[];
   if (dup.length) return false;
   must(await d.from("ads_proposals").insert({
     rule: p.rule, entity_key: p.key, status: "approved", asin: p.asin, campaign: p.campaign?.id ?? null, campaign_name: p.campaign?.name ?? null, campaign_state: p.campaign?.state ?? null,
     entity: { type: "search term", label: p.label, campaignId: p.campaign?.campaign_id ?? null, adGroupId: null, keywordId: null, targetId: null, ...(p.destination ? { destination: p.destination } : {}) },
-    current_value: p.current, proposed_value: p.proposed, reason: p.reason, confidence: "medium", effect: p.effect, changes: p.changes, grp: "keyword bank",
+    current_value: p.current, proposed_value: p.proposed, reason: p.reason, confidence: "medium", effect: p.effect, changes: p.changes, grp: p.grp ?? "keyword bank",
     clicks: p.clicks, orders: p.orders, decided_at: now(), updated_at: now(),
   }), "queue proposal");
   return true;
@@ -139,7 +139,8 @@ export async function bankAction(asin: string, action: "exact" | "negative" | "t
     for (const t of terms) await setRankKeyword(a, t, true);
     return { done: terms.length, skipped: [] as string[] };
   }
-  const [dash, all, settings] = await Promise.all([adsDashboard(), loadAll(), adsSettings()]);
+  if (action === "exact") return queueExact(a, terms, { origin: "bank" });
+  const [dash, all] = await Promise.all([adsDashboard(), loadAll()]);
   const product = dash.asins.find((x) => x.asin === a);
   if (!product) throw new Error(`${a} has no ad campaigns yet: launch it on Ads → Launch first`);
   const camps = all.campaigns.filter((c) => c.asin === a && !/archived/i.test(c.state ?? ""));
@@ -149,45 +150,88 @@ export async function bankAction(asin: string, action: "exact" | "negative" | "t
   const kwIn = (cid: string) => kws.filter((k) => k.campaign === cid && !/archived/i.test(k.state ?? ""));
   const skipped: string[] = [];
   let done = 0;
-  if (action === "exact") {
-    const groups = campIds.length ? await selectAll<{ ad_group_id: string; campaign: string; state: string | null }>("ads_ad_groups", "ad_group_id, campaign, state", ["ad_group_id"], (q) => q.in("campaign", campIds)) : [];
-    const dest = harvestDestination(a, {
-      campaigns: camps.map((c) => ({ ...c, campaignId: c.campaign_id, startDate: c.start_date, firstSeen: c.first_seen })),
-      keywords: kws.map((k) => ({ campaign: k.campaign, adGroupId: k.ad_group_id, matchType: k.match_type, state: k.state })),
-      adGroups: groups.map((g) => ({ adGroupId: g.ad_group_id, campaign: g.campaign, state: g.state })),
-    }, product.harvestCampaignId);
-    if (!dest.campaign) throw new Error(`No destination: ${dest.why}. Enable or launch one, or pick one in Harvest into campaign (Ads → Dashboard → Price, costs and target)`);
-    const exact = dest.campaign;
-    const price = product.economics.price;
-    const k = settings.smoothingK;
-    const prior = priorConversion({ clicks: product.totals.clicks, orders: product.totals.orders }, null, k);
-    for (const t of terms) {
-      if (bankStatus(t, kwIn(exact.id).map((x) => ({ text: x.keyword_text, matchType: x.match_type, state: x.state })), []) === "targeted exact") { skipped.push(`"${t}" is already exact`); continue; }
-      const st = (all.terms as Record<string, unknown>[]).filter((x) => normTerm(x.term as string) === t && camps.some((c) => c.id === x.campaign)).reduce<{ clicks: number; orders: number }>((s, x) => ({ clicks: s.clicks + Number(x.clicks), orders: s.orders + Number(x.orders) }), { clicks: 0, orders: 0 });
-      const conv = smoothedConversion(st.orders, st.clicks, prior.value, k);
-      const bid = Math.max(0.1, Math.round(product.targetAcos * price * conv * 100) / 100);
-      const ok = await queue({
-        rule: "harvest", key: `bank:exact:${a}:${t}`, asin: a, campaign: exact, destination: dest.to, label: t, current: "not targeted exact", proposed: `exact in ${exact.name} at ${gbp(bid)}`,
-        reason: `Added from the keyword bank. Bid ${gbp(bid)} = the ${pct(product.targetAcos)} target × ${gbp(price)} × ${(conv * 100).toFixed(1)}% smoothed conversion (${conversionTxt(st.orders, st.clicks, conv, prior)}).`,
-        effect: "The term gets its own exact bid", changes: [{ kind: "create_keyword", campaignId: dest.to.campaignId, adGroupId: dest.adGroupId, text: t, matchType: "Exact", bid }],
-        clicks: st.clicks, orders: st.orders,
-      });
-      if (ok) done++; else skipped.push(`"${t}" is already queued`);
-    }
-  } else {
-    const broad = camps.filter((c) => c.campaign_id && (/auto/i.test(c.targeting ?? "") || kwIn(c.id).some((k) => !/^exact$/i.test(k.match_type))));
-    if (!broad.length) throw new Error(`${a} has no broad or auto campaign to add negatives to`);
-    for (const t of terms) {
-      const changes: BulkChange[] = [];
-      for (const c of broad) if (!negs.some((n) => n.campaign === c.id && /exact/i.test(n.match_type) && normTerm(n.keyword_text) === t)) changes.push({ kind: "create_negative", campaignId: c.campaign_id!, adGroupId: null, text: t, matchType: "Negative exact" });
-      if (!changes.length) { skipped.push(`"${t}" is already negatived`); continue; }
-      const ok = await queue({
-        rule: "negative", key: `bank:negative:${a}:${t}`, asin: a, campaign: broad[0], label: t, current: "showing", proposed: `negative exact in ${changes.length} campaign${changes.length === 1 ? "" : "s"}`,
-        reason: `Added from the keyword bank: "${t}" as a campaign-level negative exact in ${broad.filter((c) => changes.some((x) => x.kind === "create_negative" && x.campaignId === c.campaign_id)).map((c) => c.name).join(", ")}.`,
-        effect: "No more clicks bought on this search", changes, clicks: 0, orders: 0,
-      });
-      if (ok) done++; else skipped.push(`"${t}" is already queued`);
-    }
+  const broad = camps.filter((c) => c.campaign_id && (/auto/i.test(c.targeting ?? "") || kwIn(c.id).some((k) => !/^exact$/i.test(k.match_type))));
+  if (!broad.length) throw new Error(`${a} has no broad or auto campaign to add negatives to`);
+  for (const t of terms) {
+    const changes: BulkChange[] = [];
+    for (const c of broad) if (!negs.some((n) => n.campaign === c.id && /exact/i.test(n.match_type) && normTerm(n.keyword_text) === t)) changes.push({ kind: "create_negative", campaignId: c.campaign_id!, adGroupId: null, text: t, matchType: "Negative exact" });
+    if (!changes.length) { skipped.push(`"${t}" is already negatived`); continue; }
+    const ok = await queue({
+      rule: "negative", key: `bank:negative:${a}:${t}`, asin: a, campaign: broad[0], label: t, current: "showing", proposed: `negative exact in ${changes.length} campaign${changes.length === 1 ? "" : "s"}`,
+      reason: `Added from the keyword bank: "${t}" as a campaign-level negative exact in ${broad.filter((c) => changes.some((x) => x.kind === "create_negative" && x.campaignId === c.campaign_id)).map((c) => c.name).join(", ")}.`,
+      effect: "No more clicks bought on this search", changes, clicks: 0, orders: 0,
+    });
+    if (ok) done++; else skipped.push(`"${t}" is already queued`);
   }
   return { done, skipped };
+}
+
+/** Where an exact keyword came from: the keyword bank (bid from the target and conversion) or the keyword finder (Amazon's suggested bid). */
+export interface ExactOpts {
+  origin: "bank" | "finder";
+  /** Amazon's suggested bid per term (normalised); a term without one gets the bank's bid. */
+  bids?: Record<string, number | null>;
+  /** Keep the bid inside these (the product's Apply floor and ceiling, else the account's). */
+  limits?: { floor: number; ceiling: number };
+}
+
+/**
+ * Queue exact keywords for a product as approved harvest proposals: into its harvest destination
+ * campaign, at the bid for the target at the term's smoothed conversion (bank) or at Amazon's
+ * suggested bid kept within the Apply limits (finder). Nothing goes to Amazon here: the proposal
+ * waits on Proposals for Apply now (with its safety limits) or the bulk sheet.
+ */
+export async function queueExact(asin: string, texts: string[], opts: ExactOpts): Promise<{ done: number; skipped: string[] }> {
+  const a = asin.toUpperCase();
+  const terms = parseList(texts);
+  if (!terms.length) throw new Error("Pick a term");
+  const [dash, all, settings] = await Promise.all([adsDashboard(), loadAll(), adsSettings()]);
+  const product = dash.asins.find((x) => x.asin === a);
+  if (!product) throw new Error(`${a} has no ad campaigns yet: launch it on Ads → Launch first`);
+  const camps = all.campaigns.filter((c) => c.asin === a && !/archived/i.test(c.state ?? ""));
+  const campIds = camps.map((c) => c.id);
+  const kws = campIds.length ? await selectAll<{ campaign: string; ad_group_id: string; keyword_text: string; match_type: string; state: string | null }>("ads_keywords", "campaign, ad_group_id, keyword_text, match_type, state", ["keyword_id"], (q) => q.in("campaign", campIds)) : [];
+  const kwIn = (cid: string) => kws.filter((k) => k.campaign === cid && !/archived/i.test(k.state ?? ""));
+  const skipped: string[] = [];
+  let done = 0;
+  const groups = campIds.length ? await selectAll<{ ad_group_id: string; campaign: string; state: string | null }>("ads_ad_groups", "ad_group_id, campaign, state", ["ad_group_id"], (q) => q.in("campaign", campIds)) : [];
+  const dest = harvestDestination(a, {
+    campaigns: camps.map((c) => ({ ...c, campaignId: c.campaign_id, startDate: c.start_date, firstSeen: c.first_seen })),
+    keywords: kws.map((k) => ({ campaign: k.campaign, adGroupId: k.ad_group_id, matchType: k.match_type, state: k.state })),
+    adGroups: groups.map((g) => ({ adGroupId: g.ad_group_id, campaign: g.campaign, state: g.state })),
+  }, product.harvestCampaignId);
+  if (!dest.campaign) throw new Error(`No destination: ${dest.why}. Enable or launch one, or pick one in Harvest into campaign (Ads → Dashboard → Price, costs and target)`);
+  const exact = dest.campaign;
+  const price = product.economics.price;
+  const k = settings.smoothingK;
+  const prior = priorConversion({ clicks: product.totals.clicks, orders: product.totals.orders }, null, k);
+  for (const t of terms) {
+    if (bankStatus(t, kwIn(exact.id).map((x) => ({ text: x.keyword_text, matchType: x.match_type, state: x.state })), []) === "targeted exact") { skipped.push(`"${t}" is already exact`); continue; }
+    const st = (all.terms as Record<string, unknown>[]).filter((x) => normTerm(x.term as string) === t && camps.some((c) => c.id === x.campaign)).reduce<{ clicks: number; orders: number }>((s, x) => ({ clicks: s.clicks + Number(x.clicks), orders: s.orders + Number(x.orders) }), { clicks: 0, orders: 0 });
+    const conv = smoothedConversion(st.orders, st.clicks, prior.value, k);
+    const formula = Math.max(0.1, Math.round(product.targetAcos * price * conv * 100) / 100);
+    const formulaTxt = `${gbp(formula)} = the ${pct(product.targetAcos)} target × ${gbp(price)} × ${(conv * 100).toFixed(1)}% smoothed conversion (${conversionTxt(st.orders, st.clicks, conv, prior)})`;
+    const suggested = opts.bids?.[t] ?? null;
+    const { bid, why } = exactBid(suggested, formula, opts.limits);
+    const reason = opts.origin === "bank"
+      ? `Added from the keyword bank. Bid ${formulaTxt}.`
+      : `Added from the keyword finder. Bid ${gbp(bid)}: ${suggested != null ? `Amazon's suggested bid ${gbp(suggested)}` : `no suggested bid from Amazon, so ${formulaTxt}`}${why ? `, ${why}` : ""}.`;
+    const ok = await queue({
+      // The same key from the bank and the finder: a term is queued once, whichever page asked.
+      rule: "harvest", key: `bank:exact:${a}:${t}`, asin: a, campaign: exact, destination: dest.to, label: t, current: "not targeted exact", proposed: `exact in ${exact.name} at ${gbp(bid)}`,
+      reason, effect: "The term gets its own exact bid", changes: [{ kind: "create_keyword", campaignId: dest.to.campaignId, adGroupId: dest.adGroupId, text: t, matchType: "Exact", bid }],
+      clicks: st.clicks, orders: st.orders, grp: opts.origin === "bank" ? "keyword bank" : "keyword finder",
+    });
+    if (ok) done++; else skipped.push(`"${t}" is already queued`);
+  }
+  return { done, skipped };
+}
+
+/** The finder's bid: Amazon's suggestion (else the bank's), kept inside the Apply floor and ceiling. Pure. */
+export function exactBid(suggested: number | null, formula: number, limits?: { floor: number; ceiling: number }): { bid: number; why: string | null } {
+  let bid = Math.round((suggested ?? formula) * 100) / 100;
+  if (limits && bid > limits.ceiling) return { bid: limits.ceiling, why: `capped at the ${gbp(limits.ceiling)} bid ceiling` };
+  if (limits && bid < limits.floor) return { bid: limits.floor, why: `raised to the ${gbp(limits.floor)} bid floor` };
+  bid = Math.max(0.02, bid);
+  return { bid, why: null };
 }
