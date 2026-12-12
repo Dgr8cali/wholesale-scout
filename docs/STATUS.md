@@ -1,7 +1,7 @@
 # Wholesale Scout: status
 
 Read this first in a new session. Keep it current: every commit that changes a feature updates
-it (what's built, the backlog, the rough edges). Last updated: 23 Dec 2026 (alert emails: product names, Amazon links, seller names from Keepa).
+it (what's built, the backlog, the rough edges). Last updated: 24 Dec 2026 (dayparting, data side: hourly campaign data from Amazon's scheduled report, by email or upload).
 
 Wholesale Scout is a single-user Amazon UK seller's workbench: Next.js 16 (App Router, `proxy.ts`
 sign-in gate: passkeys, email links, extension tokens), self-hosted Supabase (Postgres, RLS on, service-role access from the server only),
@@ -677,6 +677,27 @@ Resend), `ALERT_EMAIL_TO`; a test email from Settings → Notifications reached 
 the server: Netcup blocks outbound mail ports (from the host, `mail.dgr8cali.co.uk` timed out on 465 and 587 on 20 Dec), and Resend
 sends over HTTPS. The SMTP path stays in the code and would be preferred again if `SMTP_HOST/USER/PASS` were set.
 
+## Dayparting, data side (24 Dec 2026)
+
+Hourly Sponsored Products data per campaign, the base for dayparting (the engine, heatmap and rule are not built yet: see Backlog).
+Source chosen after comparing three (Part A of the dayparting step): Amazon's **scheduled hourly campaign report** from the Ads console (Campaign
+template with Hour; Date, Hour, Campaign ID, Campaign name, Impressions, Clicks, Total cost, Purchases, Sales; Last 7 days; Daily),
+emailed as a link to a CSV in Amazon's report bucket (signed, 48 hours). Not chosen: **Marketing Stream** (needs an AWS account,
+SQS + SNS confirmation; v1 shuts off 30 Jun 2027, v2 needs S3 + SQS; no history; free apart from AWS) and Ads API v3 reports (no hours).
+Migration 20261224000100: `ads_hourly` (campaign_id, date, hour 0–23 in the marketplace's time, UK = Europe/London; impressions,
+clicks, cost, orders, sales; PK campaign/date/hour) and `ads_hourly_imports` (source email/upload, Resend `email_id` unique,
+status imported/failed/skipped, rows, range, note). `src/lib/ads/hourly.ts` (pure): `parseHourlyReport` (columns by name, BOM and
+="…" IDs, "Dec 09, 2026", hours "15"/"15:00"/"3 PM"; only Sponsored Products and GBP rows; repeats add up) and `reportLinkFromEmail`
+(only https `decorated-reports-*.s3.*.amazonaws.com/…csv`). `src/lib/server/adsHourly.ts`: `storeHourly` upserts and removes hours
+of the same campaigns and dates a newer report no longer has (the 7-day window restates late clicks/orders); `ingestReceivedEmail`
+reads the email through Resend's API (`GET /emails/receiving/{id}`, RESEND_API_KEY), downloads the CSV (no redirects, 10 MB cap,
+the link never logged), once per email; `hourlyStatus`. Routes: `POST /api/inbound/resend` (public in `proxy.ts`, Svix signature
+against `RESEND_INBOUND_SECRET`, 5 minutes' tolerance, `src/lib/server/webhookSig.ts`; Resend's failure → 502 so it retries) and
+`GET/POST /api/ads/hourly` (status; CSV upload). Page **Ads → Dayparting** (More): days, campaigns (linked to a product), gaps, report
+email set up or not, latest imports, CSV upload. Help: "Dayparting: hourly data". Backfilled 4–10 Dec from the 11 Dec report (820 rows,
+6 campaigns). Not live until Resend receiving + the webhook + `RESEND_INBOUND_SECRET` are set up and the Amazon schedule has the address.
+Unverified: whether Amazon's email always carries the direct bucket link (the 11 Dec one did) rather than an attachment.
+
 ## Alert emails: one layout (23 Dec 2026)
 
 Every alert email (Listing watch `alertEmail`, Listing guard `guardEmail`, Reviews `reviewEmail`, and future kinds through
@@ -776,13 +797,14 @@ The HTTP Basic `APP_PASSWORD` gate is gone. `src/proxy.ts` is the one gate on ev
 
 ## Backlog (priority order)
 
-1. **Ads: Phase 3, the Ads API connector**, continued (connection, profile choice and automatic read-only report pulls are built; see Settings → Amazon Ads): pull entities (campaign settings), hourly data for budget timing, impression share, keyword-level days.
-2. **Ads: competitor research** (keyword research is built: Ads → Keywords; next: feed its new opportunities to the launcher and the rules, and watch the top clicked ASINs over time).
-3. **Stock: TikTok/eBay sales recording in use** (record real sales so demand, cover and reorder points mean something; a faster entry path or imports from TikTok Shop/eBay order exports).
-4. **General: move pg_net out of the public schema** (Supabase advisor: extension in public).
-5. **General: more notification kinds**: listing alerts (title, images, category changes; placeholder now), stock low/out, reorder due, hunt finished.
-6. **General: data backup workflow** (only the schema is backed up today, to `supabase/schema.sql`; data relies on Supabase's own backups).
-7. **Sourcing, step 5:** contact details and quote requests (most factories publish no price), Qogita offers, add to Suppliers, screening. Re-measure prices on real searches. Delete the spike's Brave data under `docs/ui-audit/supplier-spike/`.
+1. **Ads: dayparting engine** (dayparting step, Part B; the hourly data is in: see Dayparting, data side): heatmap per product and campaign, the Dayparting rule in Propose mode with the 30-day saving, applying (WS's hourly job with base bids kept apart, or Amazon's schedule bid rules, which only raise bids), Revert all, per-product switch (off), digest line, the other-tool guard.
+2. **Ads: Phase 3, the Ads API connector**, continued (connection, profile choice and automatic read-only report pulls are built; see Settings → Amazon Ads): pull entities (campaign settings), hourly data for budget timing, impression share, keyword-level days.
+3. **Ads: competitor research** (keyword research is built: Ads → Keywords; next: feed its new opportunities to the launcher and the rules, and watch the top clicked ASINs over time).
+4. **Stock: TikTok/eBay sales recording in use** (record real sales so demand, cover and reorder points mean something; a faster entry path or imports from TikTok Shop/eBay order exports).
+5. **General: move pg_net out of the public schema** (Supabase advisor: extension in public).
+6. **General: more notification kinds**: listing alerts (title, images, category changes; placeholder now), stock low/out, reorder due, hunt finished.
+7. **General: data backup workflow** (only the schema is backed up today, to `supabase/schema.sql`; data relies on Supabase's own backups).
+8. **Sourcing, step 5:** contact details and quote requests (most factories publish no price), Qogita offers, add to Suppliers, screening. Re-measure prices on real searches. Delete the spike's Brave data under `docs/ui-audit/supplier-spike/`.
 
 ## Known rough edges
 

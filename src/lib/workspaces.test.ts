@@ -33,7 +33,7 @@ describe("workspaces", () => {
     expect(main("pl")).toEqual(["Pipeline", "Candidates", "Niches", "Suppliers & quotes"]);
     expect(more("pl")).toEqual([]);
     expect(main("ads")).toEqual(["Dashboard", "Proposals", "Launch", "Search terms", "Keywords", "Listings", "Profit"]);
-    expect(more("ads")).toEqual(["Rules", "Review"]);
+    expect(more("ads")).toEqual(["Rules", "Dayparting", "Review"]);
     expect(main("stock")).toEqual(["Levels", "Purchases", "Reorder"]);
     expect(more("stock")).toEqual(["Movements", "Sales", "Import"]);
     // A group's main pages come before its More.

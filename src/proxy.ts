@@ -15,10 +15,14 @@ export function vercelRedirect(host: string | null, pathAndQuery: string): strin
   return host && /(^|\.)vercel\.app(:\d+)?$/i.test(host) ? `${APP_HOME}${pathAndQuery}` : null;
 }
 
-/** Open without signing in: the sign-in page and the calls it makes. */
+/**
+ * Open without signing in: the sign-in page and the calls it makes, and Resend's inbound-email webhook
+ * (it checks its own Svix signature against RESEND_INBOUND_SECRET and answers 401 without it).
+ */
 export const PUBLIC_PATHS = new Set([
   "/login", "/api/auth/state", "/api/auth/login/options", "/api/auth/login/verify",
   "/api/auth/email", "/api/auth/email/verify", "/api/auth/password", "/api/auth/logout",
+  "/api/inbound/resend",
 ]);
 
 /** Who the request is, for the routes (whoOf): set here only, never taken from the client. */

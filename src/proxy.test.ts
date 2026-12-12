@@ -80,6 +80,9 @@ describe("the sign-in gate", () => {
   it("the sign-in page and its calls are open; nothing else is", async () => {
     for (const p of PUBLIC_PATHS) expect(passed(await proxy(req(p))), p).toBe(true);
     expect(PUBLIC_PATHS.has("/api/auth/tokens")).toBe(false);
+    // The only public API outside sign-in: the signed Resend webhook; the hourly data API itself is not.
+    expect([...PUBLIC_PATHS].filter((p) => p.startsWith("/api/") && !p.startsWith("/api/auth/"))).toEqual(["/api/inbound/resend"]);
+    expect(PUBLIC_PATHS.has("/api/ads/hourly")).toBe(false);
     expect(PUBLIC_PATHS.has("/api/auth/passkeys/options")).toBe(false);
     expect(PUBLIC_PATHS.has("/api/auth/security")).toBe(false);
   });
