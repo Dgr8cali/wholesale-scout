@@ -250,3 +250,16 @@ describe("shortName", () => {
     expect(shortName(null, "B0HM8FBX3T")).toBe("B0HM8FBX3T");
   });
 });
+
+describe("Review alerts", () => {
+  it("each open alert is a step that opens the product's Reviews", () => {
+    const f = facts({ ads: { reviewAlerts: [
+      { id: "11111111-1111-1111-1111-111111111111", asin: "B0HM8FBX3T", title: "Dog Seat Belt for Car", kind: "rating_drop", detail: "Star rating fell from 4.6 to 4.5 (2026-10-19 → 2026-10-20).", createdAt: "2026-10-20T10:31:00Z" },
+      { id: "22222222-2222-2222-2222-222222222222", asin: "B0HM8FBX3T", title: "Dog Seat Belt for Car", kind: "low_rating", detail: "A new rating took the rating from 5.0 to 4.6: at least one is 1 or 2 stars (2026-10-19 → 2026-10-20).", createdAt: "2026-10-20T10:31:00Z" },
+    ] } });
+    const s = one(f, "ads:review-alert:11111111-1111-1111-1111-111111111111");
+    expect(s).toMatchObject({ workspace: "Ads", priority: 1, title: "Star rating down on Dog Seat Belt for Car", cta: { href: "/ads/dashboard?asin=B0HM8FBX3T" } });
+    expect(s.why).toMatch(/^Star rating fell from 4.6 to 4.5/);
+    expect(one(f, "ads:review-alert:22222222-2222-2222-2222-222222222222").title).toBe("New 1- or 2-star rating on Dog Seat Belt for Car");
+  });
+});

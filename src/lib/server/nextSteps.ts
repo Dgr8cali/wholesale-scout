@@ -60,6 +60,8 @@ export interface TodayFacts {
     products: { asin: string; title: string | null; enabled: boolean }[];
     launches: { asin: string; title: string | null; startDate: string; plan: { from: string; title: string; detail: string }[] }[];
     proposals: { asin: string | null; title: string | null; rule: string; createdAt: string }[];
+    /** Open review-tracker alerts (rating down 0.1+, a new 1- or 2-star rating). */
+    reviewAlerts?: { id: string; asin: string; title: string | null; kind: "rating_drop" | "low_rating"; detail: string; createdAt: string }[];
   };
   stock: {
     missingCosts: { purchaseId: string; name: string; asin: string; supplier: string | null; units: number; orderedOn: string; landed: number | null; unitCost: number | null }[];
@@ -188,6 +190,15 @@ export function buildSteps(f: TodayFacts, now: Date): NextStep[] {
   }
 
   /* ---------- Ads ---------- */
+  for (const a of f.ads.reviewAlerts ?? []) {
+    out.push({
+      id: `ads:review-alert:${a.id}`, workspace: "Ads", priority: 1, minutes: 5, since: a.createdAt,
+      title: `${a.kind === "rating_drop" ? "Star rating down" : "New 1- or 2-star rating"} on ${shortName(a.title, a.asin)}`,
+      why: `${a.detail} Read the newest reviews on Amazon and check the listing, stock and returns.`,
+      cta: { label: "Open Reviews", href: `/ads/dashboard?asin=${a.asin}` },
+      fingerprint: a.id,
+    });
+  }
   const last = f.ads.lastBulkImport;
   const titleOf = (asin: string) => f.ads.products.find((p) => p.asin === asin)?.title ?? f.ads.launches.find((l) => l.asin === asin)?.title ?? null;
   const launchedSince = f.ads.launches.filter((l) => l.startDate <= today && (!last || l.startDate > dayOf(last)));
@@ -405,6 +416,8 @@ async function adsFacts(): Promise<TodayFacts["ads"]> {
     d.from("ads_proposals").select("asin, rule, created_at").eq("status", "open"),
   ]);
   const titles = new Map((must(prods, "ads products") as { asin: string; title: string | null }[]).map((p) => [p.asin, p.title]));
+  // Before the review tracker's migration there's no table: no alerts.
+  const alerts = await d.from("review_alerts").select("id, asin, kind, detail, created_at").is("dismissed_at", null).then((r) => (r.error ? [] : (r.data ?? []) as { id: string; asin: string; kind: "rating_drop" | "low_rating"; detail: string; created_at: string }[]), () => []);
   const byAsin = new Map<string, boolean>();
   for (const c of must(camps, "campaigns") as CampaignRow[]) {
     if (c.archived || !c.asin) continue;
@@ -417,6 +430,7 @@ async function adsFacts(): Promise<TodayFacts["ads"]> {
       .map((l) => ({ asin: l.asin, title: titles.get(l.asin) ?? null, startDate: l.start_date, plan: l.plan ?? [] })),
     proposals: (must(props, "proposals") as { asin: string | null; rule: string; created_at: string }[])
       .map((p) => ({ asin: p.asin, title: p.asin ? titles.get(p.asin) ?? null : null, rule: p.rule, createdAt: p.created_at })),
+    reviewAlerts: alerts.map((a) => ({ id: a.id, asin: a.asin, title: titles.get(a.asin) ?? null, kind: a.kind, detail: a.detail, createdAt: a.created_at })),
   };
 }
 

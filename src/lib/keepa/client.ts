@@ -135,6 +135,7 @@ export function parseKeepaProduct(p: RawKeepaProduct, now = Date.now(), buyBoxFe
   };
   // Rating (×10) and review count come only with rating=1; the last valid point is today's.
   const last = (pts: [number, number][]) => [...pts].reverse().find(([, v]) => Number.isFinite(v) && v >= 0)?.[1] ?? null;
+  const ratingHistory = decodeSeries(csv[CSV.RATING]).filter(([, v]) => Number.isFinite(v) && v >= 0).map(([t, v]): [number, number] => [t, v / 10]);
   const ratingNow = last(decodeSeries(csv[CSV.RATING]));
   const reviewsNow = last(series.reviewCount);
   const firstMin = [p.listedSince, p.trackingSince].filter((t): t is number => t != null && t > 0);
@@ -172,6 +173,7 @@ export function parseKeepaProduct(p: RawKeepaProduct, now = Date.now(), buyBoxFe
     series,
     buyBoxSellers,
     ratingNow: ratingNow == null ? null : ratingNow / 10,
+    ratingHistory,
     reviewsNow,
     rankDrops90: p.stats?.salesRankDrops90 != null && p.stats.salesRankDrops90 >= 0 ? p.stats.salesRankDrops90 : null,
     leafCategory: p.categoryTree?.length && p.categoryTree.length > 1 ? { id: p.categoryTree.at(-1)!.catId ?? null, name: p.categoryTree.at(-1)!.name } : null,

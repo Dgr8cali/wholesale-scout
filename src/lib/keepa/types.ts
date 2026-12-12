@@ -81,6 +81,8 @@ export interface KeepaProduct {
   /** Star rating and review count today (fetched with rating=1 only; else null or absent). */
   ratingNow?: number | null;
   reviewsNow?: number | null;
+  /** Star rating history (stars, e.g. 4.5), fetched with rating=1 only. The ratings count's history is series.reviewCount. */
+  ratingHistory?: Point[];
   /** Keepa's own count of rank drops in 90 days (stats.salesRankDrops90). */
   rankDrops90?: number | null;
   /** The earlier of Amazon's listing date and Keepa's first tracking. */

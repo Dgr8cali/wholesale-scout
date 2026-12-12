@@ -34,6 +34,18 @@ The app waits at least a second between requests to Amazon. A long run carries o
 
 **Last run** shows when the job last ran, whether it ran daily or from Run now, and what it did.
 
+## Did the requests bring reviews?
+
+The **Reviews gained since requests started** tile counts the ratings your products gained since the first request was sent. Each product's own figures are on **Ads → Dashboard**, under **Reviews**:
+
+- the star rating and the ratings count today, with 90-day sparklines;
+- the last 8 weeks: requests sent that week, ratings gained and the star rating's change;
+- alerts when the star rating drops by 0.1 or more, or when a new 1- or 2-star rating comes in. They also show in **Next steps** on Today, and are emailed once email (Resend) is set up.
+
+Amazon doesn't say which buyer left which rating or review, so the requests and the ratings are a correlation, not a match.
+
+The figures come from Keepa once a day, after the 10:00 review-request run (from 10:30 UK time): one call for all your products, about 1–2 Keepa tokens each, with Keepa's history filled in back as far as it goes. Amazon's own SP-API doesn't give ratings. Keepa has the star rating and the ratings count but not how many of each star, so a new 1- or 2-star rating is worked out from the two. It's flagged only when the numbers leave no other way, so a low rating that barely moves the average can go unflagged.
+
 ## Needs reconnect
 
 If Amazon rejects the app's SP-API token, the job stops and the tab shows **Needs reconnect**. To fix it:

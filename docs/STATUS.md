@@ -600,6 +600,24 @@ calls share a token bucket of 1/s with burst 1 (≥1 s apart); `SpApiClient.requ
 accepts an empty 201 body. A rejected token (LWA refusal, 401, 403 naming the token) sets needs_reconnect and stops the job until
 Run now. Run now works only while the switch is on.
 
+## Review tracker (17 Dec 2026)
+
+Read-only. Migration 20261217000100: `product_reviews_daily` (ASIN, UK day, star rating to one decimal, ratings count, source
+keepa / keepa_history), `review_alerts` (rating_drop / low_rating, one per product, kind and day; emailed_at, dismissed_at),
+`review_tracker_state`. `src/lib/server/reviewTracker.ts`, called by the watchdog: once a UK day from 10:30, after the review-request
+run has finished (at the latest from 12:00), one batched Keepa lookup (`lookupByAsins`, `buyBox: false`, `rating: true`: about 1–2
+tokens a product) for every Ads product and any ASIN a review request went to. Today's figures are upserted; every earlier day
+Keepa's history covers (`KeepaProduct.ratingHistory`, csv 16, and `series.reviewCount`, csv 17) is filled in with days already
+stored kept (the backfill rides on the daily call). No tokens or another failure: the error is kept and it tries again an hour later.
+SP-API Catalog Items has no ratings, so Keepa is the source. Pure logic `src/lib/reviews/tracker.ts`: `historyDays` (step function a
+UK day), `detectAlerts` (rating down ≥ 0.1; `newLowRatings`: the stars added sum to at most (r₁+0.05)·n₁ − (r₀−0.05)·n₀, flagged when
+that can't reach 5·(k−1)+3), `weeklyReviews` (Monday weeks: review_requests sent that week by sent_at, ratings gained and rating change
+from the counts at the week's ends), `gainedSince`. UI: **Reviews** on each product in Ads → Dashboard (`ReviewsPanel`: rating, count,
+90-day sparklines, 8 weeks of requests vs ratings, alerts with dismiss, the correlation-not-match note); Settings → Review requests
+tile "Reviews gained since requests started"; Today's next steps carry each open alert (`ads:review-alert:<id>`). Email: one digest of
+unemailed alerts per run via `sendEmail` once Resend is set up. `GET /api/reviews/tracker?asin=` / without asin (Settings);
+`POST {action:"dismiss",id}`, `{action:"run"}` (takes today's snapshot now).
+
 ## Sourcing (7 Nov 2026; called Find suppliers until 8 Nov)
 
 Wholesale → **Sourcing** (`src/app/find-suppliers`, migration 20261107000100): type a product, choose Wholesalers or Manufacturers, and get suppliers with type, country, price and a link, each with the page's own words. Filters: type, country, has a price, hide retailers (on by default). `POST /api/supplier-searches` records the search and runs it in `after()`; the page polls `GET /api/supplier-searches/[id]`. A search still running after 10 minutes reads as failed. Results are JSON on `supplier_searches`.
@@ -648,6 +666,7 @@ The HTTP Basic `APP_PASSWORD` gate is gone. `src/proxy.ts` is the one gate on ev
 
 ## Known rough edges
 
+- **Review tracker**: Amazon's star rating is its own weighted average, not a plain one, and Keepa gives no per-star counts, so a new 1- or 2-star rating is inferred from the rating and count and flagged only when certain from the rounded figures; one that barely moves the average goes unflagged. Keepa's ratings count can lag Amazon's by a day or so, and Keepa noted Amazon stopped showing a separate review count in April 2025 (the count tracked is the ratings count).
 - **Review requests not yet run against Amazon** (written 13 Dec 2026 against mocked responses; the switch is off): unverified are the solicitation actions body (the action's name is read from `_links.actions[].name` or its href, and from `_embedded.actions`), whether the request answers 201 with an empty body, the wording Amazon uses when an order's request is no longer available (matched by /expired|no longer|not available|not eligible|outside/), whether getOrders returns `LatestDeliveryDate` for FBA orders, and whether getOrderItems is allowed without the PII role (it's best effort: ASIN stays empty if not).
 
 - **Profit, checked against live data (Dec 2026)**: payouts match Amazon's emails; service fees (subscription, storage, inbound, disposal, coupon) and debt recoveries come undated in v0 and are dated to the day read, so one posted near a settlement's boundary can land in the neighbouring settlement (the settlements check would show a pair of equal and opposite differences). Still unverified are whether the fee amounts in the events include the VAT Amazon charges a non-registered seller (read as included; the setting flips it), the marketplace name multi-channel orders carry (anything not "Amazon.co.uk" is "other"), whether MCF fees come as shipment events or service fees, whether events Amazon defers (DD+7) appear only once released and under which posted date (the 14-day re-read may miss a late one), which adjustment types appear (classified by name), and that payouts reconcile with the proceeds. Returned units are assumed unsellable (no FBA returns report is read). Ad spend counts on the ship date's orders (posted date), not the purchase date. Amounts in another currency are added as if GBP (a notice says so).

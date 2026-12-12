@@ -12,6 +12,7 @@ import { StatusChip } from "@/components/ui/status-chip";
 import { Switch } from "@/components/ui/switch";
 import { api, when } from "@/lib/ui/client";
 import type { ReviewOverview, RunResult } from "@/lib/server/reviewRequests";
+import type { ReviewsSince } from "@/lib/server/reviewTracker";
 
 const LABEL: Record<string, string> = { orders: "orders listed", added: "new", sent: "sent", not_eligible: "not yet eligible", expired: "expired", error: "errors", pending: "not checked" };
 const resultText = (r: RunResult | null) => (r ? Object.entries(r).filter(([, n]) => n).map(([k, n]) => `${n} ${LABEL[k] ?? k}`).join(", ") || "nothing to check" : "—");
@@ -21,8 +22,9 @@ export function ReviewRequestsTab() {
   const [o, setO] = useState<ReviewOverview | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
+  const [since, setSince] = useState<ReviewsSince | null>(null);
   const load = useCallback(() => api<ReviewOverview>("/api/reviews").then(setO).catch((e: Error) => setError(e.message)), []);
-  useEffect(() => { load(); }, [load]);
+  useEffect(() => { load(); api<ReviewsSince>("/api/reviews/tracker").then(setSince).catch(() => setSince(null)); }, [load]);
   if (error) return <ErrorState title="Couldn't load review requests" message={error} />;
   if (!o) return <Skeleton className="h-60 rounded-lg" />;
 
@@ -72,6 +74,16 @@ export function ReviewRequestsTab() {
         <Kpi label="Waiting for their window" value={o.waiting} hint="Checked again daily" />
         <Kpi label="Expired" value={o.expired} hint="Window closed or Amazon declined" />
         <Kpi label="Errors" value={o.errors} hint="Tried again on the next run" />
+      </div>
+
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+        <Kpi
+          label="Reviews gained since requests started"
+          value={since?.gained == null ? "—" : `${since.gained > 0 ? "+" : ""}${since.gained}`}
+          hint={since?.from
+            ? <>Ratings across your products since the first request ({new Date(`${since.from}T12:00:00Z`).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" })}), from Keepa daily. Amazon doesn&apos;t say which buyer left which review: a correlation, not a match.</>
+            : "Shows once the first request has been sent."}
+        />
       </div>
 
       <section className="panel space-y-2 p-4 text-sm sm:p-5">

@@ -26,6 +26,7 @@ import type { Ratios, TermStatus, Totals } from "@/lib/ads/metrics";
 import { api } from "@/lib/ui/client";
 import { cn } from "@/lib/utils";
 import { KeywordBankPanel } from "@/components/ads/KeywordBank";
+import { ReviewsPanel } from "@/components/ads/ReviewsPanel";
 import { TextButton } from "@/components/ui/text-button";
 import { ChipToggle } from "@/components/ui/chip-toggle";
 import { ListButton } from "@/components/ui/list-button";
@@ -174,6 +175,7 @@ function Dashboard({ d, load }: { d: Dash; load: () => void }) {
           <AsinTile a={a} campaigns={d.campaigns.filter((c) => c.asin === a.asin)} onSaved={load} />
           {a.insights && <ListingHealth h={a.insights.health} />}
           <ExplainPanel asin={a.asin} />
+          <ReviewsPanel asin={a.asin} />
           <KeywordBankPanel asin={a.asin} />
           <CampaignTable rows={d.campaigns.filter((c) => c.asin === a.asin)} onSaved={load} />
           <KeywordTable rows={d.keywords.filter((k) => k.asin === a.asin)} />

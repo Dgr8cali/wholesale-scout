@@ -9,6 +9,7 @@ import { advanceAdsPulls } from "@/lib/server/adsApiPulls";
 import { advanceReviewRequests } from "@/lib/server/reviewRequests";
 import { advanceAutoApply } from "@/lib/server/adsAuto";
 import { advanceProfit } from "@/lib/server/profit";
+import { advanceReviewTracker } from "@/lib/server/reviewTracker";
 
 /**
  * Restart processing chains that have died (Supabase pg_cron calls this every minute; see
@@ -31,5 +32,7 @@ export const GET = handle(async (req: NextRequest) => {
   const autoApply = await advanceAutoApply().catch((e: Error) => ({ error: e.message.slice(0, 200) }));
   // Profit: SP-API Finances, read-only: the 180-day backfill a window a tick, then the last 14 days again from 06:50 UK.
   const profit = await advanceProfit().catch((e: Error) => ({ error: e.message.slice(0, 200) }));
-  return Response.json({ restarted: stalled, hunts, sync, ads, reviews, autoApply, profit });
+  // Review tracker: once a day after the review-request run (from 10:30 UK), one batched Keepa call for ratings.
+  const reviewTracker = await advanceReviewTracker().catch((e: Error) => ({ error: e.message.slice(0, 200) }));
+  return Response.json({ restarted: stalled, hunts, sync, ads, reviews, autoApply, profit, reviewTracker });
 });
