@@ -3,6 +3,7 @@
 import { FileUpIcon } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { toast } from "sonner";
+import { DaypartEngine } from "@/components/ads/Dayparting";
 import { ErrorState } from "@/components/States";
 import { DataTable, type DataColumn } from "@/components/ui/data-table";
 import { FileDrop } from "@/components/ui/file-drop";
@@ -29,6 +30,16 @@ const COLS: DataColumn<HourlyImport>[] = [
 ];
 
 export default function DaypartingPage() {
+  return (
+    <div className="space-y-8">
+      <PageHeader title="Dayparting" subtitle="Lower bids in the hours that waste money (and, optionally, raise them in the hours that sell), from hourly data per campaign. UK time. WS moves the bids itself and puts the base bid back at each window's end." />
+      <DaypartEngine />
+      <HourlyData />
+    </div>
+  );
+}
+
+function HourlyData() {
   const [s, setS] = useState<HourlyStatus | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -54,7 +65,6 @@ export default function DaypartingPage() {
   const c = s?.coverage;
   return (
     <div className="space-y-6">
-      <PageHeader title="Dayparting" subtitle="Hourly Sponsored Products data per campaign, from Amazon's scheduled hourly report. UK time." />
       {err && <ErrorState message={err} onRetry={load} />}
       {!s && !err && <TableSkeleton rows={4} />}
       {s && c && (

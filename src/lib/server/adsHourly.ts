@@ -53,6 +53,8 @@ export async function storeHourly(p: ParsedHourly, meta: { source: HourlyImport[
     if (r.error) console.error(`[hourly] removing restated hours failed: ${r.error.message}`);
   }
   console.log(`[hourly] ${meta.source}: ${p.rows.length} rows, ${p.campaigns} campaigns, ${p.dateFrom}…${p.dateTo}`);
+  // New hours: the proposed dayparting schedules follow (a failure there never fails the import).
+  await import("./daypart").then((m) => m.refreshSchedules()).catch((e: Error) => console.error(`[hourly] dayparting schedules: ${e.message}`));
   return { importId, rows: p.rows.length, campaigns: p.campaigns, dateFrom: p.dateFrom, dateTo: p.dateTo, warnings: p.warnings };
 }
 

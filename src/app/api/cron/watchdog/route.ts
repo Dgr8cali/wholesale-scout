@@ -14,6 +14,7 @@ import { advanceKeywordFinder } from "@/lib/server/keywordFinder";
 import { advanceNotify } from "@/lib/server/notify";
 import { advanceListingWatch } from "@/lib/server/listingWatch";
 import { advanceListingGuard } from "@/lib/server/listingGuard";
+import { advanceDayparting } from "@/lib/server/daypart";
 
 /**
  * Restart processing chains that have died (Supabase pg_cron calls this every minute; see
@@ -26,6 +27,9 @@ export const GET = handle(async (req: NextRequest) => {
   // Niche Hunt jobs run the same way: a dead chain (or one waiting for Keepa tokens) carries on.
   const hunts = await stalledHunts().catch(() => []);
   for (const id of hunts) scheduleCall(req.nextUrl.origin, `/api/pl/hunt/${id}/process`);
+  // Dayparting first (a moved bid must go back on time): restores due, the daily schedule refresh and bid watch,
+  // the hourly windows (only in Apply mode, kill switch on, product switched on), the 17:50 summary.
+  const dayparting = await advanceDayparting().catch((e: Error) => ({ error: e.message.slice(0, 200) }));
   // The nightly Amazon sync for the tracker moves one step a minute (it does nothing until due).
   const sync = await advanceSync().catch((e: Error) => ({ error: e.message }));
   // Amazon Ads: the daily pull (from 06:30 UK) and the pending reports, one tick a minute (nothing when not connected).
@@ -46,5 +50,5 @@ export const GET = handle(async (req: NextRequest) => {
   const listingGuard = await advanceListingGuard().catch((e: Error) => ({ error: e.message.slice(0, 200) }));
   // Email notifications: failed sends retried (at most 3 times), and the daily digest at 18:00 UK when it's switched on.
   const notify = await advanceNotify().catch((e: Error) => ({ error: e.message.slice(0, 200) }));
-  return Response.json({ restarted: stalled, hunts, sync, ads, reviews, autoApply, profit, reviewTracker, keywordFinder, listingWatch, listingGuard, notify });
+  return Response.json({ restarted: stalled, hunts, sync, ads, reviews, autoApply, profit, reviewTracker, keywordFinder, listingWatch, listingGuard, dayparting, notify });
 });

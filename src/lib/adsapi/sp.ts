@@ -145,6 +145,26 @@ export async function spDelete(ctx: SpContext, entity: SpEntity, ids: string[]):
   return out;
 }
 
+/**
+ * The enabled keywords or targets of these campaigns, as Amazon has them now (list with campaignIdFilter and
+ * stateFilter ENABLED, every page): dayparting's reads. Read-only.
+ */
+export async function spListByCampaigns(ctx: SpContext, entity: "keywords" | "targets", campaignIds: string[]): Promise<Map<string, Record<string, unknown>>> {
+  const s = SP[entity];
+  const out = new Map<string, Record<string, unknown>>();
+  for (const part of chunk([...new Set(campaignIds)])) {
+    let nextToken: string | undefined;
+    for (let page = 0; page < 50; page++) {
+      const r = await call(ctx, "POST", `${s.path}/list`, s.media, { campaignIdFilter: { include: part }, stateFilter: { include: ["ENABLED"] }, maxResults: CHUNK, ...(nextToken ? { nextToken } : {}) });
+      const j = (r.json ?? {}) as Record<string, unknown>;
+      for (const x of (j[s.key] ?? []) as Record<string, unknown>[]) out.set(String(x[s.id]), x);
+      nextToken = (j.nextToken as string | undefined) || undefined;
+      if (!nextToken) break;
+    }
+  }
+  return out;
+}
+
 /** The live entities by ID, as Amazon has them now (the list endpoints, 100 IDs a call, every page). */
 export async function spList(ctx: SpContext, entity: SpEntity, ids: string[]): Promise<Map<string, Record<string, unknown>>> {
   const s = SP[entity];

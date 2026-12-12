@@ -38,8 +38,10 @@ export function amazon(over: { token?: () => Response; write?: Handler; list?: H
       const r = over.list?.(call, n);
       if (r) return r;
       const kind = list[1] as "keywords" | "campaigns" | "targets";
-      const ids = (Object.values(call.body ?? {})[0] as { include: string[] }).include;
       const key = kind === "targets" ? "targetingClauses" : kind;
+      const byCampaign = (call.body?.campaignIdFilter as { include: string[] } | undefined)?.include;
+      if (byCampaign) return json({ [key]: [...account[kind].values()].filter((x) => byCampaign.includes(String(x.campaignId)) && x.state === "ENABLED") });
+      const ids = (Object.values(call.body ?? {})[0] as { include: string[] }).include;
       return json({ [key]: ids.map((id) => account[kind].get(id)).filter(Boolean) });
     }
     const r = over.write?.(call, n);

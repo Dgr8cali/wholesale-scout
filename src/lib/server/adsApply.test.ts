@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { encryptToken } from "../adsapi/crypto";
 import { forgetAccessTokens } from "../adsapi/client";
 import { amazon, json } from "../../test/adsAmazonMock";
-import { applyProposals, applySettings, saveApplySettings, undoChange } from "./adsApply";
+import { applyProposals, applySettings, baseBids, saveApplySettings, undoChange } from "./adsApply";
 import { __setDbForTests } from "./db";
 import { FakeDb } from "./fakeDb";
 
@@ -205,6 +205,30 @@ describe("a run", () => {
     expect(run.results[0].status).toBe("applied");
     expect(a.writes().filter((c) => c.path === "/sp/keywords")).toHaveLength(1);
     expect(prop("p-harvest").status).toBe("applied");
+  });
+});
+
+describe("dayparting", () => {
+  const moved = () => [{ entity_type: "keywords", entity_id: "K1", campaign_id: "C1", asin: ASIN, base_bid: 0.5, applied_bid: 0.35, pct: -30, window_start: new Date().toISOString(), window_end: new Date(Date.now() + 3_600_000).toISOString(), applied_at: new Date().toISOString(), restore_attempts: 0, last_error: null, alerted_at: null }];
+  it("a proposal on a bid dayparting has moved waits (nothing sent)", async () => {
+    db.tables.ads_daypart_active = moved();
+    const a = amazon();
+    const run = await applyProposals(["p-bid"], { f: a.f, sleep: noSleep });
+    expect(run.results[0]).toMatchObject({ status: "blocked", message: expect.stringMatching(/Dayparting has keywords K1 at £0\.35 \(base £0\.50\)/) });
+    expect(a.writes()).toHaveLength(0);
+  });
+  it("the checks see the base bid where Amazon has dayparting's bid, and a hand change as it is", () => {
+    const m = new Map([["keywords:K1", { base: 0.5, applied: 0.35 }], ["keywords:K2", { base: 0.4, applied: 0.28 }]]);
+    const live = { keywords: new Map([["K1", { bid: 0.35, state: "ENABLED" }], ["K2", { bid: 0.6, state: "ENABLED" }]]), targets: new Map(), campaigns: new Map() };
+    const out = baseBids(live as never, m) as unknown as typeof live;
+    expect(out.keywords.get("K1")!.bid).toBe(0.5);
+    expect(out.keywords.get("K2")!.bid).toBe(0.6);
+  });
+  it("a dayparting restore can't be undone", async () => {
+    db.tables.ads_change_log = [{ id: "r1", rule: "dayparting_restore", entity_type: "keywords", entity_id: "K1", field: "bid", old_value: "0.35", new_value: "0.50", api_status: "applied", source: "dayparting", applied_at: new Date().toISOString() }];
+    const a = amazon();
+    expect((await undoChange("r1", { f: a.f, sleep: noSleep })).status).toBe("blocked");
+    expect(a.calls).toHaveLength(0);
   });
 });
 

@@ -1,7 +1,7 @@
 # Wholesale Scout: status
 
 Read this first in a new session. Keep it current: every commit that changes a feature updates
-it (what's built, the backlog, the rough edges). Last updated: 24 Dec 2026 (dayparting, data side: hourly campaign data from Amazon's scheduled report, by email or upload).
+it (what's built, the backlog, the rough edges). Last updated: 25 Dec 2026 (dayparting engine: heatmap, the Dayparting rule, WS's hourly job moving and always restoring bids; everything off).
 
 Wholesale Scout is a single-user Amazon UK seller's workbench: Next.js 16 (App Router, `proxy.ts`
 sign-in gate: passkeys, email links, extension tokens), self-hosted Supabase (Postgres, RLS on, service-role access from the server only),
@@ -677,9 +677,38 @@ Resend), `ALERT_EMAIL_TO`; a test email from Settings → Notifications reached 
 the server: Netcup blocks outbound mail ports (from the host, `mail.dgr8cali.co.uk` timed out on 465 and 587 on 20 Dec), and Resend
 sends over HTTPS. The SMTP path stays in the code and would be preferred again if `SMTP_HOST/USER/PASS` were set.
 
+## Dayparting engine (25 Dec 2026)
+
+Part B of the dayparting step. WS's own job moves the bids (the watchdog, every minute); no Amazon schedule rules (they only raise
+bids and take up to 24 hours). Everything starts off: Propose mode (`daypartApply` 0), and the per-product **Dayparting** switch
+(`ads_products.daypart`, default false) is off for every product. Migration 20261225000100: `ads_products.daypart`; change-log source
+'dayparting'; `ads_daypart_schedules` (per campaign: hours [{hour, pct, reason}], per-hour stats, data range, target ACoS, enough_data,
+note, saving30 / extra_spend30 / sales_at_risk30), `ads_daypart_active` (each moved bid: base, applied, pct, window, restore attempts,
+last error, alerted_at), `ads_daypart_watch` (last bid seen per entity), `ads_daypart_campaigns` (first watched, last change made
+outside WS), `ads_daypart_state` (last apply hour, daily refresh/watch/summary, off reason, a 5-minute lease).
+`src/lib/ads/daypart.ts` (pure): settings (cut 30%, max 50; raise 0, max 20; lookback 14/30/60; min clicks 10; ACoS factor 1.5;
+max orders 1), `heatmap` (weekday × hour, spend/orders/ACoS/CVR, thin cells under 5 clicks, under-14-days warning),
+`proposeSchedule` (under 14 days or 50 clicks: nothing; more than 16 poor hours: nothing), `windowsOf`/`windowAt`, `daypartBid`
+(from the base, floor/ceiling), `restoreDecision` (Amazon still has dayparting's bid → put base back; another bid → keep it as the new
+base; base already there; entity gone). `src/lib/server/daypart.ts`, `advanceDayparting` each minute: (1) **restore first**: every
+moved bid whose window ended (also missed windows), or whose product switch / Apply mode / kill switch is off; a bid that can't be put
+back stays in `ads_daypart_active`, is retried every minute and emailed at once as `system` with `urgent` (skips the digest), again
+hourly; (2) the app's own bid copy is kept at the base (`keepLocalBase`); (3) daily: schedules refreshed (also after each hourly
+import) and, from 06:00, a read-only bid read of every scheduled campaign: a change WS didn't make blocks the campaign for 7 days, new
+campaigns are watched 7 days first; (4) once a UK hour, in Apply mode with the kill switch and the product switch on: the window's
+enabled keyword/target bids are read, checked for outside changes, moved from the base (an entity already moved is skipped: never
+compounds), the active rows written **before** the PUT, logged as rule `dayparting`; 3 API errors → Propose + System email; (5) 17:50
+UK: one `dayparting` notification (the digest line) with cuts, raises, restores, kept hand changes and the estimated saving.
+Elsewhere: `applyProposals` blocks a proposal on a moved bid and reads live bids through `baseBids` (the base, not the temporary
+bid); `coolingSet` ignores source 'dayparting'; undo of a `dayparting_restore` row is refused. Routes `GET/POST /api/ads/dayparting`
+(overview; settings, product switch, recompute, revert) and `GET /api/ads/dayparting/heatmap`. Page **Ads → Dayparting**: mode and
+settings, **Revert all dayparting now** (puts everything back and sets Propose), product switches, schedules with status (Proposed /
+Ready / Applying / watching / changed outside WS), heatmap, bids moved now, recent changes; hourly data below. Help: "Dayparting".
+Notification kind "Dayparting". Not live: no product switch is on and the mode is Propose; the hourly report email isn't set up yet.
+
 ## Dayparting, data side (24 Dec 2026)
 
-Hourly Sponsored Products data per campaign, the base for dayparting (the engine, heatmap and rule are not built yet: see Backlog).
+Hourly Sponsored Products data per campaign, the base for dayparting (the engine: see Dayparting engine).
 Source chosen after comparing three (Part A of the dayparting step): Amazon's **scheduled hourly campaign report** from the Ads console (Campaign
 template with Hour; Date, Hour, Campaign ID, Campaign name, Impressions, Clicks, Total cost, Purchases, Sales; Last 7 days; Daily),
 emailed as a link to a CSV in Amazon's report bucket (signed, 48 hours). Not chosen: **Marketing Stream** (needs an AWS account,
@@ -797,7 +826,7 @@ The HTTP Basic `APP_PASSWORD` gate is gone. `src/proxy.ts` is the one gate on ev
 
 ## Backlog (priority order)
 
-1. **Ads: dayparting engine** (dayparting step, Part B; the hourly data is in: see Dayparting, data side): heatmap per product and campaign, the Dayparting rule in Propose mode with the 30-day saving, applying (WS's hourly job with base bids kept apart, or Amazon's schedule bid rules, which only raise bids), Revert all, per-product switch (off), digest line, the other-tool guard.
+1. **Ads: dayparting live** (the engine is built, all off): set up Resend receiving + the webhook + `RESEND_INBOUND_SECRET` and add the app's address to the Amazon hourly report; after 14+ days of data review the proposed schedules, then switch on one product and Apply.
 2. **Ads: Phase 3, the Ads API connector**, continued (connection, profile choice and automatic read-only report pulls are built; see Settings → Amazon Ads): pull entities (campaign settings), hourly data for budget timing, impression share, keyword-level days.
 3. **Ads: competitor research** (keyword research is built: Ads → Keywords; next: feed its new opportunities to the launcher and the rules, and watch the top clicked ASINs over time).
 4. **Stock: TikTok/eBay sales recording in use** (record real sales so demand, cover and reorder points mean something; a faster entry path or imports from TikTok Shop/eBay order exports).

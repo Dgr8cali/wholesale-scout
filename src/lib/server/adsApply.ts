@@ -8,7 +8,7 @@ import "server-only";
 import { describeChange, type BulkChange } from "../ads/bulk";
 import { restoresFor } from "../ads/snapshot";
 import {
-  apiPlacement, buildItems, canon, DEFAULT_LIMITS, liveFromApi, liveValue, planApply, sameValue, undoPlan,
+  apiPlacement, buildItems, canon, DEFAULT_LIMITS, entityKeyOf, liveFromApi, liveValue, planApply, sameValue, undoPlan,
   type ApiItem, type ApplyLimits, type ApplyProposal, type FieldChange, type LiveState, type LogRow, type PlanGuards, type PlanStatus,
 } from "../ads/apply";
 import { isTokenRejected } from "../adsapi/client";
@@ -154,6 +154,28 @@ const describe = (f: FieldChange) => {
   return `${what}: ${field} ${fmt(f.oldValue)} → ${fmt(f.newValue)}`;
 };
 
+/** Bids dayparting has moved now ("keywords:<id>"): their base, what it set, and when it goes back. */
+export async function movedByDayparting(): Promise<Map<string, { base: number; applied: number; end: string }>> {
+  const r = await db().from("ads_daypart_active").select("entity_type, entity_id, base_bid, applied_bid, window_end");
+  if (r.error) return new Map(); // before the migration
+  return new Map(((r.data ?? []) as { entity_type: string; entity_id: string; base_bid: number; applied_bid: number; window_end: string }[])
+    .map((a) => [`${a.entity_type}:${a.entity_id}`, { base: Number(a.base_bid), applied: Number(a.applied_bid), end: a.window_end }]));
+}
+
+/**
+ * Live bids as the base: where Amazon has dayparting's temporary bid, the stale and changed-elsewhere checks see the
+ * base bid it will go back to, never the temporary one.
+ */
+export function baseBids(live: LiveState, moved: Map<string, { base: number; applied: number }>): LiveState {
+  for (const kind of ["keywords", "targets"] as const) {
+    for (const [id, v] of live[kind]) {
+      const m = moved.get(`${kind}:${id}`);
+      if (m && v.bid != null && Math.abs(v.bid - m.applied) < 0.005) live[kind].set(id, { ...v, bid: m.base });
+    }
+  }
+  return live;
+}
+
 /** Read what Amazon has now for every entity the proposals touch (and the products' campaigns, for their caps). */
 async function readLive(ctx: SpContext, changes: BulkChange[], extraCampaigns: string[]): Promise<LiveState> {
   const kw = new Set<string>(), tg = new Set<string>(), cp = new Set<string>(extraCampaigns);
@@ -203,6 +225,15 @@ export async function applyProposals(ids: string[], opts: Opts = {}): Promise<Ap
     results.push({ proposalId: p.id, asin: p.asin, rule: p.rule, status: "blocked", message: `This proposal is ${p.status}, not open or approved`, items: [] });
     return false;
   });
+  // A bid dayparting has moved right now waits: its window's end puts the base back first (and a hand change is kept).
+  const moved = await movedByDayparting();
+  for (const p of [...usable]) {
+    const hit = (p.changes ?? []).map((c) => entityKeyOf(c)).find((k) => k && moved.has(k));
+    if (!hit) continue;
+    const m = moved.get(hit)!;
+    results.push({ proposalId: p.id, asin: p.asin, rule: p.rule, status: "blocked", message: `Dayparting has ${hit.replace(":", " ")} at £${m.applied.toFixed(2)} (base £${m.base.toFixed(2)}) until ${new Date(m.end).toLocaleTimeString("en-GB", { timeZone: "Europe/London", hour: "2-digit", minute: "2-digit" })}: apply after it's put back`, items: [] });
+    usable.splice(usable.indexOf(p), 1);
+  }
   if (!usable.length) return { runId: null, enabled: true, results, emailed: false };
 
   let ctx: SpContext;
@@ -226,7 +257,7 @@ export async function applyProposals(ids: string[], opts: Opts = {}): Promise<Ap
   let live: LiveState;
   const imported = await entityState();
   try {
-    live = await readLive(ctx, usable.flatMap((p) => p.changes), needCap.flatMap((a) => campaignsByAsin.get(a) ?? []));
+    live = baseBids(await readLive(ctx, usable.flatMap((p) => p.changes), needCap.flatMap((a) => campaignsByAsin.get(a) ?? [])), moved);
   } catch (e) {
     if (isTokenRejected(e)) await markNeedsReconnect((e as Error).message);
     const msg = isTokenRejected(e) ? TOKEN_MSG : `Couldn't read the live values from Amazon: ${(e as Error).message}`;
@@ -422,6 +453,7 @@ export async function undoChange(id: string, opts: Opts = {}): Promise<{ status:
   const d = db();
   const row = must(await d.from("ads_change_log").select("*").eq("id", id).maybeSingle(), "change") as ChangeLogRow | null;
   if (!row) throw new Error("No such change");
+  if (row.rule === "dayparting_restore") return { status: "blocked", message: "A dayparting restore puts the base bid back and can't be undone: change the bid in Amazon Ads, or let dayparting's next window run", row: null };
   if (!(await applySettings()).enabled) return { status: "blocked", message: "Applying is switched off (Rules → Ad settings → Apply): turn it on to undo", row: null };
   let ctx: SpContext;
   try {

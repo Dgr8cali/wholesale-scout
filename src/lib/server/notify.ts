@@ -9,7 +9,7 @@ import { ukDate, ukMinutes } from "../adsapi/reports";
 import { db, must } from "./db";
 import { appUrl, emailConfigured, escapeHtml, mailerKind, scrub, sendEmail, withPrefix } from "./email";
 
-export const KINDS = ["auto_run", "apply_results", "review_alerts", "system", "watchlist", "hijacker", "listing"] as const;
+export const KINDS = ["auto_run", "apply_results", "review_alerts", "system", "watchlist", "hijacker", "listing", "dayparting"] as const;
 export type NotifyKind = (typeof KINDS)[number];
 export const KIND_LABEL: Record<NotifyKind, { label: string; about: string; planned?: boolean }> = {
   auto_run: { label: "Auto-run summary", about: "What a scheduled Ads auto-apply run changed, skipped or stopped on." },
@@ -19,6 +19,7 @@ export const KIND_LABEL: Record<NotifyKind, { label: string; about: string; plan
   watchlist: { label: "Watchlist alerts", about: "Shortlist → Watching: price, rank and offer changes." },
   hijacker: { label: "Hijacker / Buy Box", about: "Another seller on your own-brand listing, the Buy Box lost or back, a competitor undercutting a wholesale price, no Buy Box at all. At most one email per product and alert type every 6 hours." },
   listing: { label: "Listing alerts", about: "The Listing guard: errors Amazon reports on a listing, a listing suppressed or not buyable, its status changing, its price missing, and changes to its title, brand, main image, bullet points or category. At most one email per product and alert type every 6 hours." },
+  dayparting: { label: "Dayparting", about: "Once a day (17:50 UK, so it joins the 18:00 digest): the bids dayparting cut, raised and put back in the last 24 hours, and the estimated saving. A bid it can't put back is emailed straight away as a System problem." },
 };
 
 export const DIGEST_AT = 18 * 60;
@@ -65,7 +66,7 @@ async function log(row: Record<string, unknown>): Promise<string | null> {
  * Send (or queue for the digest) one notification of a kind. dedupeKey: the same key isn't sent
  * again within dedupeHours (system problems repeat on every tick until fixed).
  */
-export async function notify(kind: NotifyKind, msg: Msg, opts: { dedupeKey?: string; dedupeHours?: number; now?: Date } = {}): Promise<NotifyResult> {
+export async function notify(kind: NotifyKind, msg: Msg, opts: { dedupeKey?: string; dedupeHours?: number; now?: Date; /** Send now even with the digest on (urgent: a bid dayparting can't put back). */ urgent?: boolean } = {}): Promise<NotifyResult> {
   const now = opts.now ?? new Date();
   try {
     if (!emailConfigured()) return { state: "not configured" };
@@ -77,7 +78,7 @@ export async function notify(kind: NotifyKind, msg: Msg, opts: { dedupeKey?: str
       if (!dup.error && (dup.data ?? []).length) return { state: "duplicate" };
     }
     const base = { kind, subject: withPrefix(msg.subject), text_body: msg.text, html_body: msg.html, dedupe_key: opts.dedupeKey ?? null, created_at: iso(now) };
-    if (s.digest && !s.instant[kind]) { await log({ ...base, status: "digest" }); return { state: "queued" }; }
+    if (s.digest && !s.instant[kind] && !opts.urgent) { await log({ ...base, status: "digest" }); return { state: "queued" }; }
     const r = await sendEmail(msg);
     await log(r.sent
       ? { ...base, status: "sent", attempts: 1, sent_at: iso(now) }

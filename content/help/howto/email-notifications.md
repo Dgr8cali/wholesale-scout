@@ -16,9 +16,10 @@ Each kind has its own switch in **Settings → Notifications**. All are on until
 | **Auto-run summary** | After each scheduled Ads auto-apply run: what changed, what was skipped, and why it stopped if it did. |
 | **Apply results** | After **Apply now** or an undo sends changes to Amazon Ads. |
 | **Review alerts** | A star rating down 0.1 or more, or a new 1- or 2-star rating. |
-| **System problems** | Amazon rejecting the Ads or Seller Central token, an Ads report or the daily pull failing, the profit pull failing, auto-apply switching itself off. Each problem is emailed at most once a day while it lasts. |
+| **System problems** | Amazon rejecting the Ads or Seller Central token, an Ads report or the daily pull failing, the profit pull failing, auto-apply or dayparting switching itself off. Each problem is emailed at most once a day while it lasts. A bid dayparting can't put back is emailed at once, even with the digest on, and again every hour until it's fixed. |
 | **Watchlist alerts** | Shortlist → Watching: a watched product now passes, or a supplier was found. |
 | **Hijacker / Buy Box** | Another seller on an own-brand listing (and when they've gone), the Buy Box lost for 2 checks in a row on own brand (and won back), a low or falling Buy Box share on wholesale, a competitor undercutting a wholesale price, no Buy Box at all. At most one email per product and alert type every 6 hours; see [Listing watch](/help/howto/listing-watch). |
+| **Dayparting** | One line a day (17:50 UK, so it lands in the 18:00 digest): the bids dayparting cut, raised and put back in the last 24 hours, and the estimated saving; see [Dayparting](/help/howto/dayparting). |
 | **Listing alerts** | From the daily Listing guard: a listing error, a suppressed or inactive listing, a status change, the title, brand, main image, bullets or category changed, or no price. At most one email per product and alert type every 6 hours; see [Listing guard](/help/howto/listing-guard). |
 
 ## Daily digest

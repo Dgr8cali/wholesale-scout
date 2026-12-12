@@ -86,9 +86,9 @@ async function dueProducts(now: Date): Promise<{ asin: string; title: string | n
     .sort((a, b) => a.asin.localeCompare(b.asin));
 }
 
-/** Everything WS changed at Amazon in the last N days (applies and undos): "keywords:<id>", … */
+/** Everything WS changed at Amazon in the last N days (applies and undos; not dayparting's temporary moves, which go back to the base): "keywords:<id>", … */
 export async function coolingSet(now: Date, days = COOLING_DAYS): Promise<Set<string>> {
-  const rows = must(await db().from("ads_change_log").select("entity_type, entity_id").eq("api_status", "applied").gte("applied_at", iso(new Date(now.getTime() - days * DAY))).in("entity_type", ["keywords", "targets", "campaigns"]), "recent changes") as { entity_type: string; entity_id: string | null }[];
+  const rows = must(await db().from("ads_change_log").select("entity_type, entity_id").eq("api_status", "applied").neq("source", "dayparting").gte("applied_at", iso(new Date(now.getTime() - days * DAY))).in("entity_type", ["keywords", "targets", "campaigns"]), "recent changes") as { entity_type: string; entity_id: string | null }[];
   return new Set(rows.filter((r) => r.entity_id).map((r) => `${r.entity_type}:${r.entity_id}`));
 }
 

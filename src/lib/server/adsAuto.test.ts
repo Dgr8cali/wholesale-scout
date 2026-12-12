@@ -256,13 +256,14 @@ describe("the clash guard", () => {
     expect(proposalOf(run, "p-bid")).toMatchObject({ status: "applied" });
   });
 
-  it("the cool-off set holds keywords, targets and campaigns WS applied (not failed rows)", async () => {
+  it("the cool-off set holds keywords, targets and campaigns WS applied (not failed rows, not dayparting's temporary moves)", async () => {
     const now = new Date();
     db.tables.ads_change_log = [
       { id: "a", applied_at: now.toISOString(), entity_type: "campaigns", entity_id: "C1", api_status: "applied" },
       { id: "b", applied_at: now.toISOString(), entity_type: "targets", entity_id: "T1", api_status: "applied" },
       { id: "c", applied_at: now.toISOString(), entity_type: "keywords", entity_id: "K9", api_status: "error" },
       { id: "d", applied_at: now.toISOString(), entity_type: "negativeKeywords", entity_id: "N1", api_status: "applied" },
+      { id: "e", applied_at: now.toISOString(), entity_type: "keywords", entity_id: "K7", api_status: "applied", source: "dayparting" },
     ];
     expect([...(await coolingSet(now))].sort()).toEqual(["campaigns:C1", "targets:T1"]);
   });
