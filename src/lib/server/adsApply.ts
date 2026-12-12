@@ -132,8 +132,8 @@ export interface ApplyRun { runId: string | null; enabled: boolean; results: Pro
 
 export interface ApplyOpts {
   f?: typeof fetch; sleep?: (ms: number) => Promise<void>;
-  /** "approved" (Apply now, the default) or "auto" (a scheduled run). */
-  source?: "approved" | "auto";
+  /** "approved" (Apply now, the default), "auto" (a scheduled run) or "mcp" (Claude through the MCP server: Apply now's checks). */
+  source?: "approved" | "auto" | "mcp";
   /** A run ID to log under (a scheduled run shares one across its products). */
   runId?: string;
   /** false: no email for this call (a scheduled run sends one summary). */
@@ -486,7 +486,7 @@ export async function undoChange(id: string, opts: Opts = {}): Promise<{ status:
   if (row.source === "launch") return { status: "blocked", message: "Part of a launch: archive the launch from Ads → Launch → Launches instead", row: null };
   if (!(await applySettings()).enabled) return { status: "blocked", message: "Applying is switched off (Rules → Ad settings → Apply): turn it on to undo", row: null };
   // A direct edit is undone through the edit path (ad groups, strategies, dayparting's base); a negative it added is deleted as usual.
-  if (row.source === "manual" && row.field !== "create") return (await import("./adsEdit")).undoManual(row, opts);
+  if ((row.source === "manual" || row.source === "mcp") && row.rule === "manual" && row.field !== "create") return (await import("./adsEdit")).undoManual(row, { ...opts, source: opts.source === "mcp" ? "mcp" : "manual" });
   let ctx: SpContext;
   try {
     const s = await adsSession(opts.f);
@@ -505,7 +505,7 @@ export async function undoChange(id: string, opts: Opts = {}): Promise<{ status:
       applied_at: new Date().toISOString(), run_id: null, proposal_id: row.proposal_id, product_asin: row.product_asin, rule: row.rule,
       entity_type: row.entity_type, entity_id: newId ?? row.entity_id, field: row.field,
       old_value: row.new_value, new_value: row.field === "create" ? "deleted" : row.old_value,
-      api_status: status, api_error: error?.slice(0, 1000) ?? null, source: row.source === "manual" ? "manual" : "approved", change: null, undo_of: row.id,
+      api_status: status, api_error: error?.slice(0, 1000) ?? null, source: opts.source === "mcp" ? "mcp" : row.source === "manual" ? "manual" : "approved", change: null, undo_of: row.id,
     }).select("*").single(), "log undo") as ChangeLogRow;
     if (status === "applied") must(await d.from("ads_change_log").update({ undone_by: ins.id }).eq("id", row.id), "mark undone");
     return ins;

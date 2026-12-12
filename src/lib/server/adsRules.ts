@@ -225,7 +225,8 @@ export async function refreshProposals(): Promise<{ notes: Partial<Record<RuleId
     if (!held) inserts.push({ rule: p.rule, entity_key: p.key, status: "open", ...fields(p) });
   }
   for (const c of chunks(inserts, 200)) if (c.length) must(await d.from("ads_proposals").insert(c), "add proposals");
-  const gone = existing.filter((e) => e.status === "open" && !seen.has(`${e.rule}|${e.entity_key}`)).map((e) => e.id);
+  // An open proposal the rules didn't raise (Claude's add_keyword_proposal, key "bank:…") stays until you decide it.
+  const gone = existing.filter((e) => e.status === "open" && !e.entity_key.startsWith("bank:") && !seen.has(`${e.rule}|${e.entity_key}`)).map((e) => e.id);
   for (const c of chunks(gone)) must(await d.from("ads_proposals").delete().in("id", c), "drop stale proposals");
   return { notes: result.notes };
 }

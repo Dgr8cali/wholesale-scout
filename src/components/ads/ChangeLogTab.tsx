@@ -69,7 +69,7 @@ export function ChangeLogTab() {
       cell: (r) => (
         <div className="min-w-0">
           <div className="font-medium">{r.undo_of ? "Undo: " : ""}{ENTITY[r.entity_type] ?? r.entity_type} {r.field === "create" ? "created" : fieldName(r.field)}</div>
-          <div className="text-meta text-muted-foreground">{r.product_asin && <span className="num">{r.product_asin}</span>} · {r.rule.replace(/_/g, " ")}{r.source === "auto" && " · auto"}{r.source === "launch" && " · launch"}{r.entity_id && <> · <span className="num">{r.entity_id}</span></>}</div>
+          <div className="text-meta text-muted-foreground">{r.product_asin && <span className="num">{r.product_asin}</span>} · {r.rule.replace(/_/g, " ")}{r.source === "auto" && " · auto"}{r.source === "launch" && " · launch"}{r.source === "mcp" && " · via Claude"}{r.entity_id && <> · <span className="num">{r.entity_id}</span></>}</div>
         </div>
       ),
     },

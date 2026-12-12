@@ -16,13 +16,18 @@ export function vercelRedirect(host: string | null, pathAndQuery: string): strin
 }
 
 /**
- * Open without signing in: the sign-in page and the calls it makes, and Resend's inbound-email webhook
- * (it checks its own Svix signature against RESEND_INBOUND_SECRET and answers 401 without it).
+ * Open without signing in: the sign-in page and the calls it makes, Resend's inbound-email webhook
+ * (it checks its own Svix signature against RESEND_INBOUND_SECRET and answers 401 without it), and the MCP endpoint
+ * with its OAuth metadata, registration, token and revocation endpoints (each checks its own credentials).
  */
 export const PUBLIC_PATHS = new Set([
   "/login", "/api/auth/state", "/api/auth/login/options", "/api/auth/login/verify",
   "/api/auth/email", "/api/auth/email/verify", "/api/auth/password", "/api/auth/logout",
   "/api/inbound/resend",
+  // The MCP server and its OAuth endpoints (step 6.11) check their own bearer tokens and PKCE; the consent page
+  // (/oauth/authorize) and its answer (/api/oauth/authorize) stay behind the sign-in.
+  "/mcp", "/.well-known/oauth-protected-resource", "/.well-known/oauth-protected-resource/mcp", "/.well-known/oauth-authorization-server",
+  "/api/oauth/register", "/api/oauth/token", "/api/oauth/revoke",
 ]);
 
 /** Who the request is, for the routes (whoOf): set here only, never taken from the client. */

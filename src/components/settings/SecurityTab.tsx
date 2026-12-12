@@ -20,12 +20,15 @@ interface Sec {
   tokens: { id: string; name: string; prefix: string; created_at: string; last_used_at: string | null; last_ip: string | null }[];
 }
 
+interface App { clientId: string; name: string; redirectHost: string; connectedAt: string; lastUsedAt: string | null; scopes: string[]; calls: number }
+
 const METHOD = { passkey: "passkey", email: "email link", password: "app password" } as const;
 const day = (iso: string) => new Date(iso).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
 
-/** Settings → Security: passkeys, the devices signed in, and the extension's API tokens. */
+/** Settings → Security: passkeys, the devices signed in, the extension's API tokens and the apps connected over MCP. */
 export function SecurityTab() {
   const [s, setS] = useState<Sec | null>(null);
+  const [apps, setApps] = useState<App[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [keyName, setKeyName] = useState("");
@@ -33,7 +36,10 @@ export function SecurityTab() {
   const [newToken, setNewToken] = useState<string | null>(null);
   const { confirm } = useDialogs();
   const router = useRouter();
-  const load = useCallback(() => api<Sec>("/api/auth/security").then(setS).catch((e: Error) => setError(e.message)), []);
+  const load = useCallback(() => Promise.all([
+    api<Sec>("/api/auth/security").then(setS),
+    api<{ apps: App[] }>("/api/mcp/apps").then((r) => setApps(r.apps)),
+  ]).catch((e: Error) => setError(e.message)), []);
   useEffect(() => { void load(); }, [load]);
 
   const act = async (what: string, fn: () => Promise<void>) => {
@@ -72,6 +78,10 @@ export function SecurityTab() {
   const revokeToken = async (id: string, name: string) => {
     if (!(await confirm({ title: `Revoke "${name}"?`, description: "The extension using it stops working at once; give it a new token to reconnect.", confirmLabel: "Revoke", destructive: true }))) return;
     await act(`token:${id}`, async () => { await api(`/api/auth/tokens/${id}`, { method: "DELETE" }); toast.success("Token revoked"); });
+  };
+  const revokeApp = async (id: string, name: string) => {
+    if (!(await confirm({ title: `Disconnect "${name}"?`, description: "Its tokens stop working at once. To use it again, add it again and approve it.", confirmLabel: "Revoke", destructive: true }))) return;
+    await act(`app:${id}`, async () => { await api(`/api/mcp/apps/${encodeURIComponent(id)}`, { method: "DELETE" }); toast.success("App disconnected"); });
   };
   const copy = async () => { await navigator.clipboard.writeText(newToken ?? ""); toast.success("Token copied"); };
 
@@ -153,6 +163,24 @@ export function SecurityTab() {
           </label>
           <Button variant="secondary" onClick={createToken} loading={busy === "token"}><PlugIcon />Create token</Button>
         </div>
+      </section>
+
+      <section className="panel space-y-4 p-4 sm:p-5">
+        <SectionTitle title={<>Connected apps</>}>Apps that use Wholesale Scout through its MCP server (https://ws.dgr8cali.co.uk/mcp), such as Claude&apos;s custom connector. Each was approved on the consent page; revoking one stops its tokens at once.</SectionTitle>
+        <ul className="divide-y divide-border rounded-lg border border-border">
+          {(apps ?? []).length === 0 && <li className="p-3 text-sm text-muted-foreground">No apps connected. Add Wholesale Scout as a custom connector in Claude to connect one.</li>}
+          {(apps ?? []).map((a) => (
+            <li key={a.clientId} className="flex flex-wrap items-center justify-between gap-2 p-3">
+              <div className="min-w-0">
+                <p className="text-sm font-medium">{a.name} {a.scopes.map((x) => <StatusChip key={x} tone={x === "ws.write" ? "warn" : "info"}>{x === "ws.write" ? "read and write" : "read"}</StatusChip>)}</p>
+                <p className="text-xs text-muted-foreground">
+                  Connected {day(a.connectedAt)} · last used {a.lastUsedAt ? when(a.lastUsedAt) : "never"} · {a.calls} tool calls in 30 days{a.redirectHost ? <> · <span className="num">{a.redirectHost}</span></> : null}
+                </p>
+              </div>
+              <Button variant="ghost" size="sm" onClick={() => revokeApp(a.clientId, a.name)} loading={busy === `app:${a.clientId}`}>Revoke</Button>
+            </li>
+          ))}
+        </ul>
       </section>
     </div>
   );

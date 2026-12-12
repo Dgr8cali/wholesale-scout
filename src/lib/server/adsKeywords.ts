@@ -112,15 +112,15 @@ export async function removeBankTerm(asin: string, norm: string) {
 const gbp = (v: number) => `£${v.toFixed(2)}`;
 const pct = (v: number) => `${(v * 100).toFixed(0)}%`;
 
-async function queue(p: { rule: "harvest" | "negative"; key: string; asin: string; campaign: { id: string; name: string; state: string | null; campaign_id: string | null } | null; label: string; current: string; proposed: string; reason: string; effect: string; changes: BulkChange[]; clicks: number; orders: number; destination?: HarvestDestination; grp?: string }) {
+async function queue(p: { rule: "harvest" | "negative"; key: string; asin: string; campaign: { id: string; name: string; state: string | null; campaign_id: string | null } | null; label: string; current: string; proposed: string; reason: string; effect: string; changes: BulkChange[]; clicks: number; orders: number; destination?: HarvestDestination; grp?: string; status?: "approved" | "open" }) {
   const d = db();
   const dup = must(await d.from("ads_proposals").select("id").eq("rule", p.rule).eq("entity_key", p.key).in("status", ["open", "approved", "exported"]), "existing") as unknown[];
   if (dup.length) return false;
   must(await d.from("ads_proposals").insert({
-    rule: p.rule, entity_key: p.key, status: "approved", asin: p.asin, campaign: p.campaign?.id ?? null, campaign_name: p.campaign?.name ?? null, campaign_state: p.campaign?.state ?? null,
+    rule: p.rule, entity_key: p.key, status: p.status ?? "approved", asin: p.asin, campaign: p.campaign?.id ?? null, campaign_name: p.campaign?.name ?? null, campaign_state: p.campaign?.state ?? null,
     entity: { type: "search term", label: p.label, campaignId: p.campaign?.campaign_id ?? null, adGroupId: null, keywordId: null, targetId: null, ...(p.destination ? { destination: p.destination } : {}) },
     current_value: p.current, proposed_value: p.proposed, reason: p.reason, confidence: "medium", effect: p.effect, changes: p.changes, grp: p.grp ?? "keyword bank",
-    clicks: p.clicks, orders: p.orders, decided_at: now(), updated_at: now(),
+    clicks: p.clicks, orders: p.orders, decided_at: p.status === "open" ? null : now(), updated_at: now(),
   }), "queue proposal");
   return true;
 }
@@ -168,7 +168,8 @@ export async function bankAction(asin: string, action: "exact" | "negative" | "t
 
 /** Where an exact keyword came from: the keyword bank (bid from the target and conversion) or the keyword finder (Amazon's suggested bid). */
 export interface ExactOpts {
-  origin: "bank" | "finder";
+  /** "mcp": Claude asked (add_keyword_proposal): an open proposal for you to approve, never an approved one. */
+  origin: "bank" | "finder" | "mcp";
   /** Amazon's suggested bid per term (normalised); a term without one gets the bank's bid. */
   bids?: Record<string, number | null>;
   /** Keep the bid inside these (the product's Apply floor and ceiling, else the account's). */
@@ -215,12 +216,15 @@ export async function queueExact(asin: string, texts: string[], opts: ExactOpts)
     const { bid, why } = exactBid(suggested, formula, opts.limits);
     const reason = opts.origin === "bank"
       ? `Added from the keyword bank. Bid ${formulaTxt}.`
+      : opts.origin === "mcp"
+      ? `Suggested by Claude (MCP). Bid ${gbp(bid)}: ${suggested != null ? "the bid asked for" : formulaTxt}${why ? `, ${why}` : ""}.`
       : `Added from the keyword finder. Bid ${gbp(bid)}: ${suggested != null ? `Amazon's suggested bid ${gbp(suggested)}` : `no suggested bid from Amazon, so ${formulaTxt}`}${why ? `, ${why}` : ""}.`;
     const ok = await queue({
       // The same key from the bank and the finder: a term is queued once, whichever page asked.
       rule: "harvest", key: `bank:exact:${a}:${t}`, asin: a, campaign: exact, destination: dest.to, label: t, current: "not targeted exact", proposed: `exact in ${exact.name} at ${gbp(bid)}`,
       reason, effect: "The term gets its own exact bid", changes: [{ kind: "create_keyword", campaignId: dest.to.campaignId, adGroupId: dest.adGroupId, text: t, matchType: "Exact", bid }],
-      clicks: st.clicks, orders: st.orders, grp: opts.origin === "bank" ? "keyword bank" : "keyword finder",
+      clicks: st.clicks, orders: st.orders, grp: opts.origin === "bank" ? "keyword bank" : opts.origin === "mcp" ? "Claude (MCP)" : "keyword finder",
+      status: opts.origin === "mcp" ? "open" : "approved",
     });
     if (ok) done++; else skipped.push(`"${t}" is already queued`);
   }

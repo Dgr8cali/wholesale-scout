@@ -3,7 +3,7 @@ import "server-only";
  * Direct edits from WS: one-off changes to keywords, targets, campaigns, ad groups and negatives, sent through the
  * same Ads API path as Apply now. Every rule is checked in src/lib/ads/edit.ts against Amazon's live values read
  * here; nothing goes while the kill switch is off. Each edit sent is logged in ads_change_log with source
- * 'manual' (so it has an undo, and the 7-day cool-off keeps auto-apply off that entity), and WS's own records follow.
+ * 'manual' ('mcp' when Claude sent it through the MCP server) (so it has an undo, and the 7-day cool-off keeps auto-apply off that entity), and WS's own records follow.
  *
  * Dayparting: a bid dayparting has moved now is edited as its base. The new base goes into the moved row, and
  * Amazon gets the window's bid from it (or the new base itself when the window's cut would go below the floor,
@@ -36,7 +36,11 @@ export interface EditResult extends PlannedEdit {
   daypart: { sent: number; until: string } | null;
 }
 export interface EditRun { enabled: boolean; sent: boolean; runId: string | null; results: EditResult[]; message: string | null; tokenRejected?: boolean }
-interface Opts { f?: typeof fetch; sleep?: (ms: number) => Promise<void>; undoOf?: ChangeLogRow }
+interface Opts {
+  f?: typeof fetch; sleep?: (ms: number) => Promise<void>; undoOf?: ChangeLogRow;
+  /** Who asked: "manual" (the UI, the default) or "mcp" (Claude through the MCP server). Logged as the source. */
+  source?: "manual" | "mcp";
+}
 
 const OFF = "Applying is switched off (Rules → Ad settings → Apply): nothing was sent";
 
@@ -146,7 +150,7 @@ async function run(inputs: EditInput[], confirm: Confirm, send: boolean, opts: O
         applied_at: now, run_id: runId, proposal_id: null, product_asin: p.asin, rule: "manual", entity_type: p.entity,
         entity_id: p.field === "create" ? o.id : p.id, field: p.field === "archive" ? "state" : p.field,
         old_value: p.oldValue, new_value: p.newValue, api_status: o.ok ? "applied" : "error", api_error: o.error?.slice(0, 1000) ?? null,
-        source: "manual", undo_of: opts.undoOf?.id ?? null,
+        source: opts.source ?? "manual", undo_of: opts.undoOf?.id ?? null,
         change: { label: p.label, campaignId: p.campaignId, adGroupId: p.adGroupId, ...(rb ? { daypart: { base: rb.base, sent: bids.get(p.index), until: rb.until } } : {}) },
       };
     });
@@ -294,7 +298,7 @@ export interface RecentEdit { id: string; applied_at: string; entity_type: strin
 
 /** A product's latest direct edits (the product page's Recent edits). */
 export async function recentEdits(asin: string, limit = 30): Promise<RecentEdit[]> {
-  const rows = must(await db().from("ads_change_log").select("id, applied_at, entity_type, entity_id, field, old_value, new_value, api_status, api_error, undo_of, undone_by, change").eq("source", "manual").eq("product_asin", asin).order("applied_at", { ascending: false }).limit(limit), "recent edits") as Omit<RecentEdit, "what">[];
+  const rows = must(await db().from("ads_change_log").select("id, applied_at, entity_type, entity_id, field, old_value, new_value, api_status, api_error, undo_of, undone_by, change").in("source", ["manual", "mcp"]).eq("rule", "manual").eq("product_asin", asin).order("applied_at", { ascending: false }).limit(limit), "recent edits") as Omit<RecentEdit, "what">[];
   return rows.map((r) => {
     const label = String((r.change as { label?: string } | null)?.label ?? r.entity_id ?? "");
     const field = (r.field === "state" && r.new_value === "archived" && NEGATIVE_ENTITIES.includes(r.entity_type as EditEntity) ? "archive" : r.field) as EditInput["field"];

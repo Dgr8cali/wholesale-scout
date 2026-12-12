@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { exactBid } from "./adsKeywords";
+import { exactBid, queueExact } from "./adsKeywords";
+import { refreshProposals } from "./adsRules";
 import { __setDbForTests, activeRateCard } from "./db";
 import { FakeDb } from "./fakeDb";
 import { addListingKeywords, finderAddExact, keywordFinder, listingKeywords, listingText, removeListingKeyword } from "./keywordFinder";
@@ -63,6 +64,18 @@ describe("keyword finder actions", () => {
     expect(fetchSpy).not.toHaveBeenCalled();
     // Asked again: already queued, whichever page asked.
     expect(await finderAddExact(A, ["weekly pill box"])).toEqual({ done: 0, skipped: ['"weekly pill box" is already queued'] });
+  });
+
+  it("Claude's add_keyword_proposal (origin mcp): an open proposal for review, kept when the rules refresh", async () => {
+    const r = await queueExact(A, ["weekly pill box"], { origin: "mcp", bids: { "weekly pill box": 0.75 }, limits: { floor: 0.1, ceiling: 0.6 } });
+    expect(r).toEqual({ done: 1, skipped: [] });
+    const [p] = db.tables.ads_proposals;
+    expect(p).toMatchObject({ rule: "harvest", status: "open", grp: "Claude (MCP)", decided_at: null });
+    expect((p.changes as { bid: number }[])[0].bid).toBe(0.6);
+    expect(p.reason).toContain("Suggested by Claude");
+    await refreshProposals();
+    expect(db.tables.ads_proposals.map((x) => x.id)).toEqual([p.id]);
+    expect(fetchSpy).not.toHaveBeenCalled();
   });
 
   it("listing keywords: added once each, listed, exported as text, removed", async () => {

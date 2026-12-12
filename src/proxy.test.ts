@@ -80,8 +80,13 @@ describe("the sign-in gate", () => {
   it("the sign-in page and its calls are open; nothing else is", async () => {
     for (const p of PUBLIC_PATHS) expect(passed(await proxy(req(p))), p).toBe(true);
     expect(PUBLIC_PATHS.has("/api/auth/tokens")).toBe(false);
-    // The only public API outside sign-in: the signed Resend webhook; the hourly data API itself is not.
-    expect([...PUBLIC_PATHS].filter((p) => p.startsWith("/api/") && !p.startsWith("/api/auth/"))).toEqual(["/api/inbound/resend"]);
+    // The only public APIs outside sign-in: the signed Resend webhook, and the MCP server's OAuth endpoints (each checks
+    // its own credentials); the hourly data API is not, and neither is the consent page or its answer.
+    expect([...PUBLIC_PATHS].filter((p) => p.startsWith("/api/") && !p.startsWith("/api/auth/"))).toEqual(["/api/inbound/resend", "/api/oauth/register", "/api/oauth/token", "/api/oauth/revoke"]);
+    expect([...PUBLIC_PATHS].filter((p) => !p.startsWith("/api/") && p !== "/login")).toEqual(["/mcp", "/.well-known/oauth-protected-resource", "/.well-known/oauth-protected-resource/mcp", "/.well-known/oauth-authorization-server"]);
+    expect(PUBLIC_PATHS.has("/oauth/authorize")).toBe(false);
+    expect(PUBLIC_PATHS.has("/api/oauth/authorize")).toBe(false);
+    expect(PUBLIC_PATHS.has("/api/mcp/apps")).toBe(false);
     expect(PUBLIC_PATHS.has("/api/ads/hourly")).toBe(false);
     expect(PUBLIC_PATHS.has("/api/auth/passkeys/options")).toBe(false);
     expect(PUBLIC_PATHS.has("/api/auth/security")).toBe(false);

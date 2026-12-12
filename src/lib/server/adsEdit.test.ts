@@ -319,6 +319,20 @@ describe("the rules and undo", () => {
     expect((await undoChange(orig.id as string, { f: a.f, sleep: noSleep })).status).toBe("blocked");
   });
 
+  it("an edit through MCP is logged as source 'mcp', cools off auto-apply, shows in Recent edits, and undoes like a manual one", async () => {
+    const a = account();
+    await applyEdits([bid("K1", "0.5", "0.6")], {}, { f: a.f, sleep: noSleep, source: "mcp" });
+    const orig = log()[0];
+    expect(orig).toMatchObject({ source: "mcp", rule: "manual", api_status: "applied", new_value: "0.6" });
+    expect((await coolingSet(new Date())).has("keywords:K1")).toBe(true);
+    expect((await recentEdits(orig.product_asin as string)).map((r) => r.id)).toContain(orig.id);
+    // Undone from the UI: logged as manual; from MCP: as mcp.
+    const u = await undoChange(orig.id as string, { f: a.f, sleep: noSleep, source: "mcp" });
+    expect(u.status).toBe("applied");
+    expect(a.account.keywords.get("K1")!.bid).toBe(0.5);
+    expect(log().find((r) => r.undo_of === orig.id)).toMatchObject({ source: "mcp", old_value: "0.6", new_value: "0.5" });
+  });
+
   it("undo skips the limits (it puts back what was there) but is stale when Amazon has moved since", async () => {
     product({ apply_bid_ceiling: 1 });
     const a = account();

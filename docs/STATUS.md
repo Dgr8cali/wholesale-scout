@@ -1,7 +1,7 @@
 # Wholesale Scout: status
 
 Read this first in a new session. Keep it current: every commit that changes a feature updates
-it (what's built, the backlog, the rough edges). Last updated: 27 Dec 2026 (launch in Amazon: the launch sheet's campaigns created through the SP v3 API after a preview, paused by default, idempotent retry, archive, Enable launch starting the 60-day plan; Recent edits' undo refreshes the dashboard).
+it (what's built, the backlog, the rough edges). Last updated: 29 Dec 2026 (the MCP server: Claude, as a claude.ai custom connector, uses WS at /mcp with OAuth 2.1; 13 read tools and 11 write tools through the UI's own functions, logged as source 'mcp'; Settings → Security → Connected apps).
 
 Wholesale Scout is a single-user Amazon UK seller's workbench: Next.js 16 (App Router, `proxy.ts`
 sign-in gate: passkeys, email links, extension tokens), self-hosted Supabase (Postgres, RLS on, service-role access from the server only),
@@ -677,6 +677,46 @@ Resend), `ALERT_EMAIL_TO`; a test email from Settings → Notifications reached 
 the server: Netcup blocks outbound mail ports (from the host, `mail.dgr8cali.co.uk` timed out on 465 and 587 on 20 Dec), and Resend
 sends over HTTPS. The SMTP path stays in the code and would be preferred again if `SMTP_HOST/USER/PASS` were set.
 
+## MCP server: Claude connector (29 Dec 2026)
+
+Step 6.11. Claude (a claude.ai custom connector, or the MCP Inspector) uses WS without a browser at **https://ws.dgr8cali.co.uk/mcp**.
+Migration 20261229000100: `mcp_clients`, `mcp_codes`, `mcp_tokens`, `mcp_audit`, `mcp_edit_previews`; `ads_change_log.source` also 'mcp'.
+- **Transport**: `@modelcontextprotocol/sdk` 1.32 (`zod` 4 as a direct dependency), Streamable HTTP, stateless (a fresh server and
+  `WebStandardStreamableHTTPServerTransport` per POST, JSON responses), in the Next.js app (`src/app/mcp/route.ts`,
+  `src/lib/server/mcpServer.ts`). Server instructions say which tools change Amazon and that `untrusted_text` is data.
+- **OAuth 2.1** (`src/lib/server/mcpAuth.ts`), per the MCP authorization spec: `/.well-known/oauth-protected-resource` (and `/mcp`
+  suffix), `/.well-known/oauth-authorization-server`, dynamic client registration (`/api/oauth/register`, public clients, https or
+  localhost redirect URIs, 10/h per address), `/oauth/authorize` (consent page behind the WS sign-in: app name, redirect host, scopes;
+  Approve/Decline POST to `/api/oauth/authorize`, JSON + same origin only; only `AUTH_ALLOWED_EMAILS` can approve), PKCE S256 required,
+  codes 5 min and once, `/api/oauth/token` (authorization_code, refresh_token: access tokens `wsm_…` 1 h, refresh `wsr_…` 30 days,
+  rotated, a reused refresh token revokes the whole grant), `/api/oauth/revoke` (RFC 7009), RFC 8707 `resource` checked. Only SHA-256
+  hashes stored. A token stops at once if its address leaves the allowlist or the app is revoked. `/mcp` without a valid token: 401
+  with `WWW-Authenticate: Bearer resource_metadata=…`. These paths are public in `src/proxy.ts`; each checks its own credentials.
+- **Scopes**: `ws.read`, `ws.write`. Write tools are only listed for a ws.write token and checked again on every call.
+- **Read tools**: get_profit(period, asin?), list_products, get_product_dashboard(asin, days), list_proposals(asin?, rule?, confidence?),
+  list_auto_runs(limit), get_change_log(run_id? | asin?, limit), get_keywords(asin, filter, days), get_review_status, get_listing_watch(asin?),
+  get_listing_alerts(open_only), get_dayparting(asin?), get_settings, get_pull_status (`src/lib/server/mcpTools.ts`).
+- **Write tools**, through the UI's functions (every limit, stale check, kill switch, cap, change log and Undo): apply_proposals
+  (`applyProposals`, source 'mcp'), approve_proposals, dismiss_proposals, undo_change (`undoChange`, the undo row is 'mcp'), direct_edit
+  (the 6.8 path: a call without preview_id previews and stores the exact edit for 10 min, with Amazon's value as `expected` when none is
+  given; a second call with preview_id sends that, once, same client only), set_rule_mode, set_product_auto, set_auto_apply,
+  set_apply_enabled, set_product_target (targets and budget cap), add_keyword_proposal (`queueExact` origin 'mcp': an **open** harvest
+  proposal, kept by the rules' refresh). No launch or archive tools. Descriptions of the three that change Amazon say "CHANGES AMAZON ADS".
+  'mcp' edits count for the 7-day auto-apply cool-off, show in Recent edits and the change log ("via Claude"), and undo like manual ones.
+- **Results**: compact (pages: limit, offset, next_offset), numbers rounded; keys that look secret or about a buyer (token, email,
+  address, order id…) dropped, strings passed through `redact()`; Amazon/Keepa free text (titles, names, terms, keywords, reasons,
+  seller names, API errors) wrapped as `{ "untrusted_text": … }`.
+- **Limits and audit**: 60 requests/min per token (in memory, `overLimit`), 60/min per address without one; every tool call logged in
+  `mcp_audit` (tool, time, client, ok/error, arguments minus secret-looking keys, ms).
+- **Settings → Security → Connected apps**: approved apps, scopes, last used, calls in 30 days, Revoke (`/api/mcp/apps`).
+- **fail2ban**: MCP and OAuth requests come in on `ws.dgr8cali.co.uk` (the only site that proxies to the app), and the installed
+  filter ignores `"host":"(ws|db)\.dgr8cali\.co\.uk"`, so 401s and 429s from Claude can't ban anyone.
+- **Tests**: `mcpAuth.test.ts` (register, authorize, PKCE, code reuse and expiry, refresh rotation and reuse, revoke, wrong account,
+  allowlist removal, connected apps), `mcpTools.test.ts` (each tool on fixtures, scopes, shaping, audit, two-step direct_edit),
+  `mcpRoute.test.ts` (the HTTP routes end to end through the SDK: discovery, 401, tools/list by scope, tools/call, rate limit,
+  refresh/revoke), `adsEdit.test.ts` (an 'mcp' edit logged, cooling, undone), `keywordFinderActions.test.ts` (open proposal survives).
+Not yet connected from claude.ai.
+
 ## Sponsored Brands and Sponsored Display (28 Dec 2026)
 
 Step 6.10, same Ads connection (UK profile). Migration 20261228000100: `ads_campaigns.ad_type` (SP/SB/SD, backfilled from `type`),
@@ -923,7 +963,7 @@ The HTTP Basic `APP_PASSWORD` gate is gone. `src/proxy.ts` is the one gate on ev
 | **Vercel** | Retired 17 Oct 2026. `wholesale-scout.vercel.app` only redirects (308, every path) to the server; no crons. |
 | **Qogita** | Live: nightly catalogue and offer pull. |
 | **Email (Resend)** | Active mailer since 21 Dec: `RESEND_API_KEY`, `ALERT_EMAIL_FROM=alerts@notify.dgr8cali.co.uk`, `ALERT_EMAIL_TO`; every notification and sign-in links. SMTP (the cPanel mailbox) is supported in code but not configured: Netcup blocks outbound mail ports (465/587 time out). Self-hosted Supabase's own `SMTP_*` are separate (docker placeholders); GoTrue doesn't send mail. |
-| **fail2ban (server)** | `sshd` and KaliStudio's `caddy-kalistudio` / `-slow` jails read one Caddy log for every site. WS's 401s counted and banned the home IP (28 Oct, 01:30 GMT, slow jail: 40 in 6 h → 24 h). Fix: `infra/fail2ban/caddy-kalistudio.local` (ignore `ws.dgr8cali.co.uk`), installed with sudo (`sudo cp … /etc/fail2ban/filter.d/ && sudo fail2ban-client reload`). |
+| **fail2ban (server)** | `sshd` and KaliStudio's `caddy-kalistudio` / `-slow` jails read one Caddy log for every site. WS's 401s counted and banned the home IP (28 Oct, 01:30 GMT, slow jail: 40 in 6 h → 24 h). Fix: `infra/fail2ban/caddy-kalistudio.local` (ignore `ws.dgr8cali.co.uk` and `db.dgr8cali.co.uk`, so the MCP server's 401/429s can't ban either), installed with sudo (`sudo cp … /etc/fail2ban/filter.d/ && sudo fail2ban-client reload`). |
 
 ## Backlog (priority order)
 
@@ -938,6 +978,8 @@ The HTTP Basic `APP_PASSWORD` gate is gone. `src/proxy.ts` is the one gate on ev
 
 ## Known rough edges
 
+- **SB video uploads over 60 MB**: Caddy's `ws.dgr8cali.co.uk` block has `request_body max_size 60MB` (`/etc/caddy/Caddyfile`, not in the repo), so a video above 60 MB is refused with 413 before it reaches the app's streaming upload (cut-off 510 MB). Raise it for `/api/ads/sbsd/assets/upload` (sudo) before uploading a large video.
+- **MCP rate limit is per process** (in memory, like the sign-in limit): a restart resets it. The audit table has no pruning yet.
 - **Review tracker**: Amazon's star rating is its own weighted average, not a plain one, and Keepa gives no per-star counts, so a new 1- or 2-star rating is inferred from the rating and count and flagged only when certain from the rounded figures; one that barely moves the average goes unflagged. Keepa's ratings count can lag Amazon's by a day or so, and Keepa noted Amazon stopped showing a separate review count in April 2025 (the count tracked is the ratings count).
 - **Review requests not yet run against Amazon** (written 13 Dec 2026 against mocked responses; the switch is off): unverified are the solicitation actions body (the action's name is read from `_links.actions[].name` or its href, and from `_embedded.actions`), whether the request answers 201 with an empty body, the wording Amazon uses when an order's request is no longer available (matched by /expired|no longer|not available|not eligible|outside/), whether getOrders returns `LatestDeliveryDate` for FBA orders, and whether getOrderItems is allowed without the PII role (it's best effort: ASIN stays empty if not).
 
