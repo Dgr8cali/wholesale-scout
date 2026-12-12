@@ -3,6 +3,7 @@ import { accessToken, adsEnv, type AdsEnv } from "../adsapi/client";
 import { decryptToken, encryptToken } from "../adsapi/crypto";
 import type { ImportedDay } from "../adsapi/compare";
 import { db, must, schemaMissing, selectAll } from "./db";
+import { notifySystem } from "./notify";
 
 export interface AdsConnection {
   connected: boolean; profileId: string | null; profileName: string | null; profileCountry: string | null; connectedAt: string | null;
@@ -44,6 +45,7 @@ export async function saveProfile(p: { profileId: string; name: string; country:
 /** Amazon rejected the token (revoked or expired): the schedule stops until you reconnect. Reasons carry no token. */
 export async function markNeedsReconnect(reason: string): Promise<void> {
   must(await db().from("ads_connection").update({ needs_reconnect: true, reconnect_reason: reason.slice(0, 300), updated_at: new Date().toISOString() }).eq("id", 1), "mark ads reconnect");
+  await notifySystem("ads-token", "Amazon Ads needs reconnecting", `Amazon rejected the Ads connection (${reason.slice(0, 200)}). The daily pulls and Apply are stopped until you press Connect again.`, "/settings?tab=amazon-ads");
 }
 
 /** When the daily pull may next be tried, and the last error that stopped it (null clears it). */

@@ -81,9 +81,13 @@ The status dots in the top bar show **Supabase**, **SP-API**, **Gating** and **K
 
 | Variable | What it's for |
 |---|---|
-| `RESEND_API_KEY` | Your Resend API key. With `ALERT_EMAIL_TO`, [watchlist](/help/pages/watchlist) alerts are emailed; without both, alerts stay on Shortlist → Watching. |
-| `ALERT_EMAIL_TO` | Where alerts go. Several addresses can be separated by commas. |
-| `ALERT_EMAIL_FROM` | Optional. The sender. Defaults to `Wholesale Scout <onboarding@resend.dev>`, which only delivers to your own Resend account's address until you verify a domain. |
+| `SMTP_HOST` | Your mailbox's outgoing server, e.g. `mail.dgr8cali.co.uk`. With `SMTP_USER`, `SMTP_PASS` and `ALERT_EMAIL_TO`, [notifications](/help/howto/email-notifications) are emailed; without them, alerts stay in the app. |
+| `SMTP_PORT` | Optional. `465` (TLS from the start, the default) or `587` (STARTTLS). On 465 the app falls back to 587 by itself if 465 can't be reached. The certificate is always checked. |
+| `SMTP_USER` | The mailbox's login, usually the full address. |
+| `SMTP_PASS` | The mailbox's password. Never shown in the app or in emails. |
+| `RESEND_API_KEY` | Optional, instead of SMTP. Used only when the SMTP variables aren't all set. |
+| `ALERT_EMAIL_TO` | Where notifications go. Several addresses can be separated by commas. |
+| `ALERT_EMAIL_FROM` | Optional. The sender, e.g. `Wholesale Scout <alerts@dgr8cali.co.uk>`. Defaults to the SMTP user. |
 | `APP_URL` | Optional. The app's address used in email links. Falls back to `https://ws.dgr8cali.co.uk`. |
 
 ### Database migrations

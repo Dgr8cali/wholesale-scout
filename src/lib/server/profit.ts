@@ -15,6 +15,7 @@ import { computeProfit, DEFAULT_VAT, rangeTotals, type AdDay, type EventIn, type
 import { parseEventGroups, parseFinancialEvents, type AccountEvent, type OrderLine } from "../profit/finances";
 import { getSpApi, isSpTokenRejected, type SpApiClient } from "../spapi/client";
 import { chunks, db, must, selectAll } from "./db";
+import { notifySystem } from "./notify";
 
 const DAY = 86_400_000;
 export const BACKFILL_DAYS = 180;
@@ -139,9 +140,11 @@ export async function advanceProfit(opts: Opts = {}): Promise<{ state: TickState
   } catch (e) {
     if (isSpTokenRejected(e)) {
       await patch({ needs_reconnect: true, reconnect_reason: msg(e), last_error: `Amazon rejected the SP-API token: ${msg(e)}` });
+      await notifySystem("sp-token", "Amazon Seller Central connection rejected", `Amazon rejected the SP-API token while reading Finances (${msg(e).slice(0, 200)}). Profit, review requests and the other Seller Central pulls stop until it's authorised again.`, "/ads/profit");
       return { state: "needs reconnect", error: msg(e) };
     }
     await patch({ last_error: msg(e) });
+    await notifySystem("profit-pull", "Profit pull failed", `Reading SP-API Finances failed: ${msg(e).slice(0, 300)}. It tries again on the next tick.`, "/ads/profit");
     return { state: "error", error: msg(e) };
   } finally {
     await patch({ lease_until: null });

@@ -5,7 +5,8 @@ import { landedCost, type FeeAssumptions } from "../fees/engine";
 import { withDefaults, type ProfileConfig } from "../screening/config";
 import { conditionLabel, conditionMet, type WatchCondition, type WatchFacts } from "../watch";
 import { chunks, db, must, selectAll } from "./db";
-import { appUrl, escapeHtml, sendEmail } from "./email";
+import { appUrl, escapeHtml } from "./email";
+import { notify } from "./notify";
 import { addFavourite, favouritesWithLatest, listFavourites, rescreenFavourites, type Favourite } from "./favourites";
 
 const DAY = 86_400_000;
@@ -207,9 +208,9 @@ async function sendDigest(alerts: WatchAlert[], subject: string) {
   const line = (a: WatchAlert) => `${a.title ?? a.asin ?? a.ean}: ${a.detail}`;
   const html = `<p>${escapeHtml(subject)}</p><ul>${alerts.map((a) => `<li><b>${escapeHtml(a.title ?? a.asin ?? a.ean)}</b>${a.asin ? ` (<a href="https://www.amazon.co.uk/dp/${a.asin}">${a.asin}</a>)` : ""}: ${escapeHtml(a.detail)}${a.run_id ? ` · <a href="${url}/runs/${a.run_id}">open</a>` : ""}</li>`).join("")}</ul><p><a href="${url}/shortlist?tab=watching">Shortlist → Watching</a></p>`;
   const text = `${subject}\n\n${alerts.map((a) => `- ${line(a)}`).join("\n")}\n\n${url}/shortlist?tab=watching`;
-  const r = await sendEmail({ subject, html, text });
-  if (!r.sent) console.warn(`[watchlist] alert email not sent: ${r.reason}`);
-  return r;
+  const r = await notify("watchlist", { subject, html, text });
+  if (r.state !== "sent" && r.state !== "queued") console.warn(`[watchlist] alert email not sent: ${r.reason ?? r.state}`);
+  return { sent: r.state === "sent" || r.state === "queued", reason: r.reason };
 }
 
 /**

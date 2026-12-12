@@ -18,7 +18,8 @@ import type { BulkChange } from "../ads/bulk";
 import { applyProposals, applySettings, TOKEN_MSG, type ApplyOpts, type ItemStatus, type ProposalResult } from "./adsApply";
 import { refreshProposals, rulesConfig } from "./adsRules";
 import { chunks, db, must } from "./db";
-import { appUrl, emailConfigured, escapeHtml, sendEmail } from "./email";
+import { appUrl, emailConfigured, escapeHtml } from "./email";
+import { notify, notifySystem } from "./notify";
 
 const DAY = 86_400_000;
 const LEASE_MS = 10 * 60_000;
@@ -71,6 +72,7 @@ async function claim(now: Date): Promise<boolean> {
 async function switchOff(reason: string, now: Date) {
   must(await db().from("ads_settings").upsert({ key: "autoApplyEnabled", value: 0, updated_at: iso(now) }, { onConflict: "key" }), "auto off");
   await patchState({ off_reason: reason, off_at: iso(now) });
+  await notifySystem("auto-off", "Ads auto-apply switched itself off", `Auto-apply switched itself off: ${reason}. Nothing more is applied on a schedule until you switch it on again.`, "/ads/rules?tab=settings");
 }
 
 /** Products due today: their own switch on and today (UK) one of their days. */
@@ -255,5 +257,6 @@ export function summaryText(run: Pick<AutoRun, "status" | "reason" | "products" 
 }
 
 async function emailSummary(run: AutoRun): Promise<boolean> {
-  try { return (await sendEmail(summaryText(run))).sent; } catch { return false; }
+  const r = await notify("auto_run", summaryText(run));
+  return r.state === "sent" || r.state === "queued";
 }

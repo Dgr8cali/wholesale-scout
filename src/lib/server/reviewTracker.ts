@@ -15,7 +15,8 @@ import { getKeepa } from "../keepa/client";
 import type { KeepaClient } from "../keepa/types";
 import { detectAlerts, gainedSince, historyDays, weeklyReviews, type AlertKind, type ReviewDay, type ReviewWeek } from "../reviews/tracker";
 import { chunks, db, must, selectAll } from "./db";
-import { appUrl, emailConfigured, escapeHtml, sendEmail } from "./email";
+import { appUrl, emailConfigured, escapeHtml } from "./email";
+import { notify } from "./notify";
 
 export const RUN_FROM = 10 * 60 + 30;
 /** If the review-request run is still going at noon, the tracker goes ahead anyway. */
@@ -119,12 +120,12 @@ async function emailAlerts(products: { asin: string; title: string | null }[]) {
   const open = must(await db().from("review_alerts").select("id, asin, detail").is("emailed_at", null).is("dismissed_at", null), "review alerts") as { id: string; asin: string; detail: string }[];
   if (!open.length) return;
   const name = (asin: string) => products.find((p) => p.asin === asin)?.title ?? asin;
-  const r = await sendEmail({
+  const r = await notify("review_alerts", {
     subject: `Reviews: ${open.length} alert${open.length === 1 ? "" : "s"}`,
     text: open.map((a) => `${name(a.asin)} (${a.asin}): ${a.detail}`).join("\n") + `\n\n${appUrl()}/ads/dashboard`,
     html: `<ul>${open.map((a) => `<li><b>${escapeHtml(name(a.asin))}</b> (${escapeHtml(a.asin)}): ${escapeHtml(a.detail)} <a href="${appUrl()}/ads/dashboard?asin=${encodeURIComponent(a.asin)}">Open</a></li>`).join("")}</ul>`,
   });
-  if (r.sent) must(await db().from("review_alerts").update({ emailed_at: iso(new Date()) }).in("id", open.map((a) => a.id)), "review alerts");
+  if (r.state === "sent" || r.state === "queued") must(await db().from("review_alerts").update({ emailed_at: iso(new Date()) }).in("id", open.map((a) => a.id)), "review alerts");
 }
 
 export async function openReviewAlerts(asin?: string): Promise<ReviewAlert[]> {

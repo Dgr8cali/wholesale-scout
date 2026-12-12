@@ -36,7 +36,7 @@ const STATIC: Route[] = [
   { name: "Sales", path: "/stock/sales" },
   { name: "Movements", path: "/stock/movements" },
   { name: "Stock import", path: "/stock/import" },
-  ...["business", "gates", "score", "fees", "profiles", "waived", "ip", "filters", "pl", "stock", "security", "appearance"].map((t) => ({ name: `Settings · ${t}`, path: `/settings?tab=${t}` })),
+  ...["business", "gates", "score", "fees", "profiles", "waived", "ip", "filters", "pl", "stock", "notifications", "security", "appearance"].map((t) => ({ name: `Settings · ${t}`, path: `/settings?tab=${t}` })),
   { name: "Sign in", path: "/login" },
   { name: "Help", path: "/help" },
   { name: "Help article", path: "/help/pages/runs" },

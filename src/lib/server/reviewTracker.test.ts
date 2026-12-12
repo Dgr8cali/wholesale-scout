@@ -4,6 +4,17 @@ import { __setDbForTests } from "./db";
 import { FakeDb } from "./fakeDb";
 
 const mail = vi.hoisted(() => ({ configured: false, sent: [] as { subject: string; text: string }[] }));
+vi.mock("./notify", async () => {
+  const e = await import("./email");
+  return {
+    notify: vi.fn(async (_kind: string, m: { subject: string; text: string; html: string }) => {
+      if (!e.emailConfigured()) return { state: "not configured" };
+      const r = await e.sendEmail(m);
+      return r.sent ? { state: "sent" } : { state: "failed", reason: r.reason };
+    }),
+    notifySystem: vi.fn(async () => ({ state: "off" })),
+  };
+});
 vi.mock("./email", () => ({
   sendEmail: vi.fn(async (m: { subject: string; text: string }) => { mail.sent.push(m); return { sent: true }; }),
   emailConfigured: () => mail.configured, appUrl: () => "https://ws.example", escapeHtml: (s: string) => s,
@@ -124,7 +135,7 @@ describe("alerts", () => {
     expect(db.tables.review_alerts).toHaveLength(2);
   });
 
-  it("emails the alerts once when Resend is set up", async () => {
+  it("emails the alerts once when email is set up", async () => {
     mail.configured = true;
     db.tables.product_reviews_daily = [{ asin: A, day: "2026-12-10", rating: 4.7, ratings: 30, source: "keepa" }];
     const p = product(A, { rating: [["2026-12-10", 4.7]], count: [["2026-12-10", 30]] });

@@ -40,7 +40,7 @@ The **Reviews gained since requests started** tile counts the ratings your produ
 
 - the star rating and the ratings count today, with 90-day sparklines;
 - the last 8 weeks: requests sent that week, ratings gained and the star rating's change;
-- alerts when the star rating drops by 0.1 or more, or when a new 1- or 2-star rating comes in. They also show in **Next steps** on Today, and are emailed once email (Resend) is set up.
+- alerts when the star rating drops by 0.1 or more, or when a new 1- or 2-star rating comes in. They also show in **Next steps** on Today, and are emailed (Settings → Notifications → Review alerts).
 
 Amazon doesn't say which buyer left which rating or review, so the requests and the ratings are a correlation, not a match.
 

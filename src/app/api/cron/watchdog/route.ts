@@ -11,6 +11,7 @@ import { advanceAutoApply } from "@/lib/server/adsAuto";
 import { advanceProfit } from "@/lib/server/profit";
 import { advanceReviewTracker } from "@/lib/server/reviewTracker";
 import { advanceKeywordFinder } from "@/lib/server/keywordFinder";
+import { advanceNotify } from "@/lib/server/notify";
 
 /**
  * Restart processing chains that have died (Supabase pg_cron calls this every minute; see
@@ -37,5 +38,7 @@ export const GET = handle(async (req: NextRequest) => {
   const reviewTracker = await advanceReviewTracker().catch((e: Error) => ({ error: e.message.slice(0, 200) }));
   // Keyword finder: Brand Analytics reports (one request a tick, open ones checked) and weekly Ads keyword recommendations, read-only.
   const keywordFinder = await advanceKeywordFinder().catch((e: Error) => ({ error: e.message.slice(0, 200) }));
-  return Response.json({ restarted: stalled, hunts, sync, ads, reviews, autoApply, profit, reviewTracker, keywordFinder });
+  // Email notifications: failed sends retried (at most 3 times), and the daily digest at 18:00 UK when it's switched on.
+  const notify = await advanceNotify().catch((e: Error) => ({ error: e.message.slice(0, 200) }));
+  return Response.json({ restarted: stalled, hunts, sync, ads, reviews, autoApply, profit, reviewTracker, keywordFinder, notify });
 });

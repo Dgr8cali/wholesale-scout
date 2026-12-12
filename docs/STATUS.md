@@ -1,7 +1,7 @@
 # Wholesale Scout: status
 
 Read this first in a new session. Keep it current: every commit that changes a feature updates
-it (what's built, the backlog, the rough edges). Last updated: 15 Dec 2026 (Ads: profit per order).
+it (what's built, the backlog, the rough edges). Last updated: 20 Dec 2026 (email notifications through SMTP).
 
 Wholesale Scout is a single-user Amazon UK seller's workbench: Next.js 16 (App Router, `proxy.ts`
 sign-in gate: passkeys, email links, extension tokens), self-hosted Supabase (Postgres, RLS on, service-role access from the server only),
@@ -513,7 +513,7 @@ the live `dynamicBidding`; ASIN-text negatives → negativeTargets `ASIN_SAME_AS
 (`ads_settings.applyEnabled`, absent = off) checked first with no API call, live re-read, phase 1 then negatives only for proposals
 whose phase 1 went through, every sent item logged (applied/error, Amazon's message, Amazon's new id for creates), fully applied
 proposals → `applied` (held 30 days, `before` saved; stock guard's restore reads it), the local import updated to the applied values,
-summary email (`sendEmail`; not sent while Resend isn't configured). Undo: old value via the same PUT (creates: `/delete`), stale if
+summary email (`notify("apply_results")`; see Email notifications). Undo: old value via the same PUT (creates: `/delete`), stale if
 Amazon's value moved, needs the kill switch on, ignores the bid limits, logged as its own row (`undo_of`/`undone_by`). Not sent through
 the API (bulk sheet only): ad-group bids, create_campaign, negative_state, Amazon Business placement, campaign-level ASIN negatives.
 Limits UI: Ads → Rules → Ad settings → **Apply**.
@@ -614,7 +614,7 @@ that can't reach 5·(k−1)+3), `weeklyReviews` (Monday weeks: review_requests s
 from the counts at the week's ends), `gainedSince`. UI: **Reviews** on each product in Ads → Dashboard (`ReviewsPanel`: rating, count,
 90-day sparklines, 8 weeks of requests vs ratings, alerts with dismiss, the correlation-not-match note); Settings → Review requests
 tile "Reviews gained since requests started" (own products only: Ads products; wholesale ASINs a request went to are tracked but their ratings are the whole listing's, so not totalled); Today's next steps carry each open alert (`ads:review-alert:<id>`). Email: one digest of
-unemailed alerts per run via `sendEmail` once Resend is set up. `GET /api/reviews/tracker?asin=` / without asin (Settings);
+unemailed alerts per run via `notify("review_alerts")`. `GET /api/reviews/tracker?asin=` / without asin (Settings);
 `POST {action:"dismiss",id}`, `{action:"run"}` (takes today's snapshot now).
 
 ## Keyword finder (18 Dec 2026)
@@ -653,6 +653,27 @@ the usual routing) or lost; routing-only negatives are folded away. Top Search T
 before storing (Amazon repeats some rows; the first read of 29 Nov failed on that). `GET /api/ads/keyword-finder` (status) / `?asin=`; `POST {action:"recs"|"exact"|"listing",asin,keywords}`,
 `{action:"run"}`. Help: `ads-keyword-finder`.
 
+## Email notifications (20 Dec 2026)
+
+One mailer, `src/lib/server/email.ts` (`sendEmail`, never throws): SMTP through nodemailer when `SMTP_HOST`, `SMTP_USER` and
+`SMTP_PASS` are set (port `SMTP_PORT`, default 465 with implicit TLS; `rejectUnauthorized`, servername = host, TLS ≥ 1.2), falling back
+to 587 STARTTLS (`requireTLS`) only on a connection-level error (timeout, refused, reset, unreachable) and remembering that until
+restart; else Resend (`RESEND_API_KEY`). Every subject gets `[WS] `; `ALERT_EMAIL_TO` (comma-separated), `ALERT_EMAIL_FROM` else the
+SMTP user. Error text is scrubbed of the SMTP user/password and the Resend key. Sign-in links still call `sendEmail` directly (to the
+address asked for). On top, `src/lib/server/notify.ts`: kinds auto_run, apply_results, review_alerts, system, watchlist (plus
+hijacker and listing, placeholders), each switchable in **Settings → Notifications** (`notify_settings.enabled`, missing = on); a
+daily digest (one email from 18:00 UK of everything queued as `digest`; switching it off flushes the queue on the next tick); every
+send logged in `notify_outbox` (sent / failed / gave_up / digest / digested). A failed send is retried by the watchdog
+(`advanceNotify`) after 10 min, 30 min and 2 h, then `gave_up` and listed under Failed sends. System problems (`notifySystem`, deduped
+per key for 24 h): Ads token rejected (`markNeedsReconnect`), SP-API token rejected (profit, review requests), profit pull error, an
+Ads report failed or given up, the daily Ads pull not starting, auto-apply switching itself off. Callers: adsAuto `emailSummary`,
+adsApply `emailRun`, reviewTracker `emailAlerts` (marks `emailed_at` when sent or queued), watchlist `sendDigest`. **Send test email**
+(`POST /api/notifications {action:"test"}`) sends now, whatever the switches, logged and not retried. `GET /api/notifications`
+(mailer kind, port, recipient count, never values), `POST {action:"save",enabled,digest}`. Migration
+`20261220000100_notifications.sql`. Help: `email-notifications`. **Network:** from the Netcup host, `mail.dgr8cali.co.uk`
+(185.61.154.52) timed out on both 465 and 587 on 20 Dec (one connection test each, no email): either Netcup blocks outbound mail
+ports or the cPanel host's firewall blocks the Netcup IP. Until that's opened, sends fail and are retried, then listed as Not sent.
+
 ## Sourcing (7 Nov 2026; called Find suppliers until 8 Nov)
 
 Wholesale → **Sourcing** (`src/app/find-suppliers`, migration 20261107000100): type a product, choose Wholesalers or Manufacturers, and get suppliers with type, country, price and a link, each with the page's own words. Filters: type, country, has a price, hide retailers (on by default). `POST /api/supplier-searches` records the search and runs it in `after()`; the page polls `GET /api/supplier-searches/[id]`. A search still running after 10 minutes reads as failed. Results are JSON on `supplier_searches`.
@@ -665,7 +686,7 @@ The HTTP Basic `APP_PASSWORD` gate is gone. `src/proxy.ts` is the one gate on ev
 
 - **Who**: only `AUTH_ALLOWED_EMAILS` (server: `akin@dgr8cali.co.uk`); no sign-up. A session whose address leaves the list stops working.
 - **Passkeys** (SimpleWebAuthn 14, `src/lib/server/passkeys.ts`): discoverable credentials (nothing typed), RP = `APP_URL`'s host (`ws.dgr8cali.co.uk`; localhost runs use their own origin). Challenges in `auth_challenges` (5 min, used once, id in an httpOnly cookie); keys in `auth_passkeys` (public key, counter, synced flag). Added in Settings → Security; the last one can't be removed. Supabase Auth's passkeys weren't used: a beta needing opt-in, unconfirmed in the self-hosted GoTrue (v2.197.0), and it has no per-device session list.
-- **Email links** (backup): `auth_email_links` (SHA-256 of the token, 15 min, once), sent with Resend; the link opens `/login?link=…` and a **Continue** button POSTs it (a mail scanner opening the link can't use it up). Same answer for any address, so the allowlist can't be probed. Needs `RESEND_API_KEY` (not set yet).
+- **Email links** (backup): `auth_email_links` (SHA-256 of the token, 15 min, once), sent through the mailer (SMTP, else Resend); the link opens `/login?link=…` and a **Continue** button POSTs it (a mail scanner opening the link can't use it up). Same answer for any address, so the allowlist can't be probed. Needs the mailer (`SMTP_*` or `RESEND_API_KEY`).
 - **Sessions**: `auth_sessions` (SHA-256 of the cookie token `ws_session`, httpOnly, SameSite=Lax, Secure), 90 days sliding (expiry and cookie move on at most hourly); read through a 60 s cache that signing out clears. Settings → Security lists them (browser, method, passkey, IP, last active) with Sign out per device and Sign out everywhere.
 - **Extension tokens**: `api_tokens` (`wst_…`, SHA-256 stored, prefix shown, shown once, revocable), accepted only on the extension's endpoints (`isExtensionPath`: `/api/extension/*`, `/api/pl/poe*`, `/api/pl/reviews/capture`, `/api/pl/suppliers/capture`, `/api/ads/ranks`). Extension 0.9.0 sends it instead of the password (and deletes a saved password on Save).
 - **Server secrets**: `CRON_SECRET` / `WATCHDOG_SECRET` on `/api/cron/*` as before; `CRON_SECRET` also carries the app's calls to itself (`kick.ts`, a run's next step) on `/api/*` except `/api/auth/*`.
@@ -686,7 +707,7 @@ The HTTP Basic `APP_PASSWORD` gate is gone. `src/proxy.ts` is the one gate on ev
 | **Netcup server** | Hosting (Docker; `make deploy`, `make migrate`, `make logs`). Crons in its crontab: Qogita nightly 03:00, Watchlist Sunday 06:00, Ads review 1st of the month 06:00 (does nothing unless turned on), secret from `~/wholesale-scout/.cron.env`, output in `cron.log`. Env vars in `~/wholesale-scout/.env`. |
 | **Vercel** | Retired 17 Oct 2026. `wholesale-scout.vercel.app` only redirects (308, every path) to the server; no crons. |
 | **Qogita** | Live: nightly catalogue and offer pull. |
-| **Resend** | Watchlist alert emails (need `RESEND_API_KEY` and `ALERT_EMAIL_TO`) and sign-in links (need only `RESEND_API_KEY`; sender `AUTH_EMAIL_FROM`). Not set locally, nor on the server yet: email sign-in says it isn't set up, passkeys work without it. Self-hosted Supabase has no built-in SMTP (its `SMTP_*` are the docker placeholders `supabase-mail:2500`), so email goes through Resend, not GoTrue. |
+| **Email (SMTP)** | The cPanel mailbox on `mail.dgr8cali.co.uk` (465 TLS, 587 STARTTLS fallback): `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`, `ALERT_EMAIL_TO`, `ALERT_EMAIL_FROM` are in the server's `.env` (20 Dec). Every notification and sign-in links. Resend (`RESEND_API_KEY`) is still supported, used only when SMTP isn't set. **Unreachable from Netcup so far** (465 and 587 time out). Self-hosted Supabase's own `SMTP_*` are separate (docker placeholders), GoTrue doesn't send mail. |
 | **fail2ban (server)** | `sshd` and KaliStudio's `caddy-kalistudio` / `-slow` jails read one Caddy log for every site. WS's 401s counted and banned the home IP (28 Oct, 01:30 GMT, slow jail: 40 in 6 h → 24 h). Fix: `infra/fail2ban/caddy-kalistudio.local` (ignore `ws.dgr8cali.co.uk`), installed with sudo (`sudo cp … /etc/fail2ban/filter.d/ && sudo fail2ban-client reload`). |
 
 ## Backlog (priority order)
@@ -695,7 +716,7 @@ The HTTP Basic `APP_PASSWORD` gate is gone. `src/proxy.ts` is the one gate on ev
 2. **Ads: competitor research** (keyword research is built: Ads → Keywords; next: feed its new opportunities to the launcher and the rules, and watch the top clicked ASINs over time).
 3. **Stock: TikTok/eBay sales recording in use** (record real sales so demand, cover and reorder points mean something; a faster entry path or imports from TikTok Shop/eBay order exports).
 4. **General: move pg_net out of the public schema** (Supabase advisor: extension in public).
-5. **General: Resend email** configured on the server (sign-in links as well as alerts) (`RESEND_API_KEY`, `ALERT_EMAIL_TO` aren't set there yet) and extended beyond the Watchlist (stock low/out, reorder due, stock guard, hunt finished).
+5. **General: email reaching the mailbox** (Netcup → `mail.dgr8cali.co.uk` on 465/587 times out: ask Netcup to unblock outbound mail ports or whitelist the Netcup IP on the cPanel host), then more kinds: hijacker/Buy Box and listing alerts (placeholders now), stock low/out, reorder due, hunt finished.
 6. **General: data backup workflow** (only the schema is backed up today, to `supabase/schema.sql`; data relies on Supabase's own backups).
 7. **Sourcing, step 5:** contact details and quote requests (most factories publish no price), Qogita offers, add to Suppliers, screening. Re-measure prices on real searches. Delete the spike's Brave data under `docs/ui-audit/supplier-spike/`.
 

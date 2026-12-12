@@ -10,7 +10,8 @@ import { StockSettingsTab } from "@/components/settings/StockSettingsTab";
 import { SecurityTab } from "@/components/settings/SecurityTab";
 import { AmazonAdsTab } from "@/components/settings/AmazonAdsTab";
 import { ReviewRequestsTab } from "@/components/settings/ReviewRequestsTab";
-import { ArrowUpRightIcon, BoxesIcon, LockKeyholeIcon, ChevronRightIcon, PlusIcon, BuildingIcon, FilterIcon, GaugeIcon, MegaphoneIcon, MessageSquareHeartIcon, PaletteIcon, ReceiptIcon, ShieldAlertIcon, ShieldCheckIcon, SlidersHorizontalIcon, TagIcon, Trash2Icon, UndoIcon } from "lucide-react";
+import { NotificationsTab } from "@/components/settings/NotificationsTab";
+import { ArrowUpRightIcon, BellIcon, BoxesIcon, LockKeyholeIcon, ChevronRightIcon, PlusIcon, BuildingIcon, FilterIcon, GaugeIcon, MegaphoneIcon, MessageSquareHeartIcon, PaletteIcon, ReceiptIcon, ShieldAlertIcon, ShieldCheckIcon, SlidersHorizontalIcon, TagIcon, Trash2Icon, UndoIcon } from "lucide-react";
 import { Suspense, useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { activeChips, normalizeFilters, type FilterSet } from "@/lib/filters";
 import type { RateCard } from "@/lib/fees/rateCard";
@@ -99,7 +100,7 @@ function ModeSelect({ value, onChange, allowOff = true, label }: { value: GateMo
 }
 
 type ProfileTab = "gates" | "score" | "fees" | "profiles";
-const TABS: { id: ProfileTab | "business" | "waived" | "filters" | "ip" | "pl" | "stock" | "amazon-ads" | "reviews" | "security" | "appearance"; label: string; icon: ReactNode }[] = [
+const TABS: { id: ProfileTab | "business" | "waived" | "filters" | "ip" | "pl" | "stock" | "amazon-ads" | "reviews" | "notifications" | "security" | "appearance"; label: string; icon: ReactNode }[] = [
   { id: "business", label: "Business", icon: <BuildingIcon /> },
   { id: "gates", label: "Gates", icon: <ShieldCheckIcon /> },
   { id: "score", label: "Score", icon: <GaugeIcon /> },
@@ -112,6 +113,7 @@ const TABS: { id: ProfileTab | "business" | "waived" | "filters" | "ip" | "pl" |
   { id: "stock", label: "Stock", icon: <BoxesIcon /> },
   { id: "amazon-ads", label: "Amazon Ads", icon: <MegaphoneIcon /> },
   { id: "reviews", label: "Review requests", icon: <MessageSquareHeartIcon /> },
+  { id: "notifications", label: "Notifications", icon: <BellIcon /> },
   { id: "security", label: "Security", icon: <LockKeyholeIcon /> },
   { id: "appearance", label: "Appearance", icon: <PaletteIcon /> },
 ];
@@ -189,6 +191,7 @@ function Settings() {
         <TabsContent value="stock"><StockSettingsTab /></TabsContent>
         <TabsContent value="amazon-ads"><AmazonAdsTab /></TabsContent>
         <TabsContent value="reviews"><ReviewRequestsTab /></TabsContent>
+        <TabsContent value="notifications"><NotificationsTab /></TabsContent>
         <TabsContent value="security"><SecurityTab /></TabsContent>
         <TabsContent value="appearance">
           <Section title="Appearance" note="System follows your device's light or dark setting; the button in the top bar switches between light and dark.">

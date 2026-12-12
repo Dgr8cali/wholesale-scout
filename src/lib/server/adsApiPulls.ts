@@ -5,6 +5,7 @@ import { summariseSources, type SourceSummary } from "../ads/source";
 import { storeApiReport } from "./adsApiStore";
 import { afterImport } from "./ads";
 import { adsSession, connectionStatus, markNeedsReconnect, setDailyAttempt, type AdsConnection } from "./adsConnection";
+import { notifySystem } from "./notify";
 import { db, must, selectAll } from "./db";
 import { redact } from "./secrets";
 
@@ -94,7 +95,10 @@ async function claim(r: ReportRow, now: Date): Promise<boolean> {
 /** Check one pending report: finished (store it), failed, still going (check again later), or trouble (back off). */
 async function pollOne(r: ReportRow, f: Fetch, now: Date): Promise<"imported" | "failed" | "waiting" | "retry" | "reconnect"> {
   const d = db();
-  const patch = async (p: Record<string, unknown>) => { must(await d.from("ads_api_reports").update({ claimed_at: null, ...p }).eq("id", r.id), "update report"); };
+  const patch = async (p: Record<string, unknown>) => {
+    must(await d.from("ads_api_reports").update({ claimed_at: null, ...p }).eq("id", r.id), "update report");
+    if (p.status === "failed") await notifySystem(`ads-report:${r.report_type}`, "Amazon Ads report pull failed", `The ${r.report_type.replace(/_/g, " ")} report for ${r.date_from} to ${r.date_to} failed: ${String(p.failure_reason ?? "no reason given")}. The next daily pull asks for it again.`, "/settings?tab=amazon-ads");
+  };
   const wait = async (status: string, retryAfterS?: number) => {
     await patch({ amazon_status: status, last_checked_at: iso(now), attempts: (r.attempts ?? 0) + 1, next_check_at: iso(plus(now, backoffS(r.attempts ?? 0, retryAfterS))) });
   };
@@ -141,8 +145,10 @@ export async function advanceAdsPulls(opts: PullOpts = {}): Promise<{ state: str
       try {
         started = await requestPull("daily", { f, now, kinds: missing });
         await setDailyAttempt(started.error ? iso(plus(now, started.retryAfterS ?? 300)) : null, started.error);
+        if (started.error) await notifySystem("ads-daily", "Amazon Ads daily pull couldn't start", `Asking Amazon for the daily Ads reports failed: ${started.error}. It tries again by itself.`, "/settings?tab=amazon-ads");
       } catch (e) {
         await setDailyAttempt(iso(plus(now, 300)), message(e));
+        await notifySystem("ads-daily", "Amazon Ads daily pull couldn't start", `Asking Amazon for the daily Ads reports failed: ${message(e)}. It tries again by itself.`, "/settings?tab=amazon-ads");
       }
     }
   }

@@ -13,6 +13,7 @@ import "server-only";
 import { ukDate, ukMinutes } from "../adsapi/reports";
 import { getSpApi, isSpTokenRejected, SpApiError, type SpApiClient } from "../spapi/client";
 import { chunks, db, must } from "./db";
+import { notifySystem } from "./notify";
 
 export const REVIEW_ACTION = "productReviewAndSellerFeedback";
 export const DAILY_AT_MINUTES = 10 * 60;
@@ -195,6 +196,7 @@ export async function advanceReviewRequests(opts: Opts & { force?: boolean; trig
   } catch (e) {
     if (isSpTokenRejected(e)) {
       await patchState({ needs_reconnect: true, reconnect_reason: msg(e), last_error: `Amazon rejected the SP-API token: ${msg(e)}`, run_finished_at: iso(now) });
+      await notifySystem("sp-token", "Amazon Seller Central connection rejected", `Amazon rejected the SP-API token while sending review requests (${msg(e).slice(0, 200)}). Requests stop until it's authorised again.`, "/settings?tab=reviews");
       return { state: "needs reconnect", error: msg(e) };
     }
     await patchState({ last_error: msg(e) });

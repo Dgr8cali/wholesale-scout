@@ -100,7 +100,7 @@ Just before applying, the app reads each value from Amazon again. If it differs 
 
 Each result shows per change: **applied**, **stale**, **blocked by limit**, **waiting**, or **error** with Amazon's own message. A harvest's negative is sent only after its keyword went through. A change Amazon refused stays approved: apply it again once the cause is fixed. Changes that already went through aren't sent twice. A fully applied proposal isn't raised again for 30 days.
 
-After each run the app emails you a summary, once email is set up on the server.
+After each run the app emails you a summary (Settings → Notifications → Auto-run summary).
 
 **Proposals → Change log** lists every change sent, with its old and new value and Amazon's answer. **Undo** sends the old value back through the same call, and deletes anything that was created. An undo works only while applying is on, and only if Amazon still has the value that was applied; otherwise it's stale and nothing is sent. The bid limits don't apply to an undo, because it puts back what was there. Each undo is its own row in the log.
 

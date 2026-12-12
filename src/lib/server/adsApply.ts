@@ -16,7 +16,8 @@ import { spDelete, spList, spWrite, type SpContext, type SpEntity } from "../ads
 import { adsSession, markNeedsReconnect } from "./adsConnection";
 import { entityState } from "./adsOps";
 import { chunks, db, must } from "./db";
-import { appUrl, emailConfigured, escapeHtml, sendEmail } from "./email";
+import { appUrl, emailConfigured, escapeHtml } from "./email";
+import { notify } from "./notify";
 
 const DAY = 86_400_000;
 const num = (v: unknown) => (v == null || v === "" ? null : Number(v));
@@ -34,7 +35,7 @@ export interface ApplySettings {
   /** Why auto-apply switched itself off (3+ API errors, a rejected token), if it did. */
   autoOffReason: string | null;
   autoOffAt: string | null;
-  /** Whether run emails can go (RESEND_API_KEY and ALERT_EMAIL_TO set). */
+  /** Whether run emails can go (a mailer, SMTP or Resend, and ALERT_EMAIL_TO set). */
   emailConfigured: boolean;
 }
 
@@ -392,12 +393,12 @@ async function emailRun(runId: string, results: ProposalResult[]): Promise<boole
   const lines = results.map((r) => `${r.asin ?? "—"} · ${r.rule.replace(/_/g, " ")}: ${r.status}${r.message ? ` (${r.message})` : ""}${r.items.length ? `\n${r.items.map((i) => `   - ${i.what}: ${i.status}${i.error ? ` (${i.error})` : ""}${i.note ? ` [${i.note}]` : ""}`).join("\n")}` : ""}`);
   const url = `${appUrl()}/ads/proposals?tab=log`;
   try {
-    const r = await sendEmail({
+    const r = await notify("apply_results", {
       subject: `Ads applied: ${parts.join(", ") || "nothing"}`,
       text: `Run ${runId}\n\n${lines.join("\n")}\n\nChange log (undo): ${url}`,
       html: `<p>Run ${escapeHtml(runId)}</p><ul>${results.map((r) => `<li><b>${escapeHtml(r.asin ?? "—")}</b> · ${escapeHtml(r.rule.replace(/_/g, " "))}: ${escapeHtml(r.status)}${r.message ? ` (${escapeHtml(r.message)})` : ""}${r.items.length ? `<ul>${r.items.map((i) => `<li>${escapeHtml(i.what)}: ${escapeHtml(i.status)}${i.error ? ` (${escapeHtml(i.error)})` : ""}${i.note ? ` [${escapeHtml(i.note)}]` : ""}</li>`).join("")}</ul>` : ""}</li>`).join("")}</ul><p><a href="${escapeHtml(url)}">Change log (undo)</a></p>`,
     });
-    return r.sent;
+    return r.state === "sent" || r.state === "queued";
   } catch { return false; }
 }
 

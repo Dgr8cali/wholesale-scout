@@ -6,6 +6,17 @@ import { applyProposals, applySettings, saveApplySettings, undoChange } from "./
 import { __setDbForTests } from "./db";
 import { FakeDb } from "./fakeDb";
 
+vi.mock("./notify", async () => {
+  const e = await import("./email");
+  return {
+    notify: vi.fn(async (_kind: string, m: { subject: string; text: string; html: string }) => {
+      if (false) return { state: "not configured" };
+      const r = await e.sendEmail(m);
+      return r.sent ? { state: "sent" } : { state: "failed", reason: r.reason };
+    }),
+    notifySystem: vi.fn(async () => ({ state: "off" })),
+  };
+});
 vi.mock("./email", () => ({ sendEmail: vi.fn(async () => ({ sent: true })), emailConfigured: () => false, appUrl: () => "https://ws.example", escapeHtml: (s: string) => s }));
 
 const ENV = { ADS_CLIENT_ID: "cid", ADS_CLIENT_SECRET: "client-secret-value", ADS_REDIRECT_URI: "https://ws.example/api/ads/callback" };
