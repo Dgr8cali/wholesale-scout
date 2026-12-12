@@ -5,6 +5,9 @@ import { ngramTable } from "../ads/ngrams";
 import { restoresFor } from "../ads/snapshot";
 import { countByRule, DEFAULT_RULES, mergeRules, RULE_IDS, runRules, type Proposal, type RuleConfig, type RuleId, type RulesConfig, type RulesInput, type RuleTerm } from "../ads/rules";
 import { adsDashboard, adsSettings, loadAll } from "./ads";
+import { describeGoal, GOAL_LABEL, runGoalRules, ruleActions, type Goal } from "../ads/goals";
+import { resolveGoals } from "./adsGoals";
+import { applySettings, limitsFrom } from "./adsApply";
 import { changesAdType, tagAdType, type AdType } from "../ads/adType";
 import { listsByAsin } from "./adsKeywords";
 import { createBatch, entityState, guardsByAsin, launchPlans, rankHistory, stockByAsin } from "./adsOps";
@@ -40,7 +43,7 @@ const perf = (r: Record<string, unknown>) => ({ impressions: n(r.impressions), c
  * each campaign's figures over the latest bulk export's range (else its best figures), and the
  * entities from the bulk export.
  */
-async function rulesInput(): Promise<RulesInput> {
+async function rulesInput(goalOverride?: { asin: string; goal: Goal }): Promise<RulesInput> {
   const d = db();
   const [dash, all, lastBulk, ranges, daily, groups, kws, kwRanges, targets, placements, negatives, productAds] = await Promise.all([
     adsDashboard(), loadAll(),
@@ -79,8 +82,8 @@ async function rulesInput(): Promise<RulesInput> {
     const sku = ads.find((p) => p.asin === a.asin && !/archived/i.test(p.state ?? ""))?.sku ?? null;
     const i = a.insights;
     products[a.asin] = {
-      // In TACoS mode the dashboard's target is already the ACoS its TACoS target allows.
-      asin: a.asin, price: a.economics.priceSource ? a.economics.price : null, targetAcos: a.targetAcos, sku,
+      // In TACoS mode the dashboard's target is already the ACoS its TACoS target allows. A goal's own target is set by runGoalRules.
+      asin: a.asin, price: a.economics.priceSource ? a.economics.price : null, targetAcos: a.goal?.ownTarget ?? a.targetAcos, sku,
       stock: stock[a.asin] ?? null, guard: guards[a.asin] ?? null, launchStart: plans.find((p) => p.asin === a.asin)?.start_date ?? null,
       lists: lists[a.asin],
       tacos: i?.acosForTacos && i.targetTacos != null ? { targetTacos: i.targetTacos, adShare: i.acosForTacos.adShare, capped: i.acosForTacos.capped } : null,
@@ -102,8 +105,10 @@ async function rulesInput(): Promise<RulesInput> {
     terms.set(k, t);
   }
 
+  const goals = await resolveGoals(dash.asins.map((a) => ({ asin: a.asin, breakEvenAcos: a.economics.breakEvenAcos })), goalOverride);
   return {
     products,
+    goals: Object.fromEntries(Object.entries(goals).map(([asin, g]) => [asin, { resolved: g.resolved, brand: g.brand }])),
     campaigns: dash.campaigns.map((c) => {
       const b = bulkRanges.find((r) => r.campaign === c.id && range && r.date_from === range.from && r.date_to === range.to);
       const t = b ? perf(b) : c.totals ? { impressions: c.totals.impressions, clicks: c.totals.clicks, cost: c.totals.cost, orders: c.totals.orders, sales: c.totals.sales } : { impressions: null, clicks: 0, cost: 0, orders: 0, sales: 0 };
@@ -167,11 +172,48 @@ export async function dryRun(config?: Partial<Record<string, Partial<RuleConfig>
 }
 
 /**
+ * What changing a product's goal would do (nothing saved, nothing sent): old and new target ACoS, the
+ * bid floor and ceiling (the safety limits: a goal never goes above them) and the rules' ceiling
+ * multiple, which rules act and how, the budget and dayparting behaviour, and the proposals the
+ * rules would make for the product right now under each.
+ */
+export async function goalPreview(asin: string, goal: Goal) {
+  const cfg = await rulesConfig();
+  const [current, next, settings] = await Promise.all([rulesInput(), rulesInput({ asin, goal }), applySettings()]);
+  if (!current.products[asin]) throw new Error(`${asin} has no ads data yet: the goal can be set once its campaigns are imported`);
+  const dash = await adsDashboard();
+  const row = dash.asins.find((a) => a.asin === asin);
+  const be = row?.economics.breakEvenAcos ?? null;
+  const limits = limitsFrom(settings)(asin);
+  const side = async (input: RulesInput) => {
+    const g = input.goals?.[asin]?.resolved;
+    const r = await runTagged(input, cfg);
+    const mine = r.proposals.filter((p) => p.asin === asin);
+    const target = g?.targetAcos ?? input.products[asin].targetAcos;
+    return {
+      goal: g?.goal ?? "custom", label: GOAL_LABEL[g?.goal ?? "custom"], preset: g?.preset ?? null,
+      targetAcos: target, bidFloor: limits.floor, bidCeiling: limits.ceiling, ruleCeilingMult: g?.ceilingMult ?? 1, budgetCap: limits.budgetCap,
+      rules: g ? ruleActions(cfg, g) : [], budget: g?.budget ?? "both", dayparting: g?.dayparting ?? "switch",
+      lines: g ? describeGoal(g, be) : [], note: g?.note ?? null,
+      counts: Object.fromEntries(Object.entries(countByRule({ proposals: mine, notes: {} })).filter(([, v]) => v.total).map(([k, v]) => [k, v.total])),
+      proposals: mine.slice(0, 100).map((p) => ({ rule: p.rule, campaign: p.campaignName, label: p.entity.label, current: p.current, proposed: p.proposed, reason: p.reason })),
+      total: mine.length,
+    };
+  };
+  const [from, to] = await Promise.all([side(current), side(next)]);
+  return {
+    asin, breakEvenAcos: be, from, to,
+    safety: { killSwitch: settings.enabled, autoEnabled: settings.autoEnabled, maxMovePct: limits.maxMovePct, maxChanges: limits.maxChanges, floor: limits.floor, ceiling: limits.ceiling, budgetCap: limits.budgetCap, coolOffDays: 7 },
+    sendsToAmazon: false,
+  };
+}
+
+/**
  * The rules, with each proposal's changes marked with its campaign's ad type: SB and SD proposals come only from the
  * rules that may act on them (Negative, Bid down, Bid up, Pause, Budget) and only with changes the API takes for them.
  */
 async function runTagged(input: RulesInput, config: RulesConfig): Promise<ReturnType<typeof runRules>> {
-  const r = runRules(input, config);
+  const r = runGoalRules(input, config, input.goals);
   const camps = must(await db().from("ads_campaigns").select("campaign_id, ad_type"), "campaigns") as { campaign_id: string | null; ad_type: AdType | null }[];
   const types = new Map(camps.filter((c) => c.campaign_id).map((c) => [c.campaign_id!, c.ad_type ?? "SP"]));
   if (![...types.values()].some((t) => t !== "SP")) return r;

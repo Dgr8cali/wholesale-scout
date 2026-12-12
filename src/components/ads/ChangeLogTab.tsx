@@ -10,6 +10,7 @@ import { Button } from "@/components/ui/button";
 import { DataTable, type DataColumn } from "@/components/ui/data-table";
 import { TableSkeleton } from "@/components/ui/skeletons";
 import { StatusChip } from "@/components/ui/status-chip";
+import { GOAL_LABEL, type Goal } from "@/lib/ads/goals";
 import { api } from "@/lib/ui/client";
 
 interface LogRow {
@@ -21,7 +22,7 @@ interface LogRow {
 const ENTITY: Record<string, string> = { keywords: "Keyword", targets: "Target", campaigns: "Campaign", adGroups: "Ad group", productAds: "Product ad", negativeKeywords: "Negative keyword", campaignNegativeKeywords: "Campaign negative", negativeTargets: "Negative ASIN", campaignNegativeTargets: "Campaign negative ASIN",
   sbCampaigns: "SB campaign", sbAdGroups: "SB ad group", sbAds: "SB ad", sbKeywords: "SB keyword", sbNegativeKeywords: "SB negative keyword", sbTargets: "SB target",
   sdCampaigns: "SD campaign", sdAdGroups: "SD ad group", sdProductAds: "SD product ad", sdTargets: "SD target", sdNegativeTargets: "SD negative ASIN",
-  sbAsset: "SB creative asset" };
+  sbAsset: "SB creative asset", product: "Product" };
 const fieldName = (f: string) => (f.startsWith("placement:") ? `${f.slice(20).replace(/_/g, " ").toLowerCase()} placement` : f);
 function value(field: string, v: string | null): string {
   if (v == null) return "—";
@@ -30,6 +31,7 @@ function value(field: string, v: string | null): string {
   }
   if (field === "bid" || field === "budget") return Number.isFinite(Number(v)) ? `£${Number(v).toFixed(2)}` : v;
   if (field.startsWith("placement:")) return `+${v}%`;
+  if (field === "goal") return GOAL_LABEL[v as Goal] ?? v;
   return v;
 }
 const when = (iso: string) => new Date(iso).toLocaleString("en-GB", { timeZone: "Europe/London", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
@@ -84,7 +86,7 @@ export function ChangeLogTab() {
       id: "act", header: <span className="sr-only">Undo</span>, mobile: 3, className: "text-right whitespace-nowrap",
       cell: (r) => r.api_status !== "applied" || r.undone_by || r.undo_of || r.source === "launch" ? null : confirm === r.id ? (
         <span className="inline-flex gap-1">
-          <Button size="sm" variant="destructive" loading={busy === r.id} disabled={!!busy && busy !== r.id} onClick={() => undo(r.id)}>Send old value back</Button>
+          <Button size="sm" variant="destructive" loading={busy === r.id} disabled={!!busy && busy !== r.id} onClick={() => undo(r.id)}>{r.rule === "goal" ? "Put the old goal back" : "Send old value back"}</Button>
           <Button size="sm" variant="ghost" disabled={!!busy} onClick={() => setConfirm(null)}>Cancel</Button>
         </span>
       ) : (
@@ -95,7 +97,7 @@ export function ChangeLogTab() {
   return (
     <div className="space-y-3">
       {run && <p role="status" className="text-sm">Showing one automatic run&apos;s changes. <Link className="link" href="/ads/proposals?tab=log">Show every change</Link></p>}
-      <p className="max-w-3xl text-sm text-muted-foreground">Every change sent to Amazon Ads through the API, item by item. Undo sends the old value back through the same call (something created is deleted), only while applying is switched on and only if Amazon still has the value that was applied. Each undo is its own row.</p>
+      <p className="max-w-3xl text-sm text-muted-foreground">Every change sent to Amazon Ads through the API, item by item, and every product goal change (WS only: nothing sent). Undo sends the old value back through the same call (something created is deleted), only while applying is switched on and only if Amazon still has the value that was applied. Each undo is its own row.</p>
       <DataTable
         rows={rows}
         columns={columns}

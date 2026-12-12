@@ -17,7 +17,9 @@ import { applyProposals, applySettings, changeLog, saveApplySettings, undoChange
 import { autoRuns } from "./adsAuto";
 import { applyEdits, previewEdits } from "./adsEdit";
 import { queueExact } from "./adsKeywords";
-import { decide, listProposals, rulesConfig, saveRule } from "./adsRules";
+import { decide, goalPreview, listProposals, refreshProposals, rulesConfig, saveRule } from "./adsRules";
+import { GOAL_LABEL, GOALS, type Goal } from "../ads/goals";
+import { setProductGoal } from "./adsGoals";
 import { pullStatus } from "./adsApiPulls";
 import { db, must, selectAll } from "./db";
 import { daypartOverview, daypartSettings } from "./daypart";
@@ -110,6 +112,11 @@ export function periodRange(period: (typeof PERIODS)[number], now: Date): { from
 }
 
 /** A product's stock, as the tools show it (read-only). */
+/** A product's goal as the tools show it. */
+const goalView = (g: { goal: Goal; targetAcos: number | null; note: string | null; ownTarget: number } | undefined) => {
+  const goal = g?.goal ?? "custom";
+  return { goal, goal_label: GOAL_LABEL[goal], target_acos_pct: g?.targetAcos == null ? null : r2(g.targetAcos * 100), own_target_acos_pct: g ? r2(g.ownTarget * 100) : null, note: g?.note ?? null };
+};
 const stockView = (s: AsinStock | undefined) => s ? {
   fba_sellable: s.fbaSellable, fba_reserved: s.fbaReserved, fba_inbound: s.fbaInbound, home: s.home, ...(s.tiktokFbt ? { tiktok_fbt: s.tiktokFbt } : {}),
   total: s.total, units_per_day: s.perDay, days_of_cover: s.daysOfCover, fba_days_of_cover: s.fbaDaysOfCover, fba_synced_at: s.fbaSyncedAt, in_stock_records: s.inStock,
@@ -165,7 +172,7 @@ const readTools: ToolDef[] = [
   },
   {
     name: "list_products", title: "Ads products", write: false, changesAmazon: false,
-    description: `Products with ad campaigns: phase, target ACoS, spend, sales, ACoS, orders and auto-apply, over everything imported or pulled, and stock: FBA sellable, reserved and inbound, home stock (Stock's records), the total and days of cover (total ÷ units a day over 30 days). ${READ}`,
+    description: `Products with ad campaigns: phase, goal (custom, launch, grow, profit, defend, clear_stock: it sets the target ACoS from break-even), target ACoS, spend, sales, ACoS, orders and auto-apply, over everything imported or pulled, and stock: FBA sellable, reserved and inbound, home stock (Stock's records), the total and days of cover (total ÷ units a day over 30 days). ${READ}`,
     input: { limit: limitArg(25, 100), offset: offsetArg },
     run: async (a) => {
       const d = await adsDashboard();
@@ -174,14 +181,14 @@ const readTools: ToolDef[] = [
         asin: r.asin, title: d.looks[r.asin]?.title ?? r.title, phase: r.phase, target_acos_pct: r2(r.targetAcos * 100), campaigns: r.campaigns,
         spend: r2(r.totals.cost), sales: r2(r.totals.sales), orders: r.totals.orders, acos_pct: acos(r.totals.cost, r.totals.sales),
         break_even_acos_pct: r.economics.breakEvenAcos == null ? null : r2(r.economics.breakEvenAcos * 100), auto_apply: r.autoApply, auto_apply_days: r.autoApplyDays, from: r.from, to: r.to,
-        stock: stockView(stock.get(r.asin)),
+        goal: goalView(r.goal), stock: stockView(stock.get(r.asin)),
       })).sort((p, q) => q.spend - p.spend);
       return page(rows, a.limit as number, a.offset as number);
     },
   },
   {
     name: "get_product_dashboard", title: "Product dashboard", write: false, changesAmazon: false,
-    description: `One product's ads: totals and economics, its campaigns (spend, ACoS, state, budget), the last N days day by day, its top search terms, and its stock: FBA sellable, reserved and inbound, home stock (Stock's records), the total and days of cover. ${READ}`,
+    description: `One product's ads: totals and economics, its goal, its campaigns (spend, ACoS, state, budget), the last N days day by day, its top search terms, and its stock: FBA sellable, reserved and inbound, home stock (Stock's records), the total and days of cover. ${READ}`,
     input: { asin: asinArg, days: z.number().int().min(1).max(90).default(30) },
     run: async (a, ctx) => {
       const asin = a.asin as string, days = a.days as number;
@@ -204,7 +211,7 @@ const readTools: ToolDef[] = [
       return {
         asin, title: d.looks[asin]?.title ?? p?.title ?? null,
         product: p ? {
-          phase: p.phase, target_acos_pct: r2(p.targetAcos * 100), price: p.economics.price, break_even_acos_pct: p.economics.breakEvenAcos == null ? null : r2(p.economics.breakEvenAcos * 100),
+          phase: p.phase, goal: goalView(p.goal), target_acos_pct: r2(p.targetAcos * 100), price: p.economics.price, break_even_acos_pct: p.economics.breakEvenAcos == null ? null : r2(p.economics.breakEvenAcos * 100),
           all_time: { spend: r2(p.totals.cost), sales: r2(p.totals.sales), orders: p.totals.orders, clicks: p.totals.clicks, acos_pct: acos(p.totals.cost, p.totals.sales), from: p.from, to: p.to },
           by_ad_type: p.byType, auto_apply: p.autoApply, auto_apply_days: p.autoApplyDays, tacos: p.insights ?? null,
         } : null,
@@ -457,6 +464,41 @@ const writeTools: ToolDef[] = [
       const cfg = await saveRule(a.rule as string, a.mode === "off" ? { enabled: false } : { enabled: true, mode: a.mode as "propose" | "auto" });
       const r = cfg[a.rule as RuleId];
       return { rule: a.rule, enabled: r.enabled, mode: r.mode };
+    },
+  },
+  {
+    name: "set_product_goal", title: "Set a product's goal (preview, then set)", write: true, changesAmazon: false,
+    description: `Set a product's Ads goal: custom (today's values), launch, grow, profit, defend or clear_stock. A goal sets the target ACoS from the product's break-even ACoS, the rules' bid limits and which rules act, the budget direction and dayparting; the safety limits (kill switch, bid floor/ceiling, budget cap, largest move, cool-off) still win. Two steps: call with asin and goal to get a preview (old vs new target, limits, rules, budget behaviour and the proposals the rules would make now) and a preview_id; then call again with only preview_id to set it (within ${PREVIEW_MINUTES} minutes). ${WS_ONLY} It changes what the rules propose and what Auto applies from the next refresh: get the user's explicit yes.`,
+    input: {
+      preview_id: z.string().uuid().optional().describe("Set the goal of this preview (second step). Give nothing else."),
+      asin: asinArg.optional(),
+      goal: z.enum(GOALS).optional(),
+    },
+    run: async (a, ctx) => {
+      const now = ctx.now ?? new Date();
+      if (a.preview_id) {
+        const p = must(await db().from("mcp_edit_previews").select("*").eq("id", a.preview_id as string).maybeSingle(), "preview") as { id: string; client_id: string; inputs: unknown; expires_at: string; used_at: string | null } | null;
+        const inp = (p?.inputs ?? {}) as { tool?: string; asin?: string; goal?: Goal };
+        if (!p || p.client_id !== ctx.auth.clientId || inp.tool !== "set_product_goal" || !inp.asin || !inp.goal) throw new Error("No such preview: preview the goal first");
+        if (p.used_at) throw new Error("This preview was already used: preview again");
+        if (Date.parse(p.expires_at) <= now.getTime()) throw new Error(`The preview expired (${PREVIEW_MINUTES} minutes): preview again`);
+        must(await db().from("mcp_edit_previews").update({ used_at: now.toISOString() }).eq("id", p.id).is("used_at", null), "use preview");
+        const r = await setProductGoal(inp.asin, inp.goal, { source: "mcp" });
+        const refreshed = r.changed ? await refreshProposals().then(() => true, () => false) : false;
+        return { asin: r.asin, from: r.from, to: r.to, changed: r.changed, proposals_refreshed: refreshed, sent_to_amazon: false };
+      }
+      if (!a.asin || !a.goal) throw new Error("Give asin and goal for a preview, or preview_id to set a previewed goal");
+      const pv = await goalPreview(a.asin as string, a.goal as Goal);
+      const side = (x: typeof pv.from) => ({
+        goal: x.goal, goal_label: x.label, target_acos_pct: r2(x.targetAcos * 100), bid_floor: x.bidFloor, bid_ceiling: x.bidCeiling, rule_ceiling_multiple: x.ruleCeilingMult,
+        budget: x.budget, dayparting: x.dayparting, rules: x.rules, summary: x.lines, note: x.note, proposals_now: x.total, proposals_by_rule: x.counts, proposals: x.proposals.slice(0, 20),
+      });
+      const row = must(await db().from("mcp_edit_previews").insert({ client_id: ctx.auth.clientId, inputs: { tool: "set_product_goal", asin: a.asin, goal: a.goal }, confirm: {}, expires_at: new Date(now.getTime() + PREVIEW_MINUTES * 60_000).toISOString() }).select("id").single(), "save preview") as { id: string };
+      return {
+        preview_id: row.id, asin: a.asin, break_even_acos_pct: pv.breakEvenAcos == null ? null : r2(pv.breakEvenAcos * 100),
+        from: side(pv.from), to: side(pv.to), safety_limits: pv.safety, sends_to_amazon: false,
+        next: `Call set_product_goal with preview_id "${row.id}" to set it (within ${PREVIEW_MINUTES} minutes). Nothing is sent to Amazon.`,
+      };
     },
   },
   {

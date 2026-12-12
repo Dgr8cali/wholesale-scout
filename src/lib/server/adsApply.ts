@@ -113,7 +113,7 @@ export async function saveApplySettings(input: Partial<Pick<ApplySettings, "enab
   return applySettings();
 }
 
-function limitsFrom(s: ApplySettings): (asin: string | null) => ApplyLimits {
+export function limitsFrom(s: ApplySettings): (asin: string | null) => ApplyLimits {
   return (asin) => {
     const p = asin ? s.products.find((x) => x.asin === asin) : undefined;
     return { floor: p?.floor ?? s.floor, ceiling: p?.ceiling ?? s.ceiling, maxMovePct: s.maxMovePct, maxChanges: s.maxChanges, budgetCap: p?.budgetCap ?? null };
@@ -484,6 +484,11 @@ export async function undoChange(id: string, opts: Opts = {}): Promise<{ status:
   if (!row) throw new Error("No such change");
   if (row.rule === "dayparting_restore") return { status: "blocked", message: "A dayparting restore puts the base bid back and can't be undone: change the bid in Amazon Ads, or let dayparting's next window run", row: null };
   if (row.source === "launch") return { status: "blocked", message: "Part of a launch: archive the launch from Ads → Launch → Launches instead", row: null };
+  // A goal change is WS only: the old goal back, nothing sent to Amazon (so the kill switch doesn't apply).
+  if (row.rule === "goal") {
+    const r = await (await import("./adsGoals")).undoGoal(row, { source: opts.source === "mcp" ? "mcp" : "manual" });
+    return { status: r.status, message: r.message, row: r.row as ChangeLogRow | null };
+  }
   if (!(await applySettings()).enabled) return { status: "blocked", message: "Applying is switched off (Rules → Ad settings → Apply): turn it on to undo", row: null };
   // A direct edit is undone through the edit path (ad groups, strategies, dayparting's base); a negative it added is deleted as usual.
   if ((row.source === "manual" || row.source === "mcp") && row.rule === "manual" && row.field !== "create") return (await import("./adsEdit")).undoManual(row, { ...opts, source: opts.source === "mcp" ? "mcp" : "manual" });

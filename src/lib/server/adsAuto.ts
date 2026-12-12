@@ -148,8 +148,8 @@ export async function runAuto(now: Date = new Date(), deps: Deps = {}): Promise<
   const auto = Object.entries(rules).filter(([, r]) => r.enabled && r.mode === "auto").map(([id]) => id);
   if (!auto.length) return record("skipped", "No rule is set to Auto (Rules): proposals from rules in Propose wait for review", due.map(empty), null);
 
-  const rows: { id: string; rule: string; asin: string | null; status: string; changes: BulkChange[] | null }[] = [];
-  for (const c of chunks(due.map((p) => p.asin))) if (c.length) rows.push(...(must(await db().from("ads_proposals").select("id, rule, asin, status, changes").in("asin", c).in("status", ["open", "approved"]).in("rule", auto).order("created_at"), "auto proposals") as typeof rows));
+  const rows: { id: string; rule: string; asin: string | null; status: string; changes: BulkChange[] | null; grp?: string | null }[] = [];
+  for (const c of chunks(due.map((p) => p.asin))) if (c.length) rows.push(...(must(await db().from("ads_proposals").select("id, rule, asin, status, changes, grp").in("asin", c).in("status", ["open", "approved"]).in("rule", auto).order("created_at"), "auto proposals") as typeof rows));
 
   const cooling = await coolingSet(now);
   const changeRunId = crypto.randomUUID();
@@ -157,7 +157,8 @@ export async function runAuto(now: Date = new Date(), deps: Deps = {}): Promise<
   let errors = 0, stopReason: string | null = null;
   for (const p of due) {
     // Sponsored Brands and Display proposals are never applied automatically: Apply now only.
-    const mine = rows.filter((r) => r.asin === p.asin && (r.changes?.length ?? 0) > 0 && changesAdType(r.changes ?? []) === "SP");
+    // A goal's own proposals (Defend's campaign, Clear stock's pause-all) are proposals only: never applied automatically.
+    const mine = rows.filter((r) => r.asin === p.asin && (r.changes?.length ?? 0) > 0 && changesAdType(r.changes ?? []) === "SP" && !(r.grp ?? "").startsWith("Goal:"));
     const prod = empty(p);
     products.push(prod);
     const label = new Map(mine.map((r) => [r.id, describeLabel(r.changes, r.rule)]));

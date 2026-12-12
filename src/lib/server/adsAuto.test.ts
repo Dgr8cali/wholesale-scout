@@ -132,6 +132,16 @@ describe("the switches (everything off by default)", () => {
     expect(db.tables.ads_keywords.find((k) => k.keyword_id === "K1")!.bid).toBe(0.55); // the record follows Amazon
   });
 
+  it("a goal's own proposals (Clear stock's pause-all, Defend's campaign) are never applied automatically", async () => {
+    db.tables.ads_rules = [{ rule: "stock_guard", enabled: true, mode: "auto", thresholds: {} }, { rule: "bid_up", enabled: true, mode: "auto", thresholds: {} }];
+    db.tables.ads_proposals.push(proposal("p-goal", [{ kind: "campaign_state", campaignId: "C2", state: "paused" }], { rule: "stock_guard", grp: "Goal: Clear stock" }));
+    const a = amazon();
+    const run = (await runAuto(new Date(), { f: a.f, sleep: noSleep }))!;
+    expect(proposalOf(run, "p-goal")).toBeUndefined();
+    expect(prop("p-goal").status).toBe("open");
+    expect(log().map((r) => r.proposal_id)).toEqual(["p-bid"]);
+  });
+
   it("no rule set to Auto: skipped, nothing sent", async () => {
     for (const r of db.tables.ads_rules) r.mode = "propose";
     const a = amazon();

@@ -10,6 +10,7 @@ import { TableSkeleton } from "@/components/ui/skeletons";
 import { StatusChip } from "@/components/ui/status-chip";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { ALERT_TITLE } from "@/lib/listingWatch/kinds";
+import { GoalBadge } from "@/components/ads/GoalBits";
 import type { ListingRow } from "@/lib/server/listingWatch";
 import { api, when } from "@/lib/ui/client";
 import { cn } from "@/lib/utils";
@@ -28,6 +29,7 @@ const COLS: DataColumn<ListingRow>[] = [
       </Link>
     ),
   },
+  { id: "goal", header: "Goal", sortValue: (r) => r.goal ?? "custom", cell: (r) => <GoalBadge goal={r.goal} /> },
   { id: "type", header: "Type", sortValue: (r) => r.type, cell: (r) => <StatusChip tone="neutral" icon={false}>{r.type === "own_brand" ? "Own brand" : "Wholesale"}</StatusChip> },
   { id: "mine", header: "My price", numeric: true, mobile: 1, sortValue: (r) => r.myPrice, cell: (r) => (r.myPrice == null ? <span className="text-muted-foreground">no offer</span> : gbp(r.myPrice)) },
   { id: "lowest", header: "Lowest other", numeric: true, sortValue: (r) => r.lowestPrice, cell: (r) => <span className={cn(r.myPrice != null && r.lowestPrice != null && r.lowestPrice < r.myPrice && "text-warn-ink")}>{gbp(r.lowestPrice)}</span> },

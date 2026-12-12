@@ -1,7 +1,7 @@
 # Wholesale Scout: status
 
 Read this first in a new session. Keep it current: every commit that changes a feature updates
-it (what's built, the backlog, the rough edges). Last updated: 29 Dec 2026 (stock in the MCP product tools; the MCP server: Claude, as a claude.ai custom connector, uses WS at /mcp with OAuth 2.1; 13 read tools and 11 write tools through the UI's own functions, logged as source 'mcp'; Settings → Security → Connected apps).
+it (what's built, the backlog, the rough edges). Last updated: 30 Dec 2026 (Ads goal modes, step 7.1: one goal per product from its break-even ACoS, every product on Custom, previews, launch-plan suggestions, set_product_goal in the MCP server; before that, stock in the MCP product tools; the MCP server: Claude, as a claude.ai custom connector, uses WS at /mcp with OAuth 2.1; 13 read tools and 11 write tools through the UI's own functions, logged as source 'mcp'; Settings → Security → Connected apps).
 
 Wholesale Scout is a single-user Amazon UK seller's workbench: Next.js 16 (App Router, `proxy.ts`
 sign-in gate: passkeys, email links, extension tokens), self-hosted Supabase (Postgres, RLS on, service-role access from the server only),
@@ -677,6 +677,53 @@ Resend), `ALERT_EMAIL_TO`; a test email from Settings → Notifications reached 
 the server: Netcup blocks outbound mail ports (from the host, `mail.dgr8cali.co.uk` timed out on 465 and 587 on 20 Dec), and Resend
 sends over HTTPS. The SMTP path stays in the code and would be preferred again if `SMTP_HOST/USER/PASS` were set.
 
+## Ads goal modes (30 Dec 2026)
+
+Step 7.1. One **Goal** per product (Launch, Grow, Profit, Defend, Clear stock, Custom) drives its target ACoS, the rules' bid
+ceiling, which rules act and how, the Budget rule's direction and dayparting, all from the product's own break-even ACoS (BE).
+Migration 20261230000100: `ads_products.goal` (default 'custom', checked), `goal_brand`, `goal_set_at`; `ads_goal_presets` (one row,
+jsonb over the defaults); `ads_launch_plans.goal_phase` (existing plans set to 'baseline'); `ads_goal_suggestions`. **Every product is on
+Custom**: with no goal set, the rules run through the very same `runRules` call as before.
+- **Pure** (`src/lib/ads/goals.ts`): `DEFAULT_PRESETS` and `mergePresets`; `resolveGoal(goal, {breakEvenAcos, daysOfCover, fbaStock})`:
+  Launch BE × 1.3 capped at 80%, ceiling × 1.25, Bid down only over target × 1.5, Pause and Placement off, budget raise-only, dayparting
+  off; Grow BE × 1.0, Harvest/N-gram winner/Bid up/Placement on, Bid down over × 1.2; Profit BE × 0.65, Bid down/Negative/N-gram
+  negative/Pause on, Harvest/N-gram winner/Placement off, Bid up only under target × 0.6, budget cut-only, dayparting cuts only;
+  Defend: Profit elsewhere, exact keywords containing the brand or in the top-10 converting search terms at BE × 1.1 (Bid up at the usual
+  × 0.7 on them); Clear stock: BE × 1.5 while days of cover > 120 (editable), Profit at or under it (or unknown), pause-all at FBA 0.
+  No BE: the goal's rules, the product's own target. `goalRulesConfig` (a rule the goal switches on that is off in Rules runs in
+  Propose); `runGoalRules`: all Custom → `runRules` itself; otherwise one run with your config for Custom products and campaigns without
+  a product, one per distinct goal config, each keeping its own products' proposals. `RuleProduct.goal` carries budget direction,
+  ceiling multiple and Defend's brand/terms into Bid down, Bid up and Budget (`rules.ts`). Defend proposes a manual product-targeting
+  campaign on your own ASINs (`create_campaign`, £5/day, group "Goal: Defend") when no live target in its campaigns points at one; Clear
+  stock at FBA 0 proposes every live campaign paused (stock_guard key, group "Goal: Clear stock") and drops the campaign's other bid and
+  budget proposals. **Auto never applies a proposal whose group starts "Goal:"** (`adsAuto.ts`); `create_campaign` can't go through the
+  API anyway (bulk sheet only).
+- **Safety limits still win**: goals only change what's proposed; `planApply` keeps the kill switch, absolute floor/ceiling, budget cap,
+  largest move and the 7-day cool-off after them, unchanged.
+- **Server** (`src/lib/server/adsGoals.ts`): presets, `productGoals`, `resolveGoals` (stock via `stockForAsins` only when a product is
+  on Clear stock; no sales with stock = plenty of cover; Defend's brand = `goal_brand`, else the latest Listing guard brand),
+  `setProductGoal` (WS only; `ads_change_log` row rule 'goal', entity_type 'product', field 'goal', source manual/mcp), `undoGoal`
+  (through `undoChange`, works with the kill switch off), `daypartModes`/`daypartAllows` (applyHour skips, and the restore puts back,
+  moves the goal doesn't allow), `advanceGoalPhases` (watchdog: weeks 1–7 → Launch, the plan's steady step (day 49 by default) → Grow;
+  a new phase with the product on another goal makes one open suggestion per plan and phase, notify kind `ads_goals`, and a Today step;
+  'baseline' plans record their phase silently, so the deploy sent nothing), `decideGoalSuggestion`. The dashboard's targetAcos is the
+  goal's (`asinRows[].goal` with `ownTarget`); `rulesInput` hands the own target to the rules and the goals alongside.
+- **Preview** (`goalPreview` in `adsRules.ts`, `POST /api/ads/products/[asin]/goal/preview`): old vs new target ACoS, bid floor/ceiling
+  (the safety limits) and the rules' ceiling multiple, each goal rule on/off and how, budget and dayparting behaviour, and the proposals
+  the rules make now under each (dry, nothing saved). `PUT /api/ads/products/[asin]/goal` sets it and refreshes the proposals.
+  `/api/ads/goals/presets`, `/api/ads/goals/suggestions` (+ `/[id]` accept/dismiss).
+- **UI**: `GoalBadge` on each product's Dashboard section (the product page) and a Goal column on Ads → Listings; `GoalPanel` (picker,
+  Preview change dialog, launch-plan suggestion banner); Ads → Rules → Ad settings → **Goals** (`GoalPresetsEditor`); change log rows
+  "Product goal" with "Put the old goal back".
+- **MCP**: `set_product_goal` (write, WS only; asin + goal returns the preview and a preview_id, a second call with only the preview_id
+  sets it, same client, 10 min, once; logged source 'mcp'); list_products and get_product_dashboard include `goal` (goal, goal_label,
+  target_acos_pct, own_target_acos_pct, note).
+- **Tests**: `goals.test.ts` (each goal's values from BE, presets, config, Custom = identical results, Launch/Profit/Defend/Clear stock
+  behaviour on a fixture, safety limits after a goal, phases), `adsGoals.test.ts` (set/undo/change log, Clear stock stock read, brand,
+  presets, dayparting modes, launch-plan suggestions and emails, preview contents), `mcpTools.test.ts` (set_product_goal two steps,
+  goal in the read tools), `adsAuto.test.ts` (goal proposals never auto-applied).
+No goal has been set on a live product.
+
 ## MCP server: Claude connector (29 Dec 2026)
 
 Step 6.11. Claude (a claude.ai custom connector, or the MCP Inspector) uses WS without a browser at **https://ws.dgr8cali.co.uk/mcp**.
@@ -705,7 +752,7 @@ Migration 20261229000100: `mcp_clients`, `mcp_codes`, `mcp_tokens`, `mcp_audit`,
   (the 6.8 path: a call without preview_id previews and stores the exact edit for 10 min, with Amazon's value as `expected` when none is
   given; a second call with preview_id sends that, once, same client only), set_rule_mode, set_product_auto, set_auto_apply,
   set_apply_enabled, set_product_target (targets and budget cap), add_keyword_proposal (`queueExact` origin 'mcp': an **open** harvest
-  proposal, kept by the rules' refresh). No launch or archive tools. Descriptions of the three that change Amazon say "CHANGES AMAZON ADS".
+  proposal, kept by the rules' refresh), set_product_goal (step 7.1: preview, then set; WS only). No launch or archive tools. Descriptions of the three that change Amazon say "CHANGES AMAZON ADS".
   'mcp' edits count for the 7-day auto-apply cool-off, show in Recent edits and the change log ("via Claude"), and undo like manual ones.
 - **Results**: compact (pages: limit, offset, next_offset), numbers rounded; keys that look secret or about a buyer (token, email,
   address, order id…) dropped, strings passed through `redact()`; Amazon/Keepa free text (titles, names, terms, keywords, reasons,

@@ -39,6 +39,7 @@ import { ExplainPanel, TargetsPanel } from "@/components/ads/AiPanels";
 import { BidStateForm, BulkBidBar, CampaignDetailButton, EditButton, RecentEdits } from "@/components/ads/DirectEdit";
 import { AdTypeFilter, AdTypeSplit, AdTypeTag, isAdTypeFilter, type AdTypeFilterValue } from "@/components/ads/AdTypeBits";
 import type { AdType, Share, ShareBasis, TypeSplit } from "@/lib/ads/adType";
+import { GoalBadge, GoalPanel, type GoalState, type GoalSuggestion } from "@/components/ads/GoalBits";
 
 // The Import sheet and the imports history load when they're opened (the AI panels are on the
 // first screen, so they load with the page: lazily, their request would wait for their code).
@@ -56,7 +57,7 @@ interface Insights {
   health: { status: "ok" | "problem" | "not enough data"; message: string; problems: string[] };
 }
 interface AsinRow { asin: string; title: string | null; campaigns: number; totals: Totals; ratios: Ratios; economics: Economics; phase: "launch" | "steady"; targetAcos: number; profitAfterAds: number | null; from: string | null; to: string | null; insights?: Insights; harvestCampaignId: string | null; autoApply?: boolean; autoApplyDays?: number[];
-  byType?: Record<AdType, TypeSplit>; shared?: { campaign: string; name: string; share: number; basis: ShareBasis }[] }
+  byType?: Record<AdType, TypeSplit>; shared?: { campaign: string; name: string; share: number; basis: ShareBasis }[]; goal?: GoalState }
 interface CampaignRow {
   id: string; campaign_id: string | null; name: string; state: string | null; targeting: string | null; asin: string | null; asin_source: string | null;
   totals: Totals | null; ratios: Ratios | null; source: string | null; from: string | null; to: string | null; breakEvenAcos: number | null; targetAcos: number; profitAfterAds: number | null;
@@ -184,6 +185,9 @@ function Dashboard({ d, load, adType, setAdType }: { d: Dash; load: () => void; 
   const [pick, setPick] = useAdsProduct(products.map((p) => p.asin));
   const shown = (asin: string) => !pick || pick === asin;
   const unlisted = !!pick && !products.some((p) => p.asin === pick);
+  // Goal changes the launch plans suggest (a new phase), shown on their product.
+  const [suggestions, setSuggestions] = useState<GoalSuggestion[]>([]);
+  useEffect(() => { api<{ suggestions: GoalSuggestion[] }>("/api/ads/goals/suggestions").then((r) => setSuggestions(r.suggestions)).catch(() => setSuggestions([])); }, [d]);
   return (
     <div className="space-y-5">
       <div className="flex flex-wrap items-end gap-2">
@@ -200,8 +204,9 @@ function Dashboard({ d, load, adType, setAdType }: { d: Dash; load: () => void; 
       )}
       {!products.length && <p className="panel p-4 text-sm text-muted-foreground">No campaign is linked to a product yet: assign one below. Then see <Link className="link" href="/help/ads-playbook">Ads: the playbook</Link> for the weekly loop.</p>}
       {d.asins.filter((a) => shown(a.asin)).map((a) => (
-        <ProductSection key={a.asin} asin={a.asin} look={d.looks?.[a.asin]} stock={d.stock[a.asin]} plan={d.plans.find((p) => p.asin === a.asin)} onSaved={load}
+        <ProductSection key={a.asin} asin={a.asin} look={d.looks?.[a.asin]} stock={d.stock[a.asin]} plan={d.plans.find((p) => p.asin === a.asin)} onSaved={load} goal={a.goal}
           sub={`${a.campaigns} campaign${a.campaigns === 1 ? "" : "s"} · ${day(a.from)} – ${day(a.to)} · ${a.phase} · target ACoS ${pct(a.targetAcos, 0)}`}>
+          <GoalPanel asin={a.asin} state={a.goal} suggestion={suggestions.find((s) => s.asin === a.asin) ?? null} onChanged={load} />
           <AsinTile a={a} campaigns={d.campaigns.filter((c) => countsFor(c, a.asin))} onSaved={load} />
           <AdTypeSplit split={a.byType} shared={a.shared} />
           {a.insights && <ListingHealth h={a.insights.health} />}
@@ -237,7 +242,7 @@ function Dashboard({ d, load, adType, setAdType }: { d: Dash; load: () => void; 
 }
 
 /** A product: title, ASIN and image, stock, launch plan; open, its figures, campaigns, keywords and search terms. */
-function ProductSection({ asin, look, sub, stock, plan, onSaved, children }: { asin: string; look?: { title: string | null; image: string | null; candidate?: string | null }; sub: string; stock: Stock | undefined; plan: Plan | undefined; onSaved: () => void; children?: React.ReactNode }) {
+function ProductSection({ asin, look, sub, stock, plan, onSaved, goal, children }: { asin: string; look?: { title: string | null; image: string | null; candidate?: string | null }; sub: string; stock: Stock | undefined; plan: Plan | undefined; onSaved: () => void; goal?: GoalState; children?: React.ReactNode }) {
   const [open, setOpen] = useState(true);
   const [busy, setBusy] = useState(false);
   const fetchLook = async () => {
@@ -264,6 +269,7 @@ function ProductSection({ asin, look, sub, stock, plan, onSaved, children }: { a
             <h2 className="section-title">{look?.title ?? asin}</h2>
             <a className="link num text-xs" href={`https://www.amazon.co.uk/dp/${asin}`} target="_blank" rel="noreferrer">{asin}</a>
             <StockChip s={stock} />
+            {goal && <GoalBadge goal={goal.goal} />}
           </div>
           <div className="text-meta text-muted-foreground">{sub}{look?.candidate && <> · <Link href={`/pl/candidates/${look.candidate}`} className="link">Private label candidate →</Link></>}</div>
         </div>

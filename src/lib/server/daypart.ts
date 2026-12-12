@@ -17,6 +17,7 @@ import "server-only";
  *    so a crash mid-send still has something to put back.
  * 4. 17:50 UK: one summary notification (the daily digest's line) of the last 24 hours.
  */
+import { daypartAllows, daypartModes } from "./adsGoals";
 import {
   DAYPART_DEFAULTS, daypartBid, heatmap, proposeSchedule, restoreDecision, validSettings, windowAt, windowsOf,
   type DaypartSettings, type Heatmap, type HourRow, type HourStat, type ScheduleHour,
@@ -224,10 +225,12 @@ async function dueForRestore(rows: ActiveRow[], now: Date, all: boolean): Promis
     db().from("ads_products").select("asin, daypart").eq("daypart", true),
   ]);
   const on = new Set(((prods.data ?? []) as { asin: string }[]).map((p) => p.asin));
+  const modes = await daypartModes([...on]);
   return rows.flatMap((row) => {
     const why = Date.parse(row.window_end) <= now.getTime() ? "window ended"
       : !s.apply ? "dayparting set to Propose" : !apply.enabled ? "the Apply kill switch is off"
-      : !row.asin || !on.has(row.asin) ? "the product's Dayparting switch is off" : null;
+      : !row.asin || !on.has(row.asin) ? "the product's Dayparting switch is off"
+      : !daypartAllows(modes.get(row.asin), row.pct) ? "the product's goal doesn't allow it" : null;
     return why ? [{ row, why }] : [];
   });
 }
@@ -410,7 +413,9 @@ async function applyHour(now: Date, opts: { f?: typeof fetch; sleep?: (ms: numbe
   if (!prods.length) return { ...res, status: "skipped", reason: "no product has Dayparting on" };
   const scheds = must(await db().from("ads_daypart_schedules").select("*").in("asin", prods.map((p) => p.asin)).eq("enough_data", true), "schedules") as ScheduleRow[];
   const h = ukHour(now);
-  const inWindow = scheds.map((sc) => ({ sc, w: windowAt(sc.hours ?? [], h.hour) })).filter((x) => x.w);
+  // Under the switch, the goal: Launch has no dayparting, Profit cuts only.
+  const modes = await daypartModes(prods.map((p) => p.asin));
+  const inWindow = scheds.map((sc) => ({ sc, w: windowAt(sc.hours ?? [], h.hour) })).filter((x) => x.w && daypartAllows(x.sc.asin ? modes.get(x.sc.asin) : undefined, x.w.pct));
   if (!inWindow.length) return { ...res, status: "skipped", reason: "no schedule has a window this hour" };
 
   let ctx: SpContext;

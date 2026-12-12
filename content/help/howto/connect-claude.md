@@ -31,6 +31,8 @@ Three tools change Amazon Ads: **apply_proposals**, **direct_edit** and **undo_c
 
 The other write tools change Wholesale Scout only: approving or dismissing proposals, rule modes, auto-apply, targets and budget caps. **add_keyword_proposal** only creates a proposal. You approve or apply it yourself.
 
+**set_product_goal** sets a product's [goal](/help/howto/ads-goals), in two steps like direct_edit. The first call returns a preview: the old and new target ACoS, the bid limits, which rules act, and the proposals the rules would make now. A second call with that preview's id sets the goal, within 10 minutes. It changes what the rules propose, but nothing is sent to Amazon.
+
 There are no launch or archive tools.
 
 Ask Claude to tell you what it will change before it calls a tool that changes Amazon.
@@ -42,6 +44,8 @@ When Claude lists your products or opens one product's dashboard, it also sees e
 - FBA sellable, reserved and inbound, from Amazon's inventory sync;
 - home stock, from your Stock records;
 - the total, and days of cover (the total divided by units sold a day over the last 30 days).
+
+Claude also sees each product's goal and the target ACoS the goal gives it.
 
 Claude can only read stock. It can't change it.
 

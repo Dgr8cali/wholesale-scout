@@ -1,3 +1,4 @@
+import { GOAL_LABEL, type Goal } from "../ads/goals";
 import { preferApi } from "../ads/source";
 import "server-only";
 import { ALERT_TITLE } from "../listingWatch/kinds";
@@ -67,6 +68,8 @@ export interface TodayFacts {
     reviewAlerts?: { id: string; asin: string; title: string | null; kind: "rating_drop" | "low_rating"; detail: string; createdAt: string }[];
     /** Open listing-watch alerts (possible hijacker, Buy Box lost, undercut, no Buy Box). */
     listingAlerts?: { id: string; asin: string; title: string | null; kind: string; detail: string; createdAt: string }[];
+    /** Open goal suggestions: a launch plan reached a new phase (Launch, then Grow). */
+    goalSuggestions?: { id: string; asin: string; title: string | null; from: string; to: string; reason: string; createdAt: string }[];
   };
   stock: {
     missingCosts: { purchaseId: string; name: string; asin: string; supplier: string | null; units: number; orderedOn: string; landed: number | null; unitCost: number | null }[];
@@ -195,6 +198,15 @@ export function buildSteps(f: TodayFacts, now: Date): NextStep[] {
   }
 
   /* ---------- Ads ---------- */
+  for (const g of f.ads.goalSuggestions ?? []) {
+    out.push({
+      id: `ads:goal:${g.id}`, workspace: "Ads", priority: 2, minutes: 3, since: g.createdAt,
+      title: `Set ${shortName(g.title, g.asin)}'s goal to ${GOAL_LABEL[g.to as Goal] ?? g.to}?`,
+      why: `${g.reason} Now ${GOAL_LABEL[g.from as Goal] ?? g.from}. Nothing changes until you set it: preview it on the product.`,
+      cta: { label: "Preview the goal", href: `/ads/dashboard?asin=${g.asin}` },
+      fingerprint: g.id,
+    });
+  }
   for (const a of f.ads.reviewAlerts ?? []) {
     out.push({
       id: `ads:review-alert:${a.id}`, workspace: "Ads", priority: 1, minutes: 5, since: a.createdAt,
@@ -451,6 +463,7 @@ async function adsFacts(): Promise<TodayFacts["ads"]> {
   // Before the review tracker's migration there's no table: no alerts.
   const alerts = await d.from("review_alerts").select("id, asin, kind, detail, created_at").is("dismissed_at", null).then((r) => (r.error ? [] : (r.data ?? []) as { id: string; asin: string; kind: "rating_drop" | "low_rating"; detail: string; created_at: string }[]), () => []);
   const listing = await d.from("listing_alerts").select("id, asin, kind, detail, created_at, seller_id").is("resolved_at", null).is("dismissed_at", null).then((r) => (r.error ? [] : (r.data ?? []) as { id: string; asin: string; kind: string; detail: string; created_at: string; seller_id: string | null }[]), () => []);
+  const goalRows = await d.from("ads_goal_suggestions").select("id, asin, from_goal, to_goal, reason, created_at").eq("status", "open").then((r) => (r.error ? [] : (r.data ?? []) as { id: string; asin: string; from_goal: string; to_goal: string; reason: string; created_at: string }[]), () => []);
   const sellerName = await cachedSellerNames(listing.map((a) => a.seller_id)).catch(() => new Map<string, string | null>());
   const byAsin = new Map<string, boolean>();
   for (const c of must(camps, "campaigns") as CampaignRow[]) {
@@ -465,6 +478,7 @@ async function adsFacts(): Promise<TodayFacts["ads"]> {
     proposals: (must(props, "proposals") as { asin: string | null; rule: string; created_at: string }[])
       .map((p) => ({ asin: p.asin, title: p.asin ? titles.get(p.asin) ?? null : null, rule: p.rule, createdAt: p.created_at })),
     reviewAlerts: alerts.map((a) => ({ id: a.id, asin: a.asin, title: titles.get(a.asin) ?? null, kind: a.kind, detail: a.detail, createdAt: a.created_at })),
+    goalSuggestions: goalRows.map((g) => ({ id: g.id, asin: g.asin, title: titles.get(g.asin) ?? null, from: g.from_goal, to: g.to_goal, reason: g.reason, createdAt: g.created_at })),
     listingAlerts: listing.map((a) => ({ id: a.id, asin: a.asin, title: titles.get(a.asin) ?? null, kind: a.kind, detail: namedDetail(a.detail, a.seller_id, a.seller_id ? sellerName.get(a.seller_id) : null), createdAt: a.created_at })),
   };
 }

@@ -10,6 +10,8 @@ import { getKeepa } from "../keepa/client";
 import { activeRateCard, chunks, db, must, selectAll } from "./db";
 import { saveSnapshot } from "./process";
 import { preferApi } from "../ads/source";
+import { resolveGoals } from "./adsGoals";
+import type { Goal, PresetGoal } from "../ads/goals";
 
 /* ===================== settings ===================== */
 
@@ -478,6 +480,8 @@ export async function adsDashboard(lookAsins: string[] = [], opts: { adType?: Ad
     shared: { campaign: string; name: string; share: number; basis: ShareBasis }[];
     harvestCampaignId: string | null;
     autoApply: boolean; autoApplyDays: number[];
+    /** Its Ads goal (Custom: today's values); targetAcos above is the goal's when it sets one. */
+    goal?: { goal: Goal; preset: PresetGoal | null; targetAcos: number | null; note: string | null; ownTarget: number };
   }[] = [];
   const econByAsin = new Map<string, AsinEconomics>();
   const shareOf = (id: string, asin: string) => shares.get(id)?.find((x) => x.asin === asin);
@@ -511,6 +515,14 @@ export async function adsDashboard(lookAsins: string[] = [], opts: { adType?: Ad
     const i = insights[r.asin];
     r.insights = i;
     if (i?.acosForTacos) r.targetAcos = i.acosForTacos.acos;
+  }
+  // The goal: its target (from break-even) over the product's own; Custom changes nothing.
+  const goals = await resolveGoals(asinRows.map((r) => ({ asin: r.asin, breakEvenAcos: r.economics.breakEvenAcos }))).catch(() => ({} as Awaited<ReturnType<typeof resolveGoals>>));
+  for (const r of asinRows) {
+    const g = goals[r.asin]?.resolved;
+    if (!g) continue;
+    r.goal = { goal: g.goal, preset: g.preset, targetAcos: g.targetAcos, note: g.note, ownTarget: r.targetAcos };
+    if (g.targetAcos != null) r.targetAcos = g.targetAcos;
   }
   const effectiveTarget = (asin: string | null) => (asin ? asinRows.find((r) => r.asin === asin)?.targetAcos ?? targetFor(asin).target : targetFor(asin).target);
 

@@ -5,6 +5,7 @@
  * that make the change (src/lib/ads/bulk.ts). Pure: the server feeds it data, the tests feed it the
  * pill box account's bulk export.
  */
+import type { GoalInput } from "./goals";
 import type { BulkChange } from "./bulk";
 import { harvestDestination, type HarvestDestination } from "./destination";
 import { dailySignals, windowOf, type DailyRow, type DailySignals } from "./daily";
@@ -214,6 +215,14 @@ export interface RuleProduct {
   listingProblem?: string | null;
   /** "Harvest into campaign": the Amazon campaign ID harvested terms go to; null picks the newest enabled Exact one. */
   harvestCampaignId?: string | null;
+  /**
+   * Its Ads goal (goals.ts), when not Custom: which way Budget may move, Bid up's ceiling multiple, and
+   * Defend's brand and top converting exact keywords (their own target; bid up allowed on them).
+   */
+  goal?: {
+    name: string; budget: "both" | "raise" | "cut"; ceilingMult: number;
+    defend: { targetAcos: number; underTarget: number; brand: string[]; terms: string[] } | null;
+  } | null;
 }
 export interface RuleCampaign extends Perf {
   id: string; campaignId: string | null; name: string; asin: string | null; targeting: string | null; state: string | null;
@@ -240,6 +249,8 @@ export interface RuleNegative { campaign: string; adGroupId: string | null; text
 
 export interface RulesInput {
   products: Record<string, RuleProduct>;
+  /** Each product's Ads goal (goals.ts runGoalRules); none or all Custom: the rules as they are. */
+  goals?: Record<string, GoalInput> | null;
   campaigns: RuleCampaign[]; adGroups: RuleAdGroup[]; keywords: RuleKeyword[]; targets: RuleTarget[];
   placements: RulePlacement[]; terms: RuleTerm[]; negatives: RuleNegative[];
   /** Organic rank checks per product and keyword (lower case), oldest first; position null = not in the top 48. */
@@ -314,6 +325,13 @@ export function runRules(input: RulesInput, config: RulesConfig = DEFAULT_RULES)
   const th = (r: RuleId) => config[r]?.thresholds ?? DEFAULT_RULES[r].thresholds;
   const campaign = new Map(input.campaigns.map((c) => [c.id, c]));
   const product = (c: RuleCampaign) => (c.asin ? input.products[c.asin] ?? null : null);
+  /** Goal Defend: an exact keyword with the brand in it, or one of the top converting search terms, runs at the defend target. */
+  const defended = (p: RuleProduct | null, text: string, matchType: string) => {
+    const d = p?.goal?.defend;
+    if (!d || !isExact(matchType)) return null;
+    const t = text.trim().toLowerCase();
+    return d.brand.some((b) => containsPhrase(t, b)) || d.terms.includes(t) ? d : null;
+  };
 
   /* ---- Each rule's window: the last N days of the data (to the latest import) ---- */
   const lb = (r: RuleId) => config[r]?.lookbackDays ?? RULES.find((x) => x.id === r)!.lookback ?? 60;
@@ -562,14 +580,16 @@ export function runRules(input: RulesInput, config: RulesConfig = DEFAULT_RULES)
   if (on("bid_down")) {
     const t = th("bid_down");
     const items = [
-      ...input.keywords.map((k) => ({ x: k as Perf, id: k.keywordId, kind: "keyword" as const, label: `${k.text} (${k.matchType.toLowerCase()})`, campaign: k.campaign, adGroupId: k.adGroupId, bid: k.bid, state: k.state })),
-      ...input.targets.map((k) => ({ x: k as Perf, id: k.targetId, kind: "target" as const, label: k.expression, campaign: k.campaign, adGroupId: k.adGroupId, bid: k.bid, state: k.state })),
+      ...input.keywords.map((k) => ({ x: k as Perf, id: k.keywordId, kind: "keyword" as const, label: `${k.text} (${k.matchType.toLowerCase()})`, text: k.text, matchType: k.matchType, campaign: k.campaign, adGroupId: k.adGroupId, bid: k.bid, state: k.state })),
+      ...input.targets.map((k) => ({ x: k as Perf, id: k.targetId, kind: "target" as const, label: k.expression, text: k.expression, matchType: "", campaign: k.campaign, adGroupId: k.adGroupId, bid: k.bid, state: k.state })),
     ];
     for (const it of items) {
       const c = campaign.get(it.campaign);
       if (!c || !live(it.state) || it.x.clicks < t.minClicks || paused.has(it.id)) continue;
       const a = acosOf(it.x);
-      const p = a != null ? needsPrice("bid_down", c) : null;
+      const p0 = a != null ? needsPrice("bid_down", c) : null;
+      const dk = it.kind === "keyword" ? defended(p0, it.text, it.matchType) : null;
+      const p = p0 && dk ? { ...p0, targetAcos: dk.targetAcos } : p0;
       if (!p || a == null || a <= p.targetAcos * t.overTarget || unexportable("bid_down", c)) continue;
       const current = it.bid ?? input.adGroups.find((g) => g.adGroupId === it.adGroupId)?.defaultBid ?? null;
       if (current == null) continue;
@@ -624,9 +644,13 @@ export function runRules(input: RulesInput, config: RulesConfig = DEFAULT_RULES)
     for (const k of input.keywords) {
       const c = campaign.get(k.campaign);
       if (!c || !live(k.state) || k.orders < t.minOrders || k.bid == null) continue;
-      const p = needsPrice("bid_up", c);
+      const p0 = needsPrice("bid_up", c);
+      const dk = defended(p0, k.text, k.matchType);
+      // Defend: brand and top terms at the defend target, with the usual Bid up multiple.
+      const p = p0 && dk ? { ...p0, targetAcos: dk.targetAcos } : p0;
+      const under = dk ? dk.underTarget : t.underTarget;
       const a = acosOf(k);
-      if (!p || a == null || a >= p.targetAcos * t.underTarget) continue;
+      if (!p || a == null || a >= p.targetAcos * under) continue;
       if (p.listingProblem) { note("bid_up", `${p.asin}: ${p.listingProblem} Bid up is held back for it until the listing converts`); continue; }
       // Impressions compare week on week; days out of budget count over the rule's window.
       const sg = signalsFor("bid_up", c, 7);
@@ -634,7 +658,7 @@ export function runRules(input: RulesInput, config: RulesConfig = DEFAULT_RULES)
       const limitedDays = signalsOver(c, lb("bid_up"))?.budgetLimitedDays ?? 0;
       const limited = limitedDays >= bt.hitDays;
       const sm = smooth(k, c.asin);
-      const ceiling = round2(p.targetAcos * p.price! * sm.v);
+      const ceiling = round2(p.targetAcos * p.price! * sm.v * (p.goal?.ceilingMult ?? 1));
       const falling = sg.impressionsChange != null && sg.impressionsChange <= -t.impressionsFall / 100;
       if ((!limited && !falling) || unexportable("bid_up", c)) continue;
       const bid = Math.min(t.cap, round2(k.bid * (1 + t.step / 100)), ceiling);
@@ -647,7 +671,7 @@ export function runRules(input: RulesInput, config: RulesConfig = DEFAULT_RULES)
         ...base("bid_up", c), key: `kw:${k.keywordId}`,
         entity: { type: "keyword", label: `${k.text} (${k.matchType.toLowerCase()})`, campaignId: c.campaignId, adGroupId: k.adGroupId, keywordId: k.keywordId, targetId: null },
         current: gbp(k.bid), proposed: gbp(bid),
-        reason: `${perfTxt(k)} = ${pct(a)} ACoS, under ${t.underTarget} × the ${pct(p.targetAcos, 0)} target${rangeTxt}, and ${why}. Raised ${t.step}%, at most ${gbp(ceiling)}: the bid for the target at ${pct(sm.v)} smoothed conversion (${sm.txt}).`,
+        reason: `${perfTxt(k)} = ${pct(a)} ACoS, under ${under} × the ${pct(p.targetAcos, 0)} ${dk ? "defend " : ""}target${rangeTxt}, and ${why}. Raised ${t.step}%, at most ${gbp(ceiling)}: the bid for the target at ${pct(sm.v)} smoothed conversion (${sm.txt})${(p.goal?.ceilingMult ?? 1) !== 1 ? `, × ${p.goal!.ceilingMult} for the ${p.goal!.name} goal` : ""}.`,
         confidence: confidence(k.clicks, k.orders), effect: `Up to ${t.step}% more per click on a keyword selling at ${pct(a)} ACoS`,
         changes: [{ kind: "keyword_bid", campaignId: c.campaignId!, adGroupId: k.adGroupId, keywordId: k.keywordId, bid }],
         clicks: k.clicks, orders: k.orders,
@@ -708,10 +732,11 @@ export function runRules(input: RulesInput, config: RulesConfig = DEFAULT_RULES)
       const sp: Perf = spanW;
       const sa = acosOf(sp);
       let next: number | null = null, reason = "", conf: Perf = wk;
-      if (hits >= bt.hitDays && wa != null && wa <= p.targetAcos) {
+      const may = p.goal?.budget ?? "both";
+      if (may !== "cut" && hits >= bt.hitDays && wa != null && wa <= p.targetAcos) {
         next = round2(c.budget * (1 + bt.up / 100));
         reason = `Spent its ${gbp(c.budget)} budget on ${hits} of the last ${lb("budget")} days at ${pct(wa)} ACoS (target ${pct(p.targetAcos, 0)}): ${perfTxt(wk)}.`;
-      } else if (span.length >= bt.overDays && sa != null && sa > p.targetAcos * bt.overTarget) {
+      } else if (may !== "raise" && span.length >= bt.overDays && sa != null && sa > p.targetAcos * bt.overTarget) {
         next = round2(c.budget * (1 - bt.down / 100));
         reason = `${acosTxt(sa)} over the last ${bt.overDays} days, over ${bt.overTarget} × the ${pct(p.targetAcos, 0)} target: ${perfTxt(sp)}.`;
         conf = sp;

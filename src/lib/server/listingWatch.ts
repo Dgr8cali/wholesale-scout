@@ -14,6 +14,8 @@ import { landedCosts, profitSettings, skuAsins } from "./profit";
 import { getSpApi, isSpTokenRejected, SpApiError, type SpApiClient } from "../spapi/client";
 import { db, must, selectAll } from "./db";
 import { appUrl } from "./email";
+import { productGoals } from "./adsGoals";
+import type { Goal } from "../ads/goals";
 import { buildAlertEmail, namedDetail, type SellerInfo } from "../alertEmail";
 import { cachedSellerNames, sellerNames } from "./sellerNames";
 import { notify, notifySystem } from "./notify";
@@ -421,6 +423,8 @@ export interface ListingRow {
   offers: number | null; fbaStock: number; lastCheck: string | null; lastGuardCheck: string | null;
   openAlerts: number; alertKinds: AlertKind[]; needsAttention: boolean; reasons: string[];
   economics: MatchEconomics | null;
+  /** Its Ads goal (custom when none is set). */
+  goal?: Goal;
 }
 
 export async function listingsOverview(now = new Date()): Promise<{ rows: ListingRow[]; run: { lastFinishedAt: string | null; lastError: string | null } }> {
@@ -479,5 +483,7 @@ export async function listingsOverview(now = new Date()): Promise<{ rows: Listin
     const g = await d.from("listing_guard_snapshots").select("asin, title, checked_at").in("asin", missing).order("checked_at", { ascending: false });
     for (const x of ((g.error ? [] : g.data ?? []) as { asin: string; title: string | null }[])) { const row = rows.find((r) => r.asin === x.asin); if (row && !row.title && x.title) row.title = x.title; }
   }
+  const goals = await productGoals(rows.map((r) => r.asin)).catch(() => new Map());
+  for (const r of rows) r.goal = goals.get(r.asin)?.goal ?? "custom";
   return { rows, run: { lastFinishedAt: st?.last_finished_at ?? null, lastError: st?.last_error ?? null } };
 }
