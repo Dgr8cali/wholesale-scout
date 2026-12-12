@@ -8,6 +8,8 @@ import { ErrorState } from "@/components/States";
 import { Button } from "@/components/ui/button";
 import { DataTable, type DataColumn } from "@/components/ui/data-table";
 import { SectionTitle } from "@/components/ui/info-tip";
+import { AdTypeFilter, type AdTypeFilterValue } from "@/components/ads/AdTypeBits";
+import { AD_TYPE_LABEL, AD_TYPES, type AdType, type ShareBasis, type TypeSplit } from "@/lib/ads/adType";
 import { Input } from "@/components/ui/input";
 import { PageHeader } from "@/components/ui/page-header";
 import { TableSkeleton } from "@/components/ui/skeletons";
@@ -25,6 +27,7 @@ interface Data {
   missingLanded: { sku: string | null; asin: string | null; units: number }[];
   range: { from: string | null; to: string | null };
   titles: Record<string, string | null>; vat: Vat; currencies: string[]; unparsed: string[];
+  adTypes?: Record<string, { byType: Record<AdType, TypeSplit>; shared: { name: string; share: number; basis: ShareBasis }[] }>;
   sync: { configured: boolean; cursor: string | null; pass: string | null; backfill_from: string | null; backfilled_at: string | null; last_pass_finished_at: string | null; last_error: string | null; needs_reconnect: boolean; reconnect_reason: string | null };
 }
 
@@ -38,6 +41,39 @@ const KIND: Record<string, string> = {
   reimbursement: "Reimbursement", adjustment: "Adjustment", ads: "Ad charge (counted from the Ads API)", coupon_deal: "Coupon / deal fee", fulfilment: "Fulfilment",
   reserve: "Reserve (balance held back)", balance: "Card top-up / transfer (not a cost)", other: "Other", unparsed: "Not counted", ads_unmapped: "Ad spend, unmapped campaigns",
 };
+/**
+ * Per product, the last 30 days' ad spend, sales and ACoS by SP, SB and SD (all of it is in the profit above; the
+ * filter only narrows this table). SB campaigns showing several products say how their spend was split.
+ */
+function AdTypesSection({ adTypes, titles }: { adTypes?: Data["adTypes"]; titles: Data["titles"] }) {
+  const [type, setType] = useState<AdTypeFilterValue>("all");
+  const products = Object.entries(adTypes ?? {}).sort((a, b) => AD_TYPES.reduce((x, t) => x + b[1].byType[t].cost, 0) - AD_TYPES.reduce((x, t) => x + a[1].byType[t].cost, 0));
+  if (!products.length) return null;
+  const counts = Object.fromEntries(AD_TYPES.map((t) => [t, products.filter(([, v]) => v.byType[t].cost > 0).length])) as Record<AdType, number>;
+  const types = type === "all" ? AD_TYPES.filter((t) => t === "SP" || counts[t] > 0) : [type];
+  return (
+    <section className="space-y-3">
+      <SectionTitle title="Ad spend by type, last 30 days">Every ad type&apos;s spend is in the profit above. A Sponsored Brands campaign showing several products has its spend split by each product&apos;s share of the campaign&apos;s attributed sales (Amazon&apos;s purchased-product report), or equally while it has none; each split is named under the product.</SectionTitle>
+      <AdTypeFilter value={type} onChange={setType} counts={counts} />
+      <div className="overflow-x-auto">
+        <table className="w-full text-sm">
+          <caption className="sr-only">Ad spend, sales and ACoS by ad type per product, last 30 days</caption>
+          <thead><tr className="text-meta text-muted-foreground"><th className="py-1 text-left font-medium">Product</th>{types.map((t) => <th key={t} className="py-1 text-right font-medium" title={AD_TYPE_LABEL[t]}>{t} spend · sales · ACoS</th>)}</tr></thead>
+          <tbody>{products.filter(([, v]) => types.some((t) => v.byType[t].cost > 0 || v.byType[t].sales > 0)).map(([asin, v]) => (
+            <tr key={asin} className="border-t border-border/60 align-top">
+              <th scope="row" className="py-1.5 pr-3 text-left font-normal">
+                <span className="num">{asin}</span>{titles[asin] ? <span className="text-muted-foreground"> · {titles[asin]!.slice(0, 50)}</span> : null}
+                {v.shared.map((x) => <div key={x.name} className="text-meta text-muted-foreground">{x.name}: {pct(x.share)}, {x.basis === "sales" ? "by attributed sales" : "split equally (no sales yet)"}</div>)}
+              </th>
+              {types.map((t) => <td key={t} className="num py-1.5 text-right">{gbp(v.byType[t].cost)} · {gbp(v.byType[t].sales)} · {pct(v.byType[t].acos)}</td>)}
+            </tr>
+          ))}</tbody>
+        </table>
+      </div>
+    </section>
+  );
+}
+
 const Money = ({ v }: { v: number | null }) => <span className={v != null && v < 0 ? "text-danger" : undefined}>{gbp(v)}</span>;
 
 function Tile({ icon: Icon, label, value, hint, bad }: { icon: LucideIcon; label: string; value: string; hint?: string; bad?: boolean }) {
@@ -200,6 +236,8 @@ export default function ProfitPage() {
           </details>
         )}
       </section>
+
+      <AdTypesSection adTypes={data.adTypes} titles={data.titles} />
 
       {otherWeeks.length > 0 && (
         <section className="space-y-3">

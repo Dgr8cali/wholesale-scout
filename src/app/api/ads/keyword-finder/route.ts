@@ -10,7 +10,8 @@ export const GET = handle(async (req: NextRequest) => {
   const asin = req.nextUrl.searchParams.get("asin");
   if (asin != null) {
     if (!ASIN.test(asin)) return Response.json({ error: "That isn't an ASIN" }, { status: 400 });
-    return Response.json(await keywordFinder(asin));
+    const t = req.nextUrl.searchParams.get("adType");
+    return Response.json(await keywordFinder(asin, new Date(), { adType: t === "SP" || t === "SB" || t === "SD" ? t : "all" }));
   }
   return Response.json(await finderStatus());
 });

@@ -15,6 +15,27 @@
 import type { BulkChange } from "./bulk";
 import type { EntityState } from "./snapshot";
 import type { SpEntity } from "../adsapi/sp";
+import type { SbSdEntity } from "../adsapi/sbsd";
+
+/** Any entity a change can go to: Sponsored Products v3, or Sponsored Brands and Display. */
+export type AdsEntity = SpEntity | SbSdEntity;
+type Base = "keywords" | "targets" | "campaigns" | "negativeKeywords" | "campaignNegativeKeywords" | "negativeTargets";
+const SB_OF: Partial<Record<Base, SbSdEntity>> = { keywords: "sbKeywords", targets: "sbTargets", campaigns: "sbCampaigns", negativeKeywords: "sbNegativeKeywords" };
+const SD_OF: Partial<Record<Base, SbSdEntity>> = { targets: "sdTargets", campaigns: "sdCampaigns", negativeTargets: "sdNegativeTargets" };
+/** The entity a change goes to for its campaign's ad type (null: that ad type has no such entity). */
+export function entityFor(base: Base, adType?: "SB" | "SD"): AdsEntity | null {
+  return !adType ? base : (adType === "SB" ? SB_OF : SD_OF)[base] ?? null;
+}
+/** The SP entity an SB or SD one behaves as (keywords, targets, campaigns, negatives): for the log, the live maps and the local tables. */
+export function baseEntity(e: AdsEntity): SpEntity {
+  const m: Record<SbSdEntity, SpEntity> = {
+    sbKeywords: "keywords", sbTargets: "targets", sdTargets: "targets", sbCampaigns: "campaigns", sdCampaigns: "campaigns",
+    sbNegativeKeywords: "negativeKeywords", sdNegativeTargets: "negativeTargets", sbAdGroups: "adGroups", sdAdGroups: "adGroups", sbAds: "productAds", sdProductAds: "productAds",
+  };
+  return (m as Record<string, SpEntity>)[e] ?? (e as SpEntity);
+}
+/** The ad type an entity belongs to. */
+export const entityAdType = (e: AdsEntity): "SP" | "SB" | "SD" => (e.startsWith("sb") ? "SB" : e.startsWith("sd") ? "SD" : "SP");
 
 export interface ApplyLimits {
   floor: number; ceiling: number;
@@ -50,7 +71,7 @@ export interface ApplyProposal { id: string; asin: string | null; rule: string; 
 /** One field of one entity, as it goes to Amazon and into the change log. */
 export interface FieldChange {
   proposalId: string; asin: string | null; rule: string;
-  entity: SpEntity; entityId: string | null;
+  entity: AdsEntity; entityId: string | null;
   /** bid, state, budget, placement:PLACEMENT_TOP…, or create. */
   field: string;
   oldValue: string | null; newValue: string;
@@ -139,8 +160,12 @@ export function planApply(
     const budgetMoves: { delta: number }[] = [];
     const skip = done.get(p.id) ?? new Set<string>();
     const todo = p.changes.filter((c) => !skip.has(canon(c)));
-    const f = (c: BulkChange, entity: SpEntity, entityId: string | null, field: string, oldValue: string | null, newValue: string, note: string | null = null) =>
+    // An SB or SD change goes to that ad type's entity; the checks are the same.
+    const f = (c: BulkChange, base: Base, entityId: string | null, field: string, oldValue: string | null, newValue: string, note: string | null = null) => {
+      const t = (c as { adType?: "SB" | "SD" }).adType, entity = entityFor(base, t);
+      if (!entity) { block(`${t} has no ${base.replace(/([A-Z])/g, " $1").toLowerCase()} to change`); return; }
       fields.push({ proposalId: p.id, asin: p.asin, rule: p.rule, entity, entityId, field, oldValue, newValue, change: c, note });
+    };
     const stale = (what: string, base: string | null, now: string | null) => {
       problem ??= guards.changedElsewhere
         ? { status: "changed_elsewhere", message: `Changed elsewhere: ${what} is ${now ?? "missing"} at Amazon, ${base ?? "not recorded"} as WS last recorded it, so it was left alone` }
@@ -200,6 +225,7 @@ export function planApply(
           break;
         }
         case "placement": {
+          if ((c as { adType?: string }).adType) { block(`Placement adjustments aren't sent for ${(c as { adType?: string }).adType} campaigns`); break; }
           const pl = apiPlacement(c.placement);
           if (!pl) { block(`${c.placement} can't be set through the API here: use the bulk sheet`); break; }
           const base = imported.placements.find((x) => x.campaignId === c.campaignId && apiPlacement(x.placement) === pl), now = live.campaigns.get(c.campaignId);
@@ -210,12 +236,14 @@ export function planApply(
           break;
         }
         case "create_keyword": {
+          if ((c as { adType?: string }).adType) { block(`New keywords for ${(c as { adType?: string }).adType} campaigns are added from the campaign, not by a rule`); break; }
           const lb = limitBid(null, c.bid, l);
           if ("blocked" in lb) { block(lb.blocked); break; }
           f({ ...c, bid: lb.bid }, "keywords", null, "create", null, JSON.stringify({ text: c.text, matchType: c.matchType, bid: lb.bid, adGroupId: c.adGroupId }), lb.note);
           break;
         }
         case "create_negative": {
+          if (c.adType && (c.adType === "SD" || !c.adGroupId || isAsinText(c.text))) { block(`This negative can't be sent for ${c.adType}: Sponsored Brands takes ad-group negative keywords only`); break; }
           if (isAsinText(c.text)) {
             if (!c.adGroupId) { block(`A campaign-level ASIN negative (${c.text}) can't be added through the API here: use the bulk sheet`); break; }
             f(c, "negativeTargets", null, "create", null, JSON.stringify({ asin: c.text.trim().toUpperCase(), adGroupId: c.adGroupId }));
@@ -252,7 +280,7 @@ export function planApply(
 /* ===================== API items ===================== */
 
 /** One item of one call: the fields it carries (their log rows share its result). */
-export interface ApiItem { entity: SpEntity; method: "PUT" | "POST"; body: Record<string, unknown>; fields: FieldChange[] }
+export interface ApiItem { entity: AdsEntity; method: "PUT" | "POST"; body: Record<string, unknown>; fields: FieldChange[] }
 
 const UP = (s: string) => s.toUpperCase();
 const NEGATIVE = (m: string) => (/phrase/i.test(m) ? "NEGATIVE_PHRASE" : "NEGATIVE_EXACT");
@@ -264,7 +292,7 @@ const MATCH = (m: string) => UP(m);
  * phase 1 went through, so a harvest's negative never goes without its keyword).
  */
 export function buildItems(fields: FieldChange[], live: LiveState, phase: 1 | 2): ApiItem[] {
-  const neg = (f: FieldChange) => f.entity === "negativeKeywords" || f.entity === "campaignNegativeKeywords" || f.entity === "negativeTargets";
+  const neg = (f: FieldChange) => ["negativeKeywords", "campaignNegativeKeywords", "negativeTargets"].includes(baseEntity(f.entity));
   const items: ApiItem[] = [];
   const byEntity = new Map<string, ApiItem>();
   for (const f of fields.filter((x) => (phase === 2) === neg(x))) {
@@ -272,7 +300,7 @@ export function buildItems(fields: FieldChange[], live: LiveState, phase: 1 | 2)
     if (f.field === "create") {
       let body: Record<string, unknown>;
       if (c.kind === "create_keyword") body = { campaignId: c.campaignId, adGroupId: c.adGroupId, keywordText: c.text, matchType: MATCH(c.matchType), bid: (c as { bid: number }).bid, state: "ENABLED" };
-      else if (c.kind === "create_negative" && f.entity === "negativeTargets") body = { campaignId: c.campaignId, adGroupId: c.adGroupId, expression: [{ type: "ASIN_SAME_AS", value: c.text.trim().toUpperCase() }], state: "ENABLED" };
+      else if (c.kind === "create_negative" && baseEntity(f.entity) === "negativeTargets") body = { campaignId: c.campaignId, adGroupId: c.adGroupId, expression: [{ type: "ASIN_SAME_AS", value: c.text.trim().toUpperCase() }], state: "ENABLED" };
       else if (c.kind === "create_negative" && c.adGroupId) body = { campaignId: c.campaignId, adGroupId: c.adGroupId, keywordText: c.text, matchType: NEGATIVE(c.matchType), state: "ENABLED" };
       else if (c.kind === "create_negative") body = { campaignId: c.campaignId, keywordText: c.text, matchType: NEGATIVE(c.matchType), state: "ENABLED" };
       else continue;
@@ -282,7 +310,7 @@ export function buildItems(fields: FieldChange[], live: LiveState, phase: 1 | 2)
     const k = `${f.entity}:${f.entityId}`;
     let it = byEntity.get(k);
     if (!it) {
-      const idKey = f.entity === "keywords" ? "keywordId" : f.entity === "targets" ? "targetId" : "campaignId";
+      const b = baseEntity(f.entity), idKey = b === "keywords" ? "keywordId" : b === "targets" ? "targetId" : "campaignId";
       it = { entity: f.entity, method: "PUT", body: { [idKey]: f.entityId }, fields: [] };
       byEntity.set(k, it);
       items.push(it);
@@ -305,10 +333,10 @@ export function buildItems(fields: FieldChange[], live: LiveState, phase: 1 | 2)
 
 /* ===================== undo ===================== */
 
-export interface LogRow { id: string; entity_type: SpEntity; entity_id: string | null; field: string; old_value: string | null; new_value: string | null; api_status: string; undone_by: string | null; undo_of: string | null }
+export interface LogRow { id: string; entity_type: AdsEntity; entity_id: string | null; field: string; old_value: string | null; new_value: string | null; api_status: string; undone_by: string | null; undo_of: string | null }
 
 /** What undoing a logged change sends: the old value back, or a delete for something created. */
-export function undoPlan(row: LogRow, live: LiveState): { kind: "put"; item: ApiItem; expect: string | null } | { kind: "delete"; entity: SpEntity; id: string } | { error: string } {
+export function undoPlan(row: LogRow, live: LiveState): { kind: "put"; item: ApiItem; expect: string | null } | { kind: "delete"; entity: AdsEntity; id: string } | { error: string } {
   if (row.api_status !== "applied") return { error: "Only an applied change can be undone" };
   if (row.undone_by) return { error: "Already undone" };
   if (row.undo_of) return { error: "This row is an undo: undo the original change again instead" };
@@ -321,7 +349,8 @@ export function undoPlan(row: LogRow, live: LiveState): { kind: "put"; item: Api
 }
 
 /** The live value of a logged field, as the log writes it. */
-export function liveValue(entity: SpEntity, id: string, field: string, live: LiveState): string | null {
+export function liveValue(e: AdsEntity, id: string, field: string, live: LiveState): string | null {
+  const entity = baseEntity(e);
   if (entity === "keywords" || entity === "targets") {
     const x = (entity === "keywords" ? live.keywords : live.targets).get(id);
     if (!x) return null;

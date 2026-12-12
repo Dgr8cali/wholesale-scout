@@ -62,6 +62,8 @@ The **Launches** list on Ads → Launch shows each launch, its items and their s
 
 Nothing is sent while applying is switched off (Rules → Ad settings → Apply).
 
+Sponsored Brands and Sponsored Display campaigns are created from the same page: see [Ads: Sponsored Brands and Display](/help/howto/ads-sponsored-brands-display).
+
 ## The 60-day plan
 
 Saved with the launch and shown on the product's dashboard tile. A launch made through the API starts its plan the day it's **enabled**, not the day it's created paused; a launch sheet's plan starts on its start date.

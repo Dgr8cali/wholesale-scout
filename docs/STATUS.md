@@ -677,6 +677,43 @@ Resend), `ALERT_EMAIL_TO`; a test email from Settings → Notifications reached 
 the server: Netcup blocks outbound mail ports (from the host, `mail.dgr8cali.co.uk` timed out on 465 and 587 on 20 Dec), and Resend
 sends over HTTPS. The SMTP path stays in the code and would be preferred again if `SMTP_HOST/USER/PASS` were set.
 
+## Sponsored Brands and Sponsored Display (28 Dec 2026)
+
+Step 6.10, same Ads connection (UK profile). Migration 20261228000100: `ads_campaigns.ad_type` (SP/SB/SD, backfilled from `type`),
+`asins text[]` (the products an SB/SD campaign's ads show), `ad_format`, `cost_type`; seven new `ads_api_reports` kinds;
+`ads_sb_purchased` (campaign, asin, window: orders, sales, units); `ads_launches.ad_type`, `moderation`, `moderation_checked_at`;
+SB/SD `ads_launch_items` kinds; `ads_assets` (logo/video uploaded to Amazon's asset library); `ads_connection.structure_read_at` /
+`structure_error`.
+- **Data (read-only)**: the daily pull asks for sbCampaigns, sbSearchTerm, sbTargeting, sbPurchasedProduct, sdCampaigns,
+  sdTargeting and sdAdvertisedProduct (`src/lib/adsapi/reports.ts`, same async/resumable flow) once the account has campaigns of that
+  type (`activeKinds`). Stored with the campaign's ad type; SB purchased products summed per campaign and ASIN. The SB/SD structure
+  (campaigns, ads with their ASINs, ad groups, keywords, negatives, targets; SD product ads) is read at most every 20 h before the daily
+  pull and on Pull now (`src/lib/server/adsSbSd.ts`, `src/lib/adsapi/sbsd.ts`: SB v4, SB v3 keywords/targets, SD; all IDs kept exact:
+  SB v3/SD and the reports give int64 IDs as JSON numbers, so 16+ digit integers are read as strings and sent back as bare numbers).
+- **Spend per product**: a campaign mapped to one ASIN counts in full; an SB campaign showing several products is split by each one's
+  share of its attributed sales (sbPurchasedProduct), or equally when they sold nothing (`campaignShares`, `spreadRows`; the page says
+  which). Dashboard, Profit (incl. TACoS) and Keywords count SB/SD and have an ad-type filter; each product shows spend, sales and
+  ACoS by SP/SB/SD (dashboard tile, Profit → Ad spend by type, last 30 days).
+- **Rules**: Negative (SB ad-group keywords only), Bid down, Bid up, Pause and Budget propose on SB keywords/targets and SD targets,
+  tagged with the ad type (`tagAdType`); other rules aren't raised for SB/SD. **Proposing only**: Apply now (same kill switch, limits,
+  stale check, change log, undo); never Auto, never in a bulk sheet.
+- **Direct edits**: bid, state, budget on SB/SD keywords, targets and campaigns; SB negative keywords (ad group, exact/phrase), SD
+  negative targets (ASIN); same preview, stale check, floor/ceiling, cap and undo.
+- **Creation** (Ads → Launch → Sponsored Brands and Sponsored Display; `src/lib/ads/sbsdLaunch.ts`, `src/lib/server/adsSbSdLaunch.ts`,
+  `/api/ads/sbsd/launch[/id]`, `/api/ads/sbsd/assets`): SB product collection (brand from Brand Registry via /brands, logo, headline,
+  3 ASINs, landing page product list or Store URL) or video (1 ASIN, video asset), keywords (suggested from the Keywords page:
+  harvested winners, terms with orders, Amazon's picks) with match types and bids, negatives, budget. Headline and creative rules
+  checked first (≤50 characters, no all caps, no repeated or excessive punctuation, no links; claims and offers warned; brand name ≤30;
+  logo PNG/JPG ≥400×400 ≤1 MB; video MP4/MOV 16:9 1280×720/1920×1080/3840×2160, 6–45 s, ≤500 MB). SD: product targeting (competitor
+  ASINs suggested from Top Search Terms, categories by ID) on T00020 and views remarketing (this/similar products, 7–90 days) on
+  T00030, one campaign each, CPC only. Preview first; budget against the product's cap (every ad type counted) or the no-cap tick;
+  bids against floor/ceiling; created paused by default (campaigns paused, children enabled); a step at a time with stop-on-failure,
+  retry (creates are sent once, never retried on a 5xx: an unanswered one is looked up), Enable launch (the cap again; a rejected SB ad
+  can't be enabled), archive with the tick; logged with source 'launch'; WS's tables follow with the ad type. SB moderation status read
+  after creation and on Check moderation (ad creativeStatus + /moderation/results), shown with "up to 72 hours".
+  Logo/video upload: /assets/upload → PUT → /assets/register for the brand; `experimental.proxyClientMaxBodySize` is 520 MB for videos.
+Not yet run against the live account: nothing created, no SB/SD report pulled (all 19 campaigns are SP today).
+
 ## Launch in Amazon (27 Dec 2026)
 
 Step 6.9: Ads → Launch has **Launch in Amazon** next to Create launch sheet (kept as the fallback). Migration 20261227000100:
@@ -903,6 +940,7 @@ The HTTP Basic `APP_PASSWORD` gate is gone. `src/proxy.ts` is the one gate on ev
 
 - **Profit, checked against live data (Dec 2026)**: payouts match Amazon's emails; service fees (subscription, storage, inbound, disposal, coupon) and debt recoveries come undated in v0 and are dated to the day read, so one posted near a settlement's boundary can land in the neighbouring settlement (the settlements check would show a pair of equal and opposite differences). Still unverified are whether the fee amounts in the events include the VAT Amazon charges a non-registered seller (read as included; the setting flips it), the marketplace name multi-channel orders carry (anything not "Amazon.co.uk" is "other"), whether MCF fees come as shipment events or service fees, whether events Amazon defers (DD+7) appear only once released and under which posted date (the 14-day re-read may miss a late one), which adjustment types appear (classified by name), and that payouts reconcile with the proceeds. Returned units are assumed unsellable (no FBA returns report is read). Ad spend counts on the ship date's orders (posted date), not the purchase date. Amounts in another currency are added as if GBP (a notice says so).
 - **Ads auto-apply not yet run for real** (written 14 Dec 2026 against mocked responses; every switch is off). "Changed elsewhere" compares Amazon with the app's own rows, which only the bulk import and WS's own applies update: a bid moved elsewhere and then imported again reads as WS's record, so it isn't flagged. The rules refresh only on days a product is due, and only while Auto-apply is on.
+- **Sponsored Brands and Display not yet run against the live account** (written 28 Dec 2026 against a mocked Ads API): unverified are the SB v4 create body for productCollection/video ads (`brandLogoAssetID` casing, landingPage PRODUCT_LIST/STORE), the /moderation/results response media type and shape (`moderationResults[]`; the ad's own creativeStatus is the fallback), the asset upload flow's PUT headers, whether `brandEntityId` from /brands is what the SB campaign wants, SB v3 keyword list Accept header, the SD views audience expression, and whether the report column names WS asks for are all accepted (SB v3 reports are "preview" and legacy non-multi-ad-group SB campaigns return no data). Videos up to 500 MB pass through WS's memory on upload. The SP launch still retries a create on a 5xx (the SB/SD one doesn't).
 - **Launch in Amazon not yet run against the live account** (written 27 Dec 2026 against a mocked Ads API): unverified are that Amazon makes an auto campaign's four targeting groups with its ad group (assumed; the launcher lists them and sets their state and bid, and creates any that are missing), the productAds body for a seller (sku only), placementBidding with a 0% top-of-search adjustment, nameFilter EXACT_MATCH on campaigns/list, and campaigns/delete archiving a campaign with everything under it (WS marks the children archived itself).
 - **Ads API apply not yet run against the live account** (written 12 Dec 2026 against mocked responses; the kill switch is off): unverified are the exact 207 body (`{<key>: {success:[{index, <id>}], error:[{index, errors}]}}`), the list filters and default state filter (an archived entity missing from a list reads as stale), `dynamicBidding` merge semantics on PUT, the negativeTargets expression casing, Retry-After as seconds, and whether PUT state works on an archived keyword. Created keywords and negatives are not inserted locally; the next bulk import brings them in.
 - **Amazon Ads pulls not yet run against the live account** (written 24 Nov 2026 against mocked responses): the exact column names Amazon accepts per report, the shape of the 425 duplicate message (the report id is read from it), the search-term report's keyword fields, and whether the targeting report has product-target expressions in `targeting` are unverified. Search-term daily API rows replace overlapping older imported ranges whole in the dashboard's newest-range logic (known caveat). The advertised-products report has no ad id, so API product ads get a made-up `api:<adGroup>:<asin>:<sku>` id beside the bulk file's rows.

@@ -19,6 +19,7 @@ import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select"
 import { RULE_IDS, RULE_LABEL, type Confidence, type RuleId } from "@/lib/ads/rules";
 import type { HarvestDestination } from "@/lib/ads/destination";
 import { ProductPicker, useAdsProduct } from "@/components/ads/ProductPicker";
+import { AdTypeTag } from "@/components/ads/AdTypeBits";
 import { api } from "@/lib/ui/client";
 import type { NgramData } from "@/components/ads/NgramsTab";
 import { TableSkeleton } from "@/components/ui/skeletons";
@@ -28,7 +29,10 @@ interface Row {
   entity: { type: string; label: string; keywordId: string | null; targetId: string | null; adGroupId: string | null; campaignId: string | null; destination?: HarvestDestination | null };
   current_value: string | null; proposed_value: string | null; reason: string; confidence: Confidence; effect: string | null; grp: string | null;
   clicks: number; orders: number; status: "open" | "approved";
+  /** SB and SD proposals carry their ad type on each change: sent by Apply now only (no bulk sheet, never auto). */
+  changes?: { adType?: "SB" | "SD" }[];
 }
+const adTypeOfRow = (p: Row) => p.changes?.find((c) => c.adType)?.adType ?? null;
 type ItemStatus = "applied" | "stale" | "changed_elsewhere" | "cooling" | "blocked" | "waiting" | "error" | "not sent";
 interface ApplyResult { proposalId: string; asin: string | null; rule: string; status: ItemStatus; message: string | null; items: { what: string; status: ItemStatus; error: string | null; note: string | null }[] }
 interface ApplyRun { runId: string | null; enabled: boolean; results: ApplyResult[]; emailed: boolean }
@@ -149,8 +153,8 @@ function AdsProposals() {
       id: "entity", header: "Entity", mobile: "title", sortValue: (p) => p.entity.label, className: "min-w-[12rem]",
       cell: (p) => (
         <div className="min-w-0">
-          <div className="font-medium">{p.entity.label}</div>
-          <div className="text-meta text-muted-foreground">{p.entity.type} · {p.campaign_name}{p.campaign_state && /paused/i.test(p.campaign_state) ? " (campaign paused)" : ""}{p.asin && <> · <span className="num">{p.asin}</span></>}</div>
+          <div className="font-medium">{p.entity.label}<AdTypeTag type={adTypeOfRow(p)} /></div>
+          <div className="text-meta text-muted-foreground">{adTypeOfRow(p) ? "Apply now only · " : ""}{p.entity.type} · {p.campaign_name}{p.campaign_state && /paused/i.test(p.campaign_state) ? " (campaign paused)" : ""}{p.asin && <> · <span className="num">{p.asin}</span></>}</div>
         </div>
       ),
     },

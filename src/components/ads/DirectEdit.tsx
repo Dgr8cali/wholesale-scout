@@ -146,7 +146,8 @@ function FormActions({ disabled }: { disabled?: boolean }) {
 }
 
 /** A keyword's, target's or ad group's bid (default bid) and state. */
-export function BidStateForm({ entity, id, bid, state, submit }: { entity: "keywords" | "targets" | "adGroups"; id: string; bid: number | null; state: string | null; submit: (e: EditInput[]) => void }) {
+type BidEntity = "keywords" | "targets" | "adGroups" | "sbKeywords" | "sbTargets" | "sdTargets";
+export function BidStateForm({ entity, id, bid, state, submit }: { entity: BidEntity; id: string; bid: number | null; state: string | null; submit: (e: EditInput[]) => void }) {
   const [b, setB] = useState(money(bid));
   const [s, setS] = useState(lc(state));
   const field = entity === "adGroups" ? "defaultBid" : "bid";
@@ -166,36 +167,44 @@ export function BidStateForm({ entity, id, bid, state, submit }: { entity: "keyw
 }
 
 export interface CampaignFields { campaign_id: string; budget: number | null; state: string | null; strategy: Strategy | null; placements: Record<ApiPlacement, number> }
+type AdTypeCode = "SP" | "SB" | "SD";
+/** The entity names an ad type's campaign detail edits (SB and SD have their own API). */
+const ENTITIES: Record<AdTypeCode, { campaign: "campaigns" | "sbCampaigns" | "sdCampaigns"; keyword: "keywords" | "sbKeywords" | null; target: "targets" | "sbTargets" | "sdTargets" }> = {
+  SP: { campaign: "campaigns", keyword: "keywords", target: "targets" },
+  SB: { campaign: "sbCampaigns", keyword: "sbKeywords", target: "sbTargets" },
+  SD: { campaign: "sdCampaigns", keyword: null, target: "sdTargets" },
+};
 
-/** A campaign's daily budget, state, bidding strategy and placement adjustments. */
-export function CampaignForm({ c, submit }: { c: CampaignFields; submit: (e: EditInput[]) => void }) {
+/** A campaign's daily budget, state, bidding strategy and placement adjustments (SB and SD: budget and state). */
+export function CampaignForm({ c, submit, adType = "SP" }: { c: CampaignFields; submit: (e: EditInput[]) => void; adType?: AdTypeCode }) {
+  const entity = ENTITIES[adType].campaign, simple = adType !== "SP";
   const [budget, setBudget] = useState(money(c.budget));
   const [state, setState] = useState(lc(c.state));
   const [strategy, setStrategy] = useState<string>(c.strategy ?? "");
   const [pl, setPl] = useState<Record<ApiPlacement, string>>(() => Object.fromEntries(API_PLACEMENTS.map((p) => [p, String(c.placements[p] ?? 0)])) as Record<ApiPlacement, string>);
   const id = c.campaign_id;
   const edits: EditInput[] = [
-    ...(budget !== money(c.budget) ? [{ entity: "campaigns", id, field: "budget", expected: c.budget == null ? null : String(c.budget), value: budget } as EditInput] : []),
-    ...(state !== lc(c.state) ? [{ entity: "campaigns", id, field: "state", expected: lc(c.state), value: state } as EditInput] : []),
-    ...(strategy && strategy !== (c.strategy ?? "") ? [{ entity: "campaigns", id, field: "strategy", expected: c.strategy, value: strategy } as EditInput] : []),
-    ...API_PLACEMENTS.filter((p) => pl[p] !== String(c.placements[p] ?? 0)).map((p) => ({ entity: "campaigns", id, field: `placement:${p}`, expected: String(c.placements[p] ?? 0), value: pl[p] } as EditInput)),
+    ...(budget !== money(c.budget) ? [{ entity, id, field: "budget", expected: c.budget == null ? null : String(c.budget), value: budget } as EditInput] : []),
+    ...(state !== lc(c.state) ? [{ entity, id, field: "state", expected: lc(c.state), value: state } as EditInput] : []),
+    ...(!simple && strategy && strategy !== (c.strategy ?? "") ? [{ entity: "campaigns", id, field: "strategy", expected: c.strategy, value: strategy } as EditInput] : []),
+    ...(simple ? [] : API_PLACEMENTS.filter((p) => pl[p] !== String(c.placements[p] ?? 0)).map((p) => ({ entity: "campaigns", id, field: `placement:${p}`, expected: String(c.placements[p] ?? 0), value: pl[p] } as EditInput))),
   ];
   return (
     <form className="space-y-3" onSubmit={(e) => { e.preventDefault(); if (edits.length) submit(edits); }}>
       <div className="grid gap-3 sm:grid-cols-2">
         <Field label="Daily budget (£)"><Input inputMode="decimal" value={budget} onChange={(e) => setBudget(e.target.value)} /></Field>
         <StateSelect value={state} onChange={setState} />
-        <Field label="Bidding strategy">
+        {!simple && <Field label="Bidding strategy">
           <NativeSelect value={strategy} onChange={(e) => setStrategy(e.target.value)}>
             {!c.strategy && <NativeSelectOption value="">Not known (import again)</NativeSelectOption>}
             {(Object.keys(STRATEGIES) as Strategy[]).map((k) => <NativeSelectOption key={k} value={k}>{STRATEGIES[k]}</NativeSelectOption>)}
           </NativeSelect>
-        </Field>
+        </Field>}
       </div>
-      <fieldset className="grid gap-3 sm:grid-cols-3">
+      {!simple && <fieldset className="grid gap-3 sm:grid-cols-3">
         <legend className="field-label mb-1">Placement adjustments (%)</legend>
         {API_PLACEMENTS.map((p) => <Field key={p} label={PLACEMENT_LABEL[p]}><Input inputMode="numeric" value={pl[p]} onChange={(e) => setPl((x) => ({ ...x, [p]: e.target.value }))} /></Field>)}
-      </fieldset>
+      </fieldset>}
       <p className="text-meta text-muted-foreground">Values are checked against Amazon before anything is sent: a value changed there since the last import is refused, with Amazon&apos;s value shown.</p>
       <FormActions disabled={!edits.length} />
     </form>
@@ -203,12 +212,14 @@ export function CampaignForm({ c, submit }: { c: CampaignFields; submit: (e: Edi
 }
 
 /** A new negative: keyword (exact or phrase) or ASIN, at ad-group or campaign level. */
-export function NegativeForm({ campaignId, adGroups, text: initial = "", submit }: { campaignId: string; adGroups: { id: string; name: string | null }[]; text?: string; submit: (e: EditInput[]) => void }) {
+export function NegativeForm({ campaignId, adGroups, text: initial = "", submit, adType = "SP" }: { campaignId: string; adGroups: { id: string; name: string | null }[]; text?: string; submit: (e: EditInput[]) => void; adType?: AdTypeCode }) {
   const [text, setText] = useState(initial);
-  const [kind, setKind] = useState<"NEGATIVE_EXACT" | "NEGATIVE_PHRASE" | "ASIN">(/^b0[a-z0-9]{8}$/i.test(initial.trim()) ? "ASIN" : "NEGATIVE_EXACT");
-  const [where, setWhere] = useState<string>(adGroups[0]?.id ?? "campaign");
+  // SB takes ad-group negative keywords; SD ad-group negative ASINs.
+  const [kind, setKind] = useState<"NEGATIVE_EXACT" | "NEGATIVE_PHRASE" | "ASIN">(adType === "SD" || (adType === "SP" && /^b0[a-z0-9]{8}$/i.test(initial.trim())) ? "ASIN" : "NEGATIVE_EXACT");
+  const [where, setWhere] = useState<string>(adGroups[0]?.id ?? (adType === "SP" ? "campaign" : ""));
   const campaignLevel = where === "campaign";
-  const entity = kind === "ASIN" ? (campaignLevel ? "campaignNegativeTargets" : "negativeTargets") : campaignLevel ? "campaignNegativeKeywords" : "negativeKeywords";
+  const entity = adType === "SB" ? "sbNegativeKeywords" : adType === "SD" ? "sdNegativeTargets"
+    : kind === "ASIN" ? (campaignLevel ? "campaignNegativeTargets" : "negativeTargets") : campaignLevel ? "campaignNegativeKeywords" : "negativeKeywords";
   const edit: EditInput = { entity, id: null, field: "create", expected: null, campaignId, adGroupId: campaignLevel ? null : where, text, matchType: kind === "ASIN" ? null : kind };
   return (
     <form className="space-y-3" onSubmit={(e) => { e.preventDefault(); if (text.trim()) submit([edit]); }}>
@@ -216,15 +227,15 @@ export function NegativeForm({ campaignId, adGroups, text: initial = "", submit 
       <div className="grid gap-3 sm:grid-cols-2">
         <Field label="Type">
           <NativeSelect value={kind} onChange={(e) => setKind(e.target.value as typeof kind)}>
-            <NativeSelectOption value="NEGATIVE_EXACT">Negative exact</NativeSelectOption>
-            <NativeSelectOption value="NEGATIVE_PHRASE">Negative phrase</NativeSelectOption>
-            <NativeSelectOption value="ASIN">Negative ASIN</NativeSelectOption>
+            {adType !== "SD" && <NativeSelectOption value="NEGATIVE_EXACT">Negative exact</NativeSelectOption>}
+            {adType !== "SD" && <NativeSelectOption value="NEGATIVE_PHRASE">Negative phrase</NativeSelectOption>}
+            {adType !== "SB" && <NativeSelectOption value="ASIN">Negative ASIN</NativeSelectOption>}
           </NativeSelect>
         </Field>
         <Field label="Level">
           <NativeSelect value={where} onChange={(e) => setWhere(e.target.value)}>
             {adGroups.map((g) => <NativeSelectOption key={g.id} value={g.id}>Ad group: {g.name ?? g.id}</NativeSelectOption>)}
-            <NativeSelectOption value="campaign">Whole campaign</NativeSelectOption>
+            {adType === "SP" && <NativeSelectOption value="campaign">Whole campaign</NativeSelectOption>}
           </NativeSelect>
         </Field>
       </div>
@@ -247,7 +258,7 @@ export function EditButton({ label, title, description, form, onDone }: { label:
 }
 
 /** Ticked keyword (or target) rows: set a bid (£ or ±%), pause or enable them. */
-export function BulkBidBar({ rows, onDone, onClear }: { rows: { entity: "keywords" | "targets"; id: string; bid: number | null; state: string | null }[]; onDone?: () => void; onClear: () => void }) {
+export function BulkBidBar({ rows, onDone, onClear }: { rows: { entity: "keywords" | "targets" | "sbKeywords" | "sbTargets" | "sdTargets"; id: string; bid: number | null; state: string | null }[]; onDone?: () => void; onClear: () => void }) {
   const [mode, setMode] = useState<"set" | "pct" | "paused" | "enabled">("pct");
   const [value, setValue] = useState("");
   const [edits, setEdits] = useState<EditInput[] | null>(null);
@@ -290,7 +301,7 @@ export function AddNegativeButton({ campaign, text, onDone, label = "Add negativ
       <Button variant="ghost" size="xs" onClick={(e) => { e.stopPropagation(); setOpen(true); }}><PlusIcon /> {label}</Button>
       {open && (d?.campaign.campaign_id
         ? <EditDialog open onOpenChange={setOpen} title={`Add a negative in ${d.campaign.name}`} onDone={onDone}
-            form={(submit) => <NegativeForm campaignId={d.campaign.campaign_id!} adGroups={d.adGroups.map((g) => ({ id: g.ad_group_id, name: g.name }))} text={text} submit={submit} />} />
+            form={(submit) => <NegativeForm campaignId={d.campaign.campaign_id!} adType={(d.campaign.ad_type ?? "SP") as AdTypeCode} adGroups={d.adGroups.map((g) => ({ id: g.ad_group_id, name: g.name }))} text={text} submit={submit} />} />
         : <Dialog open onOpenChange={setOpen}><DialogContent><DialogHeader><DialogTitle>Add negative</DialogTitle></DialogHeader><p className="text-sm text-muted-foreground">{err ?? (d ? "This campaign has no Amazon ID yet: import a bulk export first." : "Loading…")}</p></DialogContent></Dialog>)}
     </>
   );
@@ -299,7 +310,7 @@ export function AddNegativeButton({ campaign, text, onDone, label = "Add negativ
 /* ===================== the campaign detail ===================== */
 
 interface CampaignDetail {
-  campaign: { id: string; campaign_id: string | null; name: string; asin: string | null; state: string | null; budget: number | null; bidding_strategy: string | null; targeting: string | null; strategy: Strategy | null; placements: Record<ApiPlacement, number> };
+  campaign: { id: string; campaign_id: string | null; name: string; asin: string | null; state: string | null; budget: number | null; bidding_strategy: string | null; targeting: string | null; strategy: Strategy | null; placements: Record<ApiPlacement, number>; ad_type?: string | null };
   adGroups: { ad_group_id: string; name: string | null; default_bid: number | null; state: string | null }[];
   keywords: { keyword_id: string; ad_group_id: string | null; keyword_text: string; match_type: string; bid: number | null; state: string | null }[];
   targets: { target_id: string; ad_group_id: string | null; expression: string | null; bid: number | null; state: string | null }[];
@@ -325,19 +336,20 @@ function CampaignDetailDialog({ campaign, onClose, onDone }: { campaign: string;
   useEffect(() => { load(); }, [load]);
   const changed = () => { load(); onDone?.(); };
   const c = d?.campaign;
+  const t = ((c?.ad_type ?? "SP") as AdTypeCode), E = ENTITIES[t];
   const live = (s: string | null) => !/archived/i.test(s ?? "");
   const kws = (d?.keywords ?? []).filter((k) => live(k.state)), tgs = (d?.targets ?? []).filter((t) => live(t.state));
   const group = (id: string | null) => d?.adGroups.find((g) => g.ad_group_id === id)?.name ?? id ?? "—";
   const tick = (k: string) => setSel((s) => { const n = new Set(s); if (n.has(k)) n.delete(k); else n.add(k); return n; });
   const bulkRows = [
-    ...kws.filter((k) => sel.has(`k:${k.keyword_id}`)).map((k) => ({ entity: "keywords" as const, id: k.keyword_id, bid: k.bid, state: k.state })),
-    ...tgs.filter((t) => sel.has(`t:${t.target_id}`)).map((t) => ({ entity: "targets" as const, id: t.target_id, bid: t.bid, state: t.state })),
+    ...kws.filter((k) => sel.has(`k:${k.keyword_id}`)).map((k) => ({ entity: E.keyword ?? "keywords", id: k.keyword_id, bid: k.bid, state: k.state })),
+    ...tgs.filter((x) => sel.has(`t:${x.target_id}`)).map((x) => ({ entity: E.target, id: x.target_id, bid: x.bid, state: x.state })),
   ];
   return (
     <Dialog open onOpenChange={(o) => { if (!o) onClose(); }}>
       <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-3xl">
         <DialogHeader>
-          <DialogTitle>{c?.name ?? "Campaign"}</DialogTitle>
+          <DialogTitle>{c?.name ?? "Campaign"}{t !== "SP" && <span className="ml-2 text-sm font-normal text-muted-foreground">{t === "SB" ? "Sponsored Brands" : "Sponsored Display"}</span>}</DialogTitle>
           <DialogDescription>{c ? [c.asin, c.targeting?.toLowerCase(), lc(c.state), c.budget != null ? `${gbp(c.budget)}/day` : null, c.bidding_strategy].filter(Boolean).join(" · ") : "Loading…"}</DialogDescription>
         </DialogHeader>
         {err && <p role="alert" className="text-sm text-danger">{err}</p>}
@@ -346,16 +358,16 @@ function CampaignDetailDialog({ campaign, onClose, onDone }: { campaign: string;
           <div className="space-y-5">
             <section className="space-y-2">
               <div className="flex items-center justify-between gap-2"><h3 className="text-sm font-semibold">Campaign</h3>
-                <EditButton label="Edit the campaign's budget, state, strategy and placements" title={`Edit ${c.name}`} onDone={changed}
-                  form={(submit) => <CampaignForm c={{ campaign_id: c.campaign_id!, budget: c.budget, state: c.state, strategy: c.strategy, placements: c.placements }} submit={submit} />} /></div>
-              <p className="text-meta text-muted-foreground">Placements: {API_PLACEMENTS.map((p) => `${PLACEMENT_LABEL[p]} +${c.placements[p] ?? 0}%`).join(" · ")}</p>
+                <EditButton label={t === "SP" ? "Edit the campaign's budget, state, strategy and placements" : "Edit the campaign's budget and state"} title={`Edit ${c.name}`} onDone={changed}
+                  form={(submit) => <CampaignForm adType={t} c={{ campaign_id: c.campaign_id!, budget: c.budget, state: c.state, strategy: c.strategy, placements: c.placements }} submit={submit} />} /></div>
+              {t === "SP" && <p className="text-meta text-muted-foreground">Placements: {API_PLACEMENTS.map((p) => `${PLACEMENT_LABEL[p]} +${c.placements[p] ?? 0}%`).join(" · ")}</p>}
             </section>
 
             <section className="space-y-2">
               <h3 className="text-sm font-semibold">Ad groups <span className="num">({d.adGroups.length})</span></h3>
               <ul className="divide-y divide-divider text-sm">{d.adGroups.filter((g) => live(g.state)).map((g) => (
                 <li key={g.ad_group_id} className="flex items-center justify-between gap-2 py-1.5"><span>{g.name ?? g.ad_group_id} <span className="text-meta text-muted-foreground">default bid {gbp(g.default_bid)} · {lc(g.state)}</span></span>
-                  <EditButton label={`Edit ad group ${g.name ?? g.ad_group_id}`} title={`Ad group ${g.name ?? g.ad_group_id}`} onDone={changed} form={(submit) => <BidStateForm entity="adGroups" id={g.ad_group_id} bid={g.default_bid} state={g.state} submit={submit} />} /></li>
+                  {t === "SP" && <EditButton label={`Edit ad group ${g.name ?? g.ad_group_id}`} title={`Ad group ${g.name ?? g.ad_group_id}`} onDone={changed} form={(submit) => <BidStateForm entity="adGroups" id={g.ad_group_id} bid={g.default_bid} state={g.state} submit={submit} />} />}</li>
               ))}</ul>
             </section>
 
@@ -369,7 +381,7 @@ function CampaignDetailDialog({ campaign, onClose, onDone }: { campaign: string;
                       <input type="checkbox" aria-label={`Tick ${k.keyword_text}`} checked={sel.has(`k:${k.keyword_id}`)} onChange={() => tick(`k:${k.keyword_id}`)} />
                       <span className={cn("min-w-0 flex-1", lc(k.state) === "paused" && "text-muted-foreground")}>{k.keyword_text} <span className="text-meta text-muted-foreground">{k.match_type.toLowerCase()} · {group(k.ad_group_id)} · {lc(k.state)}</span></span>
                       <span className="num">{gbp(k.bid)}</span>
-                      <EditButton label={`Edit ${k.keyword_text}`} title={`Keyword: ${k.keyword_text} (${k.match_type.toLowerCase()})`} onDone={changed} form={(submit) => <BidStateForm entity="keywords" id={k.keyword_id} bid={k.bid} state={k.state} submit={submit} />} />
+                      <EditButton label={`Edit ${k.keyword_text}`} title={`Keyword: ${k.keyword_text} (${k.match_type.toLowerCase()})`} onDone={changed} form={(submit) => <BidStateForm entity={E.keyword ?? "keywords"} id={k.keyword_id} bid={k.bid} state={k.state} submit={submit} />} />
                     </li>
                   ))}
                   {tgs.map((t) => (
@@ -377,7 +389,7 @@ function CampaignDetailDialog({ campaign, onClose, onDone }: { campaign: string;
                       <input type="checkbox" aria-label={`Tick ${t.expression ?? t.target_id}`} checked={sel.has(`t:${t.target_id}`)} onChange={() => tick(`t:${t.target_id}`)} />
                       <span className={cn("min-w-0 flex-1", lc(t.state) === "paused" && "text-muted-foreground")}>{t.expression ?? t.target_id} <span className="text-meta text-muted-foreground">target · {group(t.ad_group_id)} · {lc(t.state)}</span></span>
                       <span className="num">{gbp(t.bid)}</span>
-                      <EditButton label={`Edit target ${t.expression ?? t.target_id}`} title={`Target: ${t.expression ?? t.target_id}`} onDone={changed} form={(submit) => <BidStateForm entity="targets" id={t.target_id} bid={t.bid} state={t.state} submit={submit} />} />
+                      <EditButton label={`Edit target ${t.expression ?? t.target_id}`} title={`Target: ${t.expression ?? t.target_id}`} onDone={changed} form={(submit) => <BidStateForm entity={E.target} id={t.target_id} bid={t.bid} state={t.state} submit={submit} />} />
                     </li>
                   ))}
                 </ul>
@@ -387,7 +399,7 @@ function CampaignDetailDialog({ campaign, onClose, onDone }: { campaign: string;
             <section className="space-y-2">
               <div className="flex items-center justify-between gap-2"><h3 className="text-sm font-semibold">Negatives <span className="num">({d.negatives.length})</span></h3>
                 <AddNegativeButton campaign={c.campaign_id!} onDone={changed} /></div>
-              <ul className="divide-y divide-divider text-sm">{d.negatives.map((n) => <NegativeRow key={n.keyword_id} n={n} group={group(n.ad_group_id)} onDone={changed} />)}</ul>
+              <ul className="divide-y divide-divider text-sm">{d.negatives.map((n) => <NegativeRow key={n.keyword_id} n={n} group={group(n.ad_group_id)} onDone={changed} adType={t} />)}</ul>
             </section>
           </div>
         )}
@@ -396,11 +408,12 @@ function CampaignDetailDialog({ campaign, onClose, onDone }: { campaign: string;
   );
 }
 
-function NegativeRow({ n, group, onDone }: { n: CampaignDetail["negatives"][number]; group: string; onDone: () => void }) {
+function NegativeRow({ n, group, onDone, adType = "SP" }: { n: CampaignDetail["negatives"][number]; group: string; onDone: () => void; adType?: AdTypeCode }) {
   const [edits, setEdits] = useState<EditInput[] | null>(null);
   const asin = /^b0[a-z0-9]{8}$/i.test(n.keyword_text.trim());
   const campaignLevel = n.level === "campaign";
-  const entity = asin ? (campaignLevel ? "campaignNegativeTargets" : "negativeTargets") : campaignLevel ? "campaignNegativeKeywords" : "negativeKeywords";
+  const entity = adType === "SB" ? "sbNegativeKeywords" : adType === "SD" ? "sdNegativeTargets"
+    : asin ? (campaignLevel ? "campaignNegativeTargets" : "negativeTargets") : campaignLevel ? "campaignNegativeKeywords" : "negativeKeywords";
   return (
     <li className="flex items-center justify-between gap-2 py-1.5">
       <span>{n.keyword_text} <span className="text-meta text-muted-foreground">{n.match_type.toLowerCase()} · {campaignLevel ? "campaign" : group}</span></span>

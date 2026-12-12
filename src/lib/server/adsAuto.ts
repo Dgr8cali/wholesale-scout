@@ -13,6 +13,7 @@ import "server-only";
  * skipped as "changed elsewhere", and anything WS changed in the last 7 days is left to cool off.
  * 3+ API errors or a rejected token stop the run and switch Auto-apply off, with the reason shown.
  */
+import { changesAdType } from "../ads/adType";
 import { ukDate, ukMinutes } from "../adsapi/reports";
 import type { BulkChange } from "../ads/bulk";
 import { applyProposals, applySettings, TOKEN_MSG, type ApplyOpts, type ItemStatus, type ProposalResult } from "./adsApply";
@@ -155,7 +156,8 @@ export async function runAuto(now: Date = new Date(), deps: Deps = {}): Promise<
   const products: AutoProduct[] = [];
   let errors = 0, stopReason: string | null = null;
   for (const p of due) {
-    const mine = rows.filter((r) => r.asin === p.asin && (r.changes?.length ?? 0) > 0);
+    // Sponsored Brands and Display proposals are never applied automatically: Apply now only.
+    const mine = rows.filter((r) => r.asin === p.asin && (r.changes?.length ?? 0) > 0 && changesAdType(r.changes ?? []) === "SP");
     const prod = empty(p);
     products.push(prod);
     const label = new Map(mine.map((r) => [r.id, describeLabel(r.changes, r.rule)]));

@@ -1,10 +1,11 @@
 "use client";
 
 import { useRouter, useSearchParams } from "next/navigation";
-import { Suspense } from "react";
+import { Suspense, useState } from "react";
 import { asinOf } from "@/components/ads/ProductPicker";
 import { LaunchExport, LaunchForm, LaunchPlan, useLaunchBuilder } from "@/components/ads/LaunchBuilder";
 import { Launches } from "@/components/ads/LaunchInAmazon";
+import { SbSdCreator, SbSdLaunches } from "@/components/ads/SbSdLaunch";
 import { SectionTitle } from "@/components/ui/info-tip";
 import { ErrorState } from "@/components/States";
 import { PageHeader } from "@/components/ui/page-header";
@@ -29,6 +30,7 @@ function AdsLaunch() {
   };
   const b = useLaunchBuilder(candidateId, urlAsin);
   const { pick, form, error } = b;
+  const [sbsdLaunched, setSbsdLaunched] = useState(0);
 
   if (error) return <ErrorState title="Couldn't load the launcher" message={error} />;
   if (!pick || !form) return <div className="space-y-6"><FormSkeleton fields={6} /><TableSkeleton rows={4} columns={5} /></div>;
@@ -66,6 +68,11 @@ function AdsLaunch() {
       <section className="space-y-3">
         <SectionTitle title="Launches">Each launch made through the Ads API, with its items. Enable launch switches a paused one on (and starts its 60-day plan); Archive is permanent at Amazon.</SectionTitle>
         <Launches refresh={b.launched} />
+      </section>
+      <section className="space-y-3">
+        <SectionTitle title="Sponsored Brands and Sponsored Display">Brand ads (product collection or video, with your logo and headline, through Amazon&apos;s moderation) and Display ads (competitor products, categories, viewers of your product) for the product picked above. Preview first, created paused, archive to undo. Rules only propose changes on these: never Auto.</SectionTitle>
+        <SbSdCreator asin={form.asin || null} sku={form.sku} onLaunched={() => setSbsdLaunched((n) => n + 1)} />
+        <SbSdLaunches refresh={sbsdLaunched} />
       </section>
     </div>
   );

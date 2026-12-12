@@ -49,6 +49,7 @@ export type BatchKind = "proposals" | "revert" | "restore" | "launch";
 /** A bulk sheet: its changes, the values its updates replace (for reverting it), and notes. */
 export async function createBatch(kind: BatchKind, changes: BulkChange[], opts: { before?: BulkChange[]; notes?: string[]; reverts?: string | null; proposals?: number; undo?: LaunchUndo } = {}) {
   // Checked before it's saved, so a sheet Amazon would reject is never a batch.
+  if (changes.some((c) => (c as { adType?: string }).adType)) throw new Error("Sponsored Brands and Display changes go through Apply now, not the bulk sheet (it's Sponsored Products only)");
   const problems = bulkProblems(changes);
   if (problems.length) throw new Error(`The bulk sheet would be rejected: ${problems.join("; ")}`);
   const d = db();

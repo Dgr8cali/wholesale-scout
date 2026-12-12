@@ -5,7 +5,7 @@
  * every item's outcome is returned in the order sent. Only 429 and 5xx are retried, after the
  * Retry-After Amazon asks for. Nothing secret goes into a result or an error.
  */
-import { ADS_HOST, AdsApiError, type AdsEnv } from "./client";
+import { ADS_HOST, AdsApiError, parseJson, type AdsEnv } from "./client";
 
 export type SpEntity = "keywords" | "targets" | "campaigns" | "adGroups" | "productAds" | "negativeKeywords" | "campaignNegativeKeywords" | "negativeTargets" | "campaignNegativeTargets";
 
@@ -49,7 +49,7 @@ const chunk = <T,>(xs: T[], n = CHUNK) => Array.from({ length: Math.ceil(xs.leng
 const defaultSleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
 /** The first human-readable message anywhere in Amazon's error object. */
-function messageIn(x: unknown, depth = 0): string | null {
+export function messageIn(x: unknown, depth = 0): string | null {
   if (x == null || depth > 5) return null;
   if (typeof x === "string") return null;
   if (Array.isArray(x)) { for (const v of x) { const m = messageIn(v, depth + 1); if (m) return m; } return null; }
@@ -61,16 +61,31 @@ function messageIn(x: unknown, depth = 0): string | null {
   return null;
 }
 
-/** One HTTP call, retried on 429 and 5xx (Retry-After honoured, at most 30 s a wait). */
-async function call(ctx: SpContext, method: string, path: string, media: string, body: unknown): Promise<{ status: number; json: unknown }> {
+/**
+ * SB v3 and SD take and give IDs as JSON numbers (int64), past what a JS number holds exactly. Out: a
+ * BigInt is written as a bare number. In: any integer of 16 digits or more is read as a string.
+ */
+export function toJson(body: unknown): string | undefined {
+  if (body === undefined) return undefined;
+  return JSON.stringify(body, (_k, v) => (typeof v === "bigint" ? `__int64:${v}__` : v)).replace(/"__int64:(-?\d+)__"/g, "$1");
+}
+export function parseJsonSafe(text: string): unknown {
+  try { return parseJson(text); } catch { return null; }
+}
+
+/**
+ * One HTTP call, retried on 429 and 5xx (Retry-After honoured, at most 30 s a wait). `accept` defaults
+ * to the content type (SP and SB v4 use one media type for both); a GET sends no body.
+ */
+export async function call(ctx: SpContext, method: string, path: string, media: string, body: unknown, accept = media): Promise<{ status: number; json: unknown }> {
   const f = ctx.f ?? fetch, sleep = ctx.sleep ?? defaultSleep, tries = ctx.attempts ?? 3;
   for (let n = 1; ; n++) {
     const res = await f(`${ADS_HOST}${path}`, {
       method,
-      headers: { Authorization: `Bearer ${ctx.token}`, "Amazon-Advertising-API-ClientId": ctx.env.clientId, "Amazon-Advertising-API-Scope": ctx.profileId, "Content-Type": media, Accept: media },
-      body: JSON.stringify(body),
+      headers: { Authorization: `Bearer ${ctx.token}`, "Amazon-Advertising-API-ClientId": ctx.env.clientId, "Amazon-Advertising-API-Scope": ctx.profileId, ...(method === "GET" ? {} : { "Content-Type": media }), Accept: accept },
+      ...(method === "GET" ? {} : { body: toJson(body) }),
     });
-    const json = await res.json().catch(() => null);
+    const json = parseJsonSafe(await res.text().catch(() => ""));
     if (res.ok) return { status: res.status, json };
     const transient = res.status === 429 || res.status >= 500;
     if (transient && n < tries) {

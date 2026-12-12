@@ -1,4 +1,5 @@
 import "server-only";
+import { AD_TYPES, adTypeOf, campaignShares, splitByType, spreadRows, type AdType, type ShareBasis, type TypeSplit } from "../ads/adType";
 import { asinFromName, dateFromFileName, parseReport, placementName, REPORT_LABEL, type AdsRow, type ParsedReport, type ReportType } from "../ads/parse";
 import { parseBulk, type ParsedBulk, type Perf } from "../ads/bulk";
 import { canTakeKeywords } from "../ads/destination";
@@ -62,11 +63,11 @@ export async function saveAdsSettings(input: Partial<AdsSettings>): Promise<AdsS
 /* ===================== campaigns ===================== */
 
 interface CampaignRow {
-  id: string; campaign_id: string | null; console_id: string | null; name: string; type: string | null; targeting: string | null;
+  id: string; campaign_id: string | null; console_id: string | null; name: string; type: string | null; ad_type?: AdType | null; asins?: string[] | null; targeting: string | null;
   state: string | null; budget: number | null; start_date: string | null; end_date: string | null; asin: string | null; asin_source: string | null;
   bidding_strategy: string | null; archived: boolean; first_seen: string | null;
 }
-const CAMPAIGN_COLS = "id, campaign_id, console_id, name, type, targeting, state, budget, start_date, end_date, asin, asin_source, bidding_strategy, archived, first_seen";
+const CAMPAIGN_COLS = "id, campaign_id, console_id, name, type, ad_type, asins, targeting, state, budget, start_date, end_date, asin, asin_source, bidding_strategy, archived, first_seen";
 
 /** Reports give a numeric ID; the Campaign Manager export a console ID ("A0…"). */
 const isConsoleId = (id: string) => /[A-Za-z]/.test(id);
@@ -88,10 +89,12 @@ export async function resolveCampaigns(rows: AdsRow[]): Promise<Map<AdsRow, stri
     if (!c) {
       const id = r.campaignId;
       c = (id && all.find((x) => (isConsoleId(id) ? x.console_id === id : x.campaign_id === id)))
-        || all.find((x) => x.name.trim().toLowerCase() === r.campaignName.trim().toLowerCase())
+        // By name only within the same ad type: an SB campaign never takes over an SP one of the same name.
+        || all.find((x) => x.name.trim().toLowerCase() === r.campaignName.trim().toLowerCase() && (r.type == null || (x.ad_type ?? "SP") === adTypeOf(r.type)))
         || undefined;
       const patch: Record<string, unknown> = { name: r.campaignName, last_seen: now };
       if (id) patch[isConsoleId(id) ? "console_id" : "campaign_id"] = id;
+      if (r.type != null) patch.ad_type = adTypeOf(r.type);
       for (const [k, v] of [["type", r.type], ["targeting", r.targeting], ["state", r.state], ["budget", r.budget], ["start_date", r.campaignStart], ["end_date", r.campaignEnd]] as const) if (v != null) patch[k] = v;
       const nameAsin = asinFromName(r.campaignName);
       if (c) {
@@ -183,7 +186,7 @@ export async function importBulk(data: Uint8Array, fileName: string, dateFrom?: 
   const uuid = new Map<string, string>();
   let mapped = 0;
   for (const c of b.campaigns) {
-    const cur = all.find((x) => x.campaign_id === c.campaignId) ?? all.find((x) => x.name.trim().toLowerCase() === c.name.trim().toLowerCase());
+    const cur = all.find((x) => x.campaign_id === c.campaignId) ?? all.find((x) => x.name.trim().toLowerCase() === c.name.trim().toLowerCase() && (x.ad_type ?? "SP") === "SP");
     const patch: Record<string, unknown> = {
       campaign_id: c.campaignId, name: c.name, type: "Sponsored Products", targeting: c.targeting, state: c.state, budget: c.budget,
       bidding_strategy: c.biddingStrategy, portfolio_id: c.portfolioId, start_date: c.startDate, end_date: c.endDate, last_seen: now,
@@ -293,7 +296,7 @@ export async function deleteImport(id: string) {
 const n = (v: unknown) => (v == null ? null : Number(v));
 const toTotals = (r: Record<string, unknown>): Totals => ({ impressions: n(r.impressions), clicks: Number(r.clicks), cost: Number(r.cost), orders: Number(r.orders), sales: Number(r.sales), units: n(r.units) });
 
-export async function loadAll() {
+export async function loadAll(opts: { adType?: AdType | "all" } = {}) {
   const d = db();
   // Every row, a page at a time: daily rows and search terms pass a select's 1,000 quickly.
   const [camps, imports, ranges, daily, terms] = await Promise.all([
@@ -304,7 +307,8 @@ export async function loadAll() {
     selectAll<Record<string, unknown>>("ads_search_terms", "campaign, ad_group_id, ad_group_name, keyword_id, keyword_text, match_type, term, date_from, date_to, impressions, clicks, cost, orders, sales, units, import_id, source", ["id"]),
   ]);
   // Archived campaigns (old tests you don't care about) are left out of everything that reads this.
-  const active = (must(camps, "campaigns") as CampaignRow[]).filter((c) => !c.archived);
+  // The ad-type filter (all by default) narrows every figure that follows to SP, SB or SD.
+  const active = (must(camps, "campaigns") as CampaignRow[]).filter((c) => !c.archived && (!opts.adType || opts.adType === "all" || (c.ad_type ?? "SP") === opts.adType));
   const ids = new Set(active.map((c) => c.id));
   // Each row carries when its import ran: of overlapping periods, the newer import's figures count.
   const when = new Map((must(imports, "imports") as { id: string; imported_at: string }[]).map((i) => [i.id, i.imported_at]));
@@ -428,10 +432,16 @@ async function economics(p: AdsProduct | undefined, asin: string, adsAvgPrice: n
 /* ===================== the dashboard ===================== */
 
 /** `lookAsins`: more products to find a title and image for (launches with no campaigns yet). */
-export async function adsDashboard(lookAsins: string[] = []) {
-  const all = await loadAll();
+export async function adsDashboard(lookAsins: string[] = [], opts: { adType?: AdType | "all" } = {}) {
+  const all = await loadAll(opts);
   const settings = await adsSettings();
   const figs = campaignFigures(all);
+  // Which products each campaign's figures belong to: one ASIN, or an SB campaign's several, split by sales (or equally).
+  const purchased = await selectAll<{ campaign: string; asin: string; sales: number }>("ads_sb_purchased", "campaign, asin, sales", ["campaign", "asin", "date_from", "date_to"]).catch(() => []);
+  const shares = campaignShares(all.campaigns, purchased.map((p) => ({ ...p, sales: Number(p.sales) })));
+  const typeOf = new Map(all.campaigns.map((c) => [c.id, (c.ad_type ?? "SP") as AdType]));
+  /** The product a campaign is mostly about: its ASIN, or the largest share. */
+  const mainAsin = (c: CampaignRow) => c.asin ?? [...(shares.get(c.id) ?? [])].sort((a, b) => b.share - a.share)[0]?.asin ?? null;
   const [products, targets, placementsRes, adsRes, kwRes, negRes] = await Promise.all([
     db().from("ads_products").select("asin, title, image, price, landed_cost, referral_category, weight_g, dims, fba_fee, phase, pl_candidate_id, optimise, target_tacos, harvest_campaign_id, auto_apply, auto_apply_days"),
     db().from("ads_targets").select("asin, target_acos_launch, target_acos_steady"),
@@ -455,27 +465,35 @@ export async function adsDashboard(lookAsins: string[] = []) {
     return { phase, target: (v != null ? Number(v) : settings.targetAcos) / 100 };
   };
 
-  // Per ASIN.
-  const asins = [...new Set(all.campaigns.map((c) => c.asin).filter((x): x is string => !!x))];
+  // Per ASIN: each campaign's totals, scaled by the product's share of it.
+  const asins = [...new Set([...shares.values()].flatMap((s) => s.map((x) => x.asin)))];
   const asinRows: {
     asin: string; title: string | null; campaigns: number; totals: Totals; ratios: ReturnType<typeof ratios>; economics: AsinEconomics;
     phase: "launch" | "steady"; targetAcos: number; profitAfterAds: ReturnType<typeof profitAfterAds>; from: string | null; to: string | null;
     /** TACoS, organic share, TACoS mode and listing health. */
     insights?: Insights;
+    /** Spend, sales and ACoS per ad type. */
+    byType: Record<AdType, TypeSplit>;
+    /** Campaigns shared with other products (SB showing several): this product's share and how it was worked out. */
+    shared: { campaign: string; name: string; share: number; basis: ShareBasis }[];
     harvestCampaignId: string | null;
     autoApply: boolean; autoApplyDays: number[];
   }[] = [];
   const econByAsin = new Map<string, AsinEconomics>();
+  const shareOf = (id: string, asin: string) => shares.get(id)?.find((x) => x.asin === asin);
+  const scale = (t: Totals, k: number): Totals => k === 1 ? t : { ...t, impressions: t.impressions == null ? null : t.impressions * k, clicks: t.clicks * k, cost: t.cost * k, orders: t.orders * k, sales: t.sales * k, units: t.units == null ? null : t.units * k };
   for (const asin of asins) {
-    const mine = figs.filter((f) => f.campaign.asin === asin && f.totals);
-    const t = mine.reduce<Totals>((a, f) => add(a, f.totals!), ZERO);
+    const mine = figs.filter((f) => f.totals && shareOf(f.campaign.id, asin));
+    const t = mine.reduce<Totals>((a, f) => add(a, scale(f.totals!, shareOf(f.campaign.id, asin)!.share)), ZERO);
+    const byType = splitByType(mine.map((f) => { const k = shareOf(f.campaign.id, asin)!.share; return { campaign: f.campaign.id, cost: f.totals!.cost * k, sales: f.totals!.sales * k, orders: f.totals!.orders * k, clicks: f.totals!.clicks * k }; }), typeOf);
+    const shared = mine.flatMap((f) => { const x = shareOf(f.campaign.id, asin)!; return x.basis === "single" ? [] : [{ campaign: f.campaign.id, name: f.campaign.name, share: x.share, basis: x.basis }]; });
     const avg = t.units ? t.sales / t.units : t.orders ? t.sales / t.orders : null;
     const e = await economics(prod.get(asin), asin, avg != null ? Math.round(avg * 100) / 100 : null);
     econByAsin.set(asin, e);
     const { phase, target } = targetFor(asin);
     asinRows.push({
       asin, title: prod.get(asin)?.title ?? null, campaigns: mine.length, totals: t, ratios: ratios(t), economics: e, phase, targetAcos: target,
-      profitAfterAds: profitAfterAds(t, e), harvestCampaignId: prod.get(asin)?.harvest_campaign_id ?? null,
+      profitAfterAds: profitAfterAds(t, e), byType, shared, harvestCampaignId: prod.get(asin)?.harvest_campaign_id ?? null,
       autoApply: prod.get(asin)?.auto_apply === true, autoApplyDays: (prod.get(asin)?.auto_apply_days ?? [6]).map(Number),
       from: mine.map((f) => f.from).filter(Boolean).sort()[0] ?? null, to: mine.map((f) => f.to).filter(Boolean).sort().at(-1) ?? null,
     });
@@ -483,9 +501,11 @@ export async function adsDashboard(lookAsins: string[] = []) {
 
   // Beyond ACoS: the sales split, TACoS mode's target and listing health. In TACoS mode the product's
   // ACoS target is the one its TACoS target allows, so the chips and the rules follow it.
+  // Shared campaigns' days count once per product, scaled by its share (keyed campaign|asin so each maps to its product).
+  const spreadDaily = spreadRows((all.daily as Record<string, unknown>[]).map((r) => ({ campaign: r.campaign as string, date: r.date as string, impressions: n(r.impressions), clicks: Number(r.clicks), cost: Number(r.cost), orders: Number(r.orders), sales: Number(r.sales) })), shares);
   const insights = await insightsFor(asinRows, {
-    daily: (all.daily as Record<string, unknown>[]).map((r) => ({ campaign: r.campaign as string, date: r.date as string, impressions: n(r.impressions), clicks: Number(r.clicks), cost: Number(r.cost), orders: Number(r.orders), sales: Number(r.sales) })),
-    campaignAsin: new Map(all.campaigns.map((c) => [c.id, c.asin])), products: prod, ctrBenchmark: settings.ctrBenchmark / 100,
+    daily: spreadDaily.map((r) => ({ ...r, campaign: `${r.campaign}|${r.asin ?? ""}` })),
+    campaignAsin: new Map(spreadDaily.map((r) => [`${r.campaign}|${r.asin ?? ""}`, r.asin])), products: prod, ctrBenchmark: settings.ctrBenchmark / 100,
   });
   for (const r of asinRows) {
     const i = insights[r.asin];
@@ -496,7 +516,8 @@ export async function adsDashboard(lookAsins: string[] = []) {
 
   // Per campaign.
   const campaigns = figs.map((f) => {
-    const e = f.campaign.asin ? econByAsin.get(f.campaign.asin) : undefined;
+    const main = mainAsin(f.campaign);
+    const e = main ? econByAsin.get(main) : undefined;
     const placements = placementRows.filter((p) => p.campaign === f.campaign.id).map((p) => {
       const t = toTotals(p);
       return { placement: p.placement as string, percentage: n(p.percentage), totals: t, ratios: ratios(t), from: p.date_from as string | null, to: p.date_to as string | null };
@@ -505,7 +526,8 @@ export async function adsDashboard(lookAsins: string[] = []) {
     return {
       ...f.campaign, totals: f.totals, ratios: f.totals ? ratios(f.totals) : null, source: f.source, from: f.from, to: f.to, placements, advertised,
       keywords: keywordRows.filter((k) => k.campaign === f.campaign.id).length, negatives: negativeRows.filter((k) => k.campaign === f.campaign.id).length,
-      breakEvenAcos: e?.breakEvenAcos ?? null, targetAcos: effectiveTarget(f.campaign.asin),
+      breakEvenAcos: e?.breakEvenAcos ?? null, targetAcos: effectiveTarget(main), mainAsin: main, adType: (f.campaign.ad_type ?? "SP") as AdType,
+      shares: shares.get(f.campaign.id) ?? [],
       profitAfterAds: f.totals && e ? profitAfterAds(f.totals, e) : null,
     };
   }).sort((a, b) => (b.totals?.cost ?? 0) - (a.totals?.cost ?? 0));
@@ -526,10 +548,11 @@ export async function adsDashboard(lookAsins: string[] = []) {
   const campById = new Map(all.campaigns.map((c) => [c.id, c]));
   const terms = [...byTerm.values()].map((x) => {
     const c = campById.get(x.campaign)!;
-    const e = c.asin ? econByAsin.get(c.asin) : undefined;
-    const { target } = targetFor(c.asin);
+    const asin = mainAsin(c);
+    const e = asin ? econByAsin.get(asin) : undefined;
+    const { target } = targetFor(asin);
     const s = termStatus(x.totals, target, e?.price ?? null);
-    return { ...x, campaignName: c.name, asin: c.asin, ratios: ratios(x.totals), status: s.status, why: s.why, breakEvenAcos: e?.breakEvenAcos ?? null, targetAcos: target };
+    return { ...x, campaignName: c.name, asin, adType: (c.ad_type ?? "SP") as AdType, ratios: ratios(x.totals), status: s.status, why: s.why, breakEvenAcos: e?.breakEvenAcos ?? null, targetAcos: target };
   }).sort((a, b) => b.totals.cost - a.totals.cost);
 
   // Each product's title and image: the Ads product, else the app's other records (free).
@@ -547,7 +570,10 @@ export async function adsDashboard(lookAsins: string[] = []) {
     const h = (hunted.data as { asin: string; title: string | null; image: string | null }[] | null)?.find((x) => x.asin === asin);
     looks[asin] = { title: p?.title ?? w?.title ?? h?.title ?? null, image: p?.image ?? w?.image_url ?? h?.image ?? null, candidate: p?.pl_candidate_id ?? null };
   }
-  return { settings, asins: asinRows, campaigns, terms, imports: (await listImports()).length, looks, archived: (archived.data ?? []) as { id: string; name: string; campaign_id: string | null; state: string | null }[] };
+  // How many campaigns of each type the account has (the filter's counts), whatever the filter.
+  const typeCounts = Object.fromEntries(AD_TYPES.map((t) => [t, 0])) as Record<AdType, number>;
+  for (const c of must(await db().from("ads_campaigns").select("ad_type").eq("archived", false), "campaign types") as { ad_type: string | null }[]) typeCounts[(c.ad_type ?? "SP") as AdType]++;
+  return { settings, adType: opts.adType ?? "all", typeCounts, asins: asinRows, campaigns, terms, imports: (await listImports()).length, looks, archived: (archived.data ?? []) as { id: string; name: string; campaign_id: string | null; state: string | null }[] };
 }
 
 /* ===================== edits ===================== */

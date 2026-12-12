@@ -1,5 +1,7 @@
 "use client";
 
+import { AdTypeFilter, type AdTypeFilterValue } from "@/components/ads/AdTypeBits";
+import type { AdType } from "@/lib/ads/adType";
 import { ChevronRightIcon, KeyRoundIcon, ListPlusIcon, PlusIcon, RefreshCwIcon } from "lucide-react";
 import Link from "next/link";
 import { Suspense, useCallback, useEffect, useMemo, useState } from "react";
@@ -31,6 +33,7 @@ interface Finder {
   asin: string; title: string | null; rows: FinderRow[];
   sqpWeek: string | null; sqpWeeks: string[]; topTermsWeek: string | null; recsFetchedAt: string | null;
   coverage: Record<WindowDays, { from: string; to: string; covered: string | null }>;
+  typeCounts?: Partial<Record<AdType, number>>;
   latestCompleteWeek: string;
   adsDays: { from: string | null; to: string | null };
   tooBroad: TooBroad[];
@@ -115,7 +118,9 @@ function FinderTable({ asin, status }: { asin: string; status: Status }) {
   const [q, setQ] = useState("");
   const [busy, setBusy] = useState<string | null>(null);
   const [sel, setSel] = useState<Set<string>>(new Set());
-  const load = useCallback(() => { api<Finder>(`/api/ads/keyword-finder?asin=${asin}`).then((x) => { setD(x); setError(null); }).catch((e: Error) => setError(e.message)); }, [asin]);
+  // Ad search terms and keywords of every ad type by default (SD has no search terms).
+  const [adType, setAdType] = useState<AdTypeFilterValue>("all");
+  const load = useCallback(() => { api<Finder>(`/api/ads/keyword-finder?asin=${asin}${adType === "all" ? "" : `&adType=${adType}`}`).then((x) => { setD(x); setError(null); }).catch((e: Error) => setError(e.message)); }, [asin, adType]);
   useEffect(() => { load(); }, [load]);
   const rows = useMemo(() => (d?.rows ?? []).filter((r) =>
     (!mark || r.mark === mark) && (!sources.size || r.sources.some((s) => sources.has(s))) && (!q.trim() || r.norm.includes(q.trim().toLowerCase()))), [d, mark, sources, q]);
@@ -217,6 +222,7 @@ function FinderTable({ asin, status }: { asin: string; status: Status }) {
     <div className="space-y-3">
       <SourcesNotice d={d} status={status} />
       <div className="flex flex-wrap items-center gap-2">
+        <AdTypeFilter value={adType} onChange={setAdType} counts={d.typeCounts} />
         <ToggleGroup type="single" variant="outline" size="sm" spacing={0} value={String(win)} onValueChange={(v) => v && setWin(Number(v) as WindowDays)} aria-label="Ad data window">
           {WINDOWS.map((w) => <ToggleGroupItem key={w} value={String(w)} className="px-3 text-xs">{w} days</ToggleGroupItem>)}
         </ToggleGroup>

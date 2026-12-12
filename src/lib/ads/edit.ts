@@ -10,11 +10,19 @@
  * - Archiving (a keyword, target, campaign, ad group or negative) needs the "archive" tick: Amazon can't undo it.
  * An undo puts back what was there: only the stale check applies.
  */
-import { API_PLACEMENTS, isAsinText, sameValue, type ApiPlacement } from "./apply";
+import { API_PLACEMENTS, baseEntity, isAsinText, sameValue, type ApiPlacement } from "./apply";
 import type { SpEntity } from "../adsapi/sp";
 
-export type EditEntity = Extract<SpEntity, "keywords" | "targets" | "campaigns" | "adGroups" | "negativeKeywords" | "campaignNegativeKeywords" | "negativeTargets" | "campaignNegativeTargets">;
-export const NEGATIVE_ENTITIES: EditEntity[] = ["negativeKeywords", "campaignNegativeKeywords", "negativeTargets", "campaignNegativeTargets"];
+/**
+ * SP's entities, and Sponsored Brands' and Display's where the API takes a hand edit: SB keyword and target bids
+ * and states, SD target bids and states, SB and SD campaign budgets and states, SB negative keywords (ad group)
+ * and SD negative targets (ASIN).
+ */
+export type EditEntity = Extract<SpEntity, "keywords" | "targets" | "campaigns" | "adGroups" | "negativeKeywords" | "campaignNegativeKeywords" | "negativeTargets" | "campaignNegativeTargets">
+  | "sbKeywords" | "sbTargets" | "sbCampaigns" | "sbNegativeKeywords" | "sdTargets" | "sdCampaigns" | "sdNegativeTargets";
+export const NEGATIVE_ENTITIES: EditEntity[] = ["negativeKeywords", "campaignNegativeKeywords", "negativeTargets", "campaignNegativeTargets", "sbNegativeKeywords", "sdNegativeTargets"];
+/** A negative that is an ASIN (a negative product target). */
+const ASIN_NEGATIVE = (e: EditEntity) => e === "negativeTargets" || e === "campaignNegativeTargets" || e === "sdNegativeTargets";
 export type EditField = "bid" | "state" | "budget" | "strategy" | "defaultBid" | `placement:${ApiPlacement}` | "create" | "archive";
 
 /** Amazon's bidding strategies, as the console names them. */
@@ -70,8 +78,9 @@ export const liveKey = (entity: string, id: string) => `${entity}:${id}`;
 /** Which fields an entity takes here. */
 export function fieldsOf(entity: EditEntity): EditField[] {
   switch (entity) {
-    case "keywords": case "targets": return ["bid", "state"];
+    case "keywords": case "targets": case "sbKeywords": case "sbTargets": case "sdTargets": return ["bid", "state"];
     case "campaigns": return ["budget", "state", "strategy", ...API_PLACEMENTS.map((p) => `placement:${p}` as const)];
+    case "sbCampaigns": case "sdCampaigns": return ["budget", "state"];
     case "adGroups": return ["defaultBid", "state"];
     default: return ["create", "archive"];
   }
@@ -82,9 +91,10 @@ export function liveFieldsOf(entity: EditEntity, x: Record<string, unknown>): Li
   const num = (v: unknown) => (v == null || v === "" ? null : String(Number(v)));
   const state = x.state == null ? null : String(x.state).toLowerCase();
   const base = { state, campaignId: x.campaignId == null ? null : String(x.campaignId), adGroupId: x.adGroupId == null ? null : String(x.adGroupId) };
-  if (entity === "keywords" || entity === "targets") return { ...base, bid: num(x.bid) };
-  if (entity === "adGroups") return { ...base, defaultBid: num(x.defaultBid) };
-  if (entity === "campaigns") {
+  const b = baseEntity(entity);
+  if (b === "keywords" || b === "targets") return { ...base, bid: num(x.bid) };
+  if (b === "adGroups") return { ...base, defaultBid: num(x.defaultBid) };
+  if (b === "campaigns") {
     const d = (x.dynamicBidding ?? {}) as { strategy?: string; placementBidding?: { placement: string; percentage: number }[] };
     return {
       ...base, budget: num((x.budget as { budget?: number } | undefined)?.budget), strategy: d.strategy ?? null,
@@ -136,7 +146,7 @@ export function planEdits(
       const campaignLevel = e.entity === "campaignNegativeKeywords" || e.entity === "campaignNegativeTargets";
       if (!campaignLevel && !out.adGroupId) return stop("blocked", "Choose the ad group");
       const text = (e.text ?? "").trim().replace(/\s+/g, " ");
-      const asin = e.entity === "negativeTargets" || e.entity === "campaignNegativeTargets";
+      const asin = ASIN_NEGATIVE(e.entity);
       if (asin) {
         if (!isAsinText(text)) return stop("blocked", `"${text}" isn't an ASIN (B0 and 8 more letters or digits)`);
         out.create = { text: text.toUpperCase(), matchType: null, asin: true };
@@ -204,7 +214,7 @@ export function planEdits(
         if (!["enabled", "paused", "archived"].includes(v)) return stop("blocked", "The state must be enabled, paused or archived");
         if (now === "archived") return stop("blocked", "Archived at Amazon: it can't be enabled or paused again");
         if (v === "archived") out.needs.push("archive");
-        if (e.entity === "campaigns" && !opts.undo) {
+        if (baseEntity(e.entity) === "campaigns" && !opts.undo) {
           const budget = Number(lf.budget ?? 0);
           const delta = v === "enabled" && now !== "enabled" ? budget : v !== "enabled" && now === "enabled" ? -budget : 0;
           if (delta > 0) {
@@ -273,7 +283,8 @@ export function editItems(plans: PlannedEdit[], live: LiveMap, bids: Map<number,
     const k = liveKey(p.entity, p.id!);
     let it = puts.get(k);
     if (!it) {
-      const idKey = p.entity === "keywords" ? "keywordId" : p.entity === "targets" ? "targetId" : p.entity === "adGroups" ? "adGroupId" : "campaignId";
+      const b = baseEntity(p.entity);
+      const idKey = b === "keywords" ? "keywordId" : b === "targets" ? "targetId" : b === "adGroups" ? "adGroupId" : "campaignId";
       it = { entity: p.entity, method: "PUT", body: { [idKey]: p.id }, edits: [] };
       puts.set(k, it);
       items.push(it);
@@ -302,7 +313,10 @@ export function editItems(plans: PlannedEdit[], live: LiveMap, bids: Map<number,
 
 /** For the preview and the log: "keyword pill box (exact): bid £0.40 → £0.55". */
 export function describeEdit(p: Pick<PlannedEdit, "entity" | "label" | "field" | "oldValue" | "newValue">): string {
-  const what = { keywords: "keyword", targets: "target", campaigns: "campaign", adGroups: "ad group", negativeKeywords: "negative", campaignNegativeKeywords: "campaign negative", negativeTargets: "negative ASIN", campaignNegativeTargets: "campaign negative ASIN" }[p.entity];
+  const what = {
+    keywords: "keyword", targets: "target", campaigns: "campaign", adGroups: "ad group", negativeKeywords: "negative", campaignNegativeKeywords: "campaign negative", negativeTargets: "negative ASIN", campaignNegativeTargets: "campaign negative ASIN",
+    sbKeywords: "SB keyword", sbTargets: "SB target", sbCampaigns: "SB campaign", sbNegativeKeywords: "SB negative", sdTargets: "SD target", sdCampaigns: "SD campaign", sdNegativeTargets: "SD negative ASIN",
+  }[p.entity];
   if (p.field === "create") return `add ${what} ${p.label}`;
   if (p.field === "archive") return `archive ${what} ${p.label}`;
   return `${what} ${p.label}: ${fieldLabel(p.field)} ${showValue(p.field, p.oldValue)} → ${showValue(p.field, p.newValue)}`;

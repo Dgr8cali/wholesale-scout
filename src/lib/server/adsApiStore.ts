@@ -1,21 +1,27 @@
 import "server-only";
 import type { AdsRow } from "../ads/parse";
-import { parseAdvertised, parseCampaigns, parseSearchTerms, parseTargeting, REPORTS, type Perf, type ReportKind } from "../adsapi/reports";
+import { parseAdvertised, parseCampaigns, parseSbPurchased, parseSbSdTargeting, parseSbSearchTerms, parseSdAdvertised, parseSearchTerms, parseTargeting, reportAdType, REPORTS, type Perf, type ReportKind } from "../adsapi/reports";
 import { resolveCampaigns } from "./ads";
 import { chunks, db, must, selectAll } from "./db";
 
-const IMPORT_TYPE: Record<ReportKind, string> = { campaigns: "api_campaign_daily", search_terms: "api_search_terms", targeting: "api_targeting", advertised_products: "api_products" };
+const IMPORT_TYPE: Record<ReportKind, string> = {
+  campaigns: "api_campaign_daily", search_terms: "api_search_terms", targeting: "api_targeting", advertised_products: "api_products",
+  sb_campaigns: "api_sb_campaign_daily", sb_search_terms: "api_sb_search_terms", sb_targeting: "api_sb_targeting", sb_purchased_products: "api_sb_purchased",
+  sd_campaigns: "api_sd_campaign_daily", sd_targeting: "api_sd_targeting", sd_advertised_products: "api_sd_products",
+};
+/** The campaign type a report's campaigns are created with: resolveCampaigns sets ads_campaigns.ad_type from it. */
+export const TYPE_NAME = { SP: "Sponsored Products", SB: "Sponsored Brands", SD: "Sponsored Display" } as const;
 
 /** A campaign as resolveCampaigns wants it (it matches by Amazon's ID, else the exact name, and creates what's new). */
-const campaignRow = (campaignId: string, campaignName: string, extra: Partial<AdsRow> = {}): AdsRow => ({
+const campaignRow = (campaignId: string, campaignName: string, type: string, extra: Partial<AdsRow> = {}): AdsRow => ({
   campaignId, campaignName, adGroupId: null, adGroupName: null, searchTerm: null, keyword: null, matchType: null, placement: null, dateFrom: null, dateTo: null,
-  impressions: null, clicks: 0, cost: 0, orders: 0, sales: 0, units: null, state: null, type: "Sponsored Products", targeting: null, campaignStart: null, campaignEnd: null,
+  impressions: null, clicks: 0, cost: 0, orders: 0, sales: 0, units: null, state: null, type, targeting: null, campaignStart: null, campaignEnd: null,
   budget: null, topOfSearchShare: null, currency: null, ...extra,
 });
 
 /** Amazon campaign id → our campaign's uuid, creating campaigns that are new. */
-async function campaignIds(rows: { campaignId: string; campaignName: string }[], extra: (r: never) => Partial<AdsRow> = () => ({})): Promise<Map<string, string>> {
-  const ar = rows.map((r) => campaignRow(r.campaignId, r.campaignName, extra(r as never)));
+export async function campaignIdsOf(rows: { campaignId: string; campaignName: string }[], type: string, extra: (r: never) => Partial<AdsRow> = () => ({})): Promise<Map<string, string>> {
+  const ar = rows.map((r) => campaignRow(r.campaignId, r.campaignName, type, extra(r as never)));
   const resolved = await resolveCampaigns(ar);
   return new Map(ar.map((row, i) => [rows[i].campaignId, resolved.get(row)!]));
 }
@@ -35,6 +41,8 @@ export interface Stored { importId: string; rows: number; added: number; updated
  */
 export async function storeApiReport(kind: ReportKind, json: unknown, win: { from: string; to: string }): Promise<Stored> {
   const d = db();
+  const type = TYPE_NAME[reportAdType(kind)];
+  const campaignIds = (rows: { campaignId: string; campaignName: string }[], extra?: (r: never) => Partial<AdsRow>) => campaignIdsOf(rows, type, extra);
   const upsert = async (table: string, rows: Record<string, unknown>[], onConflict: string) => {
     for (const c of chunks(rows, 200)) if (c.length) must(await d.from(table).upsert(c, { onConflict }), `save ${table}`);
   };
@@ -49,7 +57,7 @@ export async function storeApiReport(kind: ReportKind, json: unknown, win: { fro
     report_type: IMPORT_TYPE[kind], file_name: `Amazon Ads API: ${REPORTS[kind].label} ${win.from} to ${win.to}`.slice(0, 200), rows, date_from: win.from, date_to: win.to,
   }).select("id").single(), "import") as { id: string }).id;
 
-  if (kind === "campaigns") {
+  if (kind === "campaigns" || kind === "sb_campaigns" || kind === "sd_campaigns") {
     const rows = parseCampaigns(json);
     const importId = await startImport(rows.length);
     const ids = await campaignIds(rows, (r: (typeof rows)[number]) => ({ state: r.state, budget: r.budget, currency: r.currency }));
@@ -60,8 +68,8 @@ export async function storeApiReport(kind: ReportKind, json: unknown, win: { fro
     return { importId, rows: rows.length, ...count(out.map((r) => `${r.campaign}|${r.date}`), have) };
   }
 
-  if (kind === "search_terms") {
-    const rows = parseSearchTerms(json);
+  if (kind === "search_terms" || kind === "sb_search_terms") {
+    const rows = kind === "search_terms" ? parseSearchTerms(json) : parseSbSearchTerms(json);
     const importId = await startImport(rows.length);
     const uuid = await campaignIds(rows);
     const byKey = new Map<string, Record<string, unknown>>();
@@ -78,8 +86,8 @@ export async function storeApiReport(kind: ReportKind, json: unknown, win: { fro
     return { importId, rows: rows.length, ...count([...byKey.keys()], have) };
   }
 
-  if (kind === "targeting") {
-    const { keywords, targets } = parseTargeting(json);
+  if (kind === "targeting" || kind === "sb_targeting" || kind === "sd_targeting") {
+    const { keywords, targets } = kind === "targeting" ? parseTargeting(json) : parseSbSdTargeting(json);
     const importId = await startImport(keywords.length + targets.length);
     const all = [...keywords, ...targets];
     const uuid = await campaignIds(all);
@@ -94,8 +102,26 @@ export async function storeApiReport(kind: ReportKind, json: unknown, win: { fro
     return { importId, rows: all.length, added: a.added + b.added, updated: a.updated + b.updated };
   }
 
-  // advertised_products
-  const rows = parseAdvertised(json);
+  if (kind === "sb_purchased_products") {
+    // Summed per campaign and ASIN (the report has a row per attribution type).
+    const rows = parseSbPurchased(json);
+    const importId = await startImport(rows.length);
+    const uuid = await campaignIds(rows);
+    const byKey = new Map<string, { campaign: string; asin: string; orders: number; sales: number; units: number | null }>();
+    for (const r of rows) {
+      const campaign = uuid.get(r.campaignId)!, k = `${campaign}|${r.asin}`;
+      const cur = byKey.get(k) ?? { campaign, asin: r.asin, orders: 0, sales: 0, units: null };
+      cur.orders += Math.round(r.orders); cur.sales += r.sales; if (r.units != null) cur.units = (cur.units ?? 0) + Math.round(r.units);
+      byKey.set(k, cur);
+    }
+    const have = new Set<string>();
+    for (const r of must(await d.from("ads_sb_purchased").select("campaign, asin").eq("date_from", win.from).eq("date_to", win.to), "read ads_sb_purchased") as { campaign: string; asin: string }[]) have.add(`${r.campaign}|${r.asin}`);
+    await upsert("ads_sb_purchased", [...byKey.values()].map((r) => ({ ...r, sales: Math.round(r.sales * 100) / 100, date_from: win.from, date_to: win.to, import_id: importId })), "campaign,asin,date_from,date_to");
+    return { importId, rows: rows.length, ...count([...byKey.keys()], have) };
+  }
+
+  // advertised_products, sd_advertised_products
+  const rows = kind === "advertised_products" ? parseAdvertised(json) : parseSdAdvertised(json);
   const importId = await startImport(rows.length);
   const uuid = await campaignIds(rows);
   // The report has no ad id: one is made from ad group, ASIN and SKU (the bulk file's ids are separate rows, unaffected).

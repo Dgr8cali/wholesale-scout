@@ -9,13 +9,20 @@
  */
 import type { ReportRequest } from "./client";
 
-export type ReportKind = "campaigns" | "search_terms" | "targeting" | "advertised_products";
+export type SpReportKind = "campaigns" | "search_terms" | "targeting" | "advertised_products";
+export type SbSdReportKind = "sb_campaigns" | "sb_search_terms" | "sb_targeting" | "sb_purchased_products" | "sd_campaigns" | "sd_targeting" | "sd_advertised_products";
+export type ReportKind = SpReportKind | SbSdReportKind;
 export type Trigger = "backfill" | "daily" | "manual";
-export const KINDS: ReportKind[] = ["campaigns", "search_terms", "targeting", "advertised_products"];
+export const SP_KINDS: SpReportKind[] = ["campaigns", "search_terms", "targeting", "advertised_products"];
+export const SB_SD_KINDS: SbSdReportKind[] = ["sb_campaigns", "sb_search_terms", "sb_targeting", "sb_purchased_products", "sd_campaigns", "sd_targeting", "sd_advertised_products"];
+export const KINDS: ReportKind[] = [...SP_KINDS, ...SB_SD_KINDS];
 
-interface Def { label: string; reportTypeId: string; groupBy: string[]; timeUnit: "DAILY" | "SUMMARY"; columns: string[]; core: string[] }
+type AdProduct = "SPONSORED_PRODUCTS" | "SPONSORED_BRANDS" | "SPONSORED_DISPLAY";
+interface Def { label: string; reportTypeId: string; adProduct: AdProduct; groupBy: string[]; timeUnit: "DAILY" | "SUMMARY"; columns: string[]; core: string[] }
 
 const PERF = ["impressions", "clicks", "cost", "purchases7d", "sales7d"];
+/** SB and SD name their metrics without the window (SB attributes over 14 days, SD over its own window). */
+const PERF_SBSD = ["impressions", "clicks", "cost", "purchases", "sales"];
 /**
  * `columns` is what we ask for; `core` is the fallback when Amazon rejects a column name (400): the
  * same report without the optional columns (units, status, budget). Names are from Amazon's v3
@@ -23,32 +30,73 @@ const PERF = ["impressions", "clicks", "cost", "purchases7d", "sales7d"];
  */
 export const REPORTS: Record<ReportKind, Def> = {
   campaigns: {
-    label: "Campaigns (daily)", reportTypeId: "spCampaigns", groupBy: ["campaign"], timeUnit: "DAILY",
+    label: "Campaigns (daily)", reportTypeId: "spCampaigns", adProduct: "SPONSORED_PRODUCTS", groupBy: ["campaign"], timeUnit: "DAILY",
     columns: ["date", "campaignId", "campaignName", "campaignStatus", "campaignBudgetAmount", "campaignBudgetCurrencyCode", ...PERF, "unitsSoldClicks7d"],
     core: ["date", "campaignId", "campaignName", ...PERF],
   },
   search_terms: {
-    label: "Search terms (daily)", reportTypeId: "spSearchTerm", groupBy: ["searchTerm"], timeUnit: "DAILY",
+    label: "Search terms (daily)", reportTypeId: "spSearchTerm", adProduct: "SPONSORED_PRODUCTS", groupBy: ["searchTerm"], timeUnit: "DAILY",
     columns: ["date", "campaignId", "campaignName", "adGroupId", "adGroupName", "keywordId", "keyword", "matchType", "targeting", "searchTerm", ...PERF, "unitsSoldClicks7d"],
     core: ["date", "campaignId", "campaignName", "adGroupId", "adGroupName", "keywordId", "keyword", "matchType", "targeting", "searchTerm", ...PERF],
   },
   targeting: {
-    label: "Targeting: keywords and product targets (summary)", reportTypeId: "spTargeting", groupBy: ["targeting"], timeUnit: "SUMMARY",
+    label: "Targeting: keywords and product targets (summary)", reportTypeId: "spTargeting", adProduct: "SPONSORED_PRODUCTS", groupBy: ["targeting"], timeUnit: "SUMMARY",
     columns: ["campaignId", "campaignName", "adGroupId", "adGroupName", "keywordId", "keyword", "keywordBid", "keywordType", "matchType", "targeting", "adKeywordStatus", ...PERF, "unitsSoldClicks7d"],
     core: ["campaignId", "campaignName", "adGroupId", "adGroupName", "keywordId", "keyword", "keywordBid", "keywordType", "matchType", "targeting", ...PERF],
   },
   advertised_products: {
-    label: "Advertised products (summary)", reportTypeId: "spAdvertisedProduct", groupBy: ["advertiser"], timeUnit: "SUMMARY",
+    label: "Advertised products (summary)", reportTypeId: "spAdvertisedProduct", adProduct: "SPONSORED_PRODUCTS", groupBy: ["advertiser"], timeUnit: "SUMMARY",
     columns: ["campaignId", "campaignName", "adGroupId", "adGroupName", "advertisedAsin", "advertisedSku", ...PERF, "unitsSoldClicks7d"],
     core: ["campaignId", "campaignName", "adGroupId", "adGroupName", "advertisedAsin", "advertisedSku", ...PERF],
   },
+  sb_campaigns: {
+    label: "SB campaigns (daily)", reportTypeId: "sbCampaigns", adProduct: "SPONSORED_BRANDS", groupBy: ["campaign"], timeUnit: "DAILY",
+    columns: ["date", "campaignId", "campaignName", "campaignStatus", "campaignBudgetAmount", "campaignBudgetCurrencyCode", ...PERF_SBSD, "unitsSold"],
+    core: ["date", "campaignId", "campaignName", ...PERF_SBSD],
+  },
+  sb_search_terms: {
+    label: "SB search terms (daily)", reportTypeId: "sbSearchTerm", adProduct: "SPONSORED_BRANDS", groupBy: ["searchTerm"], timeUnit: "DAILY",
+    columns: ["date", "campaignId", "campaignName", "adGroupId", "adGroupName", "keywordId", "keywordText", "matchType", "searchTerm", ...PERF_SBSD, "unitsSold"],
+    core: ["date", "campaignId", "campaignName", "adGroupId", "keywordId", "keywordText", "matchType", "searchTerm", ...PERF_SBSD],
+  },
+  sb_targeting: {
+    label: "SB keywords and targets (summary)", reportTypeId: "sbTargeting", adProduct: "SPONSORED_BRANDS", groupBy: ["targeting"], timeUnit: "SUMMARY",
+    columns: ["campaignId", "campaignName", "adGroupId", "adGroupName", "keywordId", "keywordText", "keywordBid", "keywordType", "matchType", "targetingExpression", "targetingId", "targetingText", "targetingType", "adKeywordStatus", ...PERF_SBSD, "unitsSold"],
+    core: ["campaignId", "campaignName", "adGroupId", "keywordId", "keywordText", "keywordType", "matchType", "targetingExpression", "targetingId", "targetingText", ...PERF_SBSD],
+  },
+  sb_purchased_products: {
+    label: "SB purchased products (summary)", reportTypeId: "sbPurchasedProduct", adProduct: "SPONSORED_BRANDS", groupBy: ["purchasedAsin"], timeUnit: "SUMMARY",
+    columns: ["campaignId", "campaignName", "adGroupId", "purchasedAsin", "orders14d", "sales14d", "unitsSold14d"],
+    core: ["campaignId", "campaignName", "purchasedAsin", "orders14d", "sales14d"],
+  },
+  sd_campaigns: {
+    label: "SD campaigns (daily)", reportTypeId: "sdCampaigns", adProduct: "SPONSORED_DISPLAY", groupBy: ["campaign"], timeUnit: "DAILY",
+    columns: ["date", "campaignId", "campaignName", "campaignStatus", "campaignBudgetAmount", "campaignBudgetCurrencyCode", ...PERF_SBSD, "unitsSold"],
+    core: ["date", "campaignId", "campaignName", ...PERF_SBSD],
+  },
+  sd_targeting: {
+    label: "SD targets (summary)", reportTypeId: "sdTargeting", adProduct: "SPONSORED_DISPLAY", groupBy: ["targeting"], timeUnit: "SUMMARY",
+    columns: ["campaignId", "campaignName", "adGroupId", "adGroupName", "targetingId", "targetingExpression", "targetingText", ...PERF_SBSD, "unitsSold"],
+    core: ["campaignId", "campaignName", "adGroupId", "targetingId", "targetingExpression", "targetingText", ...PERF_SBSD],
+  },
+  sd_advertised_products: {
+    label: "SD advertised products (summary)", reportTypeId: "sdAdvertisedProduct", adProduct: "SPONSORED_DISPLAY", groupBy: ["advertiser"], timeUnit: "SUMMARY",
+    columns: ["campaignId", "campaignName", "adGroupId", "adGroupName", "promotedAsin", "promotedSku", ...PERF_SBSD, "unitsSold"],
+    core: ["campaignId", "campaignName", "adGroupId", "promotedAsin", "promotedSku", ...PERF_SBSD],
+  },
 };
+
+/** Summaries whose bids, states and spend split want a month, not a week. */
+const THIRTY = new Set<ReportKind>(["targeting", "sb_targeting", "sd_targeting", "sb_purchased_products"]);
+
+/** The ad type a report is about. */
+export const reportAdType = (kind: ReportKind): "SP" | "SB" | "SD" => (kind.startsWith("sb_") ? "SB" : kind.startsWith("sd_") ? "SD" : "SP");
 
 export function reportBody(kind: ReportKind, from: string, to: string, core = false): ReportRequest {
   const d = REPORTS[kind];
   return {
     name: `Wholesale Scout ${d.reportTypeId} ${from} to ${to}`, startDate: from, endDate: to,
-    configuration: { adProduct: "SPONSORED_PRODUCTS", groupBy: d.groupBy, columns: core ? d.core : d.columns, reportTypeId: d.reportTypeId, timeUnit: d.timeUnit, format: "GZIP_JSON" },
+    configuration: { adProduct: d.adProduct, groupBy: d.groupBy, columns: core ? d.core : d.columns, reportTypeId: d.reportTypeId, timeUnit: d.timeUnit, format: "GZIP_JSON" },
   };
 }
 
@@ -74,7 +122,7 @@ export const DAILY_AT_MINUTES = 6 * 60 + 30;
  */
 export function windowFor(kind: ReportKind, trigger: Trigger, now: Date = new Date()): { from: string; to: string } {
   const to = addDays(ukDate(now), -1);
-  const days = trigger === "backfill" || kind === "targeting" ? 30 : 7;
+  const days = trigger === "backfill" || THIRTY.has(kind) ? 30 : 7;
   return { from: addDays(to, -(days - 1)), to };
 }
 
@@ -106,7 +154,13 @@ const str = (v: unknown) => (v == null || v === "" ? null : String(v));
 const rows = (json: unknown): Raw[] => (Array.isArray(json) ? (json as Raw[]) : []);
 
 export interface Perf { impressions: number | null; clicks: number; cost: number; orders: number; sales: number; units: number | null }
-const perf = (r: Raw): Perf => ({ impressions: numOrNull(r.impressions), clicks: num(r.clicks), cost: num(r.cost), orders: num(r.purchases7d), sales: num(r.sales7d), units: numOrNull(r.unitsSoldClicks7d) });
+/** The first of these columns the row has (SP names its metrics by window; SB and SD don't). */
+const first = (r: Raw, keys: string[]) => { for (const k of keys) if (r[k] != null && r[k] !== "") return r[k]; return null; };
+const perf = (r: Raw): Perf => ({
+  impressions: numOrNull(r.impressions), clicks: num(r.clicks), cost: num(r.cost),
+  orders: num(first(r, ["purchases7d", "purchases", "purchases14d", "orders14d"])), sales: num(first(r, ["sales7d", "sales", "sales14d"])),
+  units: numOrNull(first(r, ["unitsSoldClicks7d", "unitsSold", "unitsSold14d"])),
+});
 
 /** "BROAD" → "Broad", as the bulk file says it. */
 export const matchTypeName = (v: unknown): string | null => { const s = str(v); return s ? s.charAt(0).toUpperCase() + s.slice(1).toLowerCase() : null; };
@@ -151,5 +205,47 @@ export function parseAdvertised(json: unknown): AdvertisedRow[] {
   return rows(json).filter((r) => str(r.campaignId) && str(r.adGroupId) && str(r.advertisedAsin)).map((r) => ({
     campaignId: String(r.campaignId), campaignName: str(r.campaignName) ?? String(r.campaignId), adGroupId: String(r.adGroupId),
     asin: String(r.advertisedAsin), sku: str(r.advertisedSku), ...perf(r),
+  }));
+}
+
+/* ===================== SB and SD ===================== */
+
+/** SB search terms: as SP's, the keyword's text under keywordText. */
+export function parseSbSearchTerms(json: unknown): SearchTermRow[] {
+  return rows(json).filter((r) => str(r.date) && str(r.campaignId) && str(r.searchTerm)).map((r) => ({
+    date: String(r.date), campaignId: String(r.campaignId), campaignName: str(r.campaignName) ?? String(r.campaignId),
+    adGroupId: str(r.adGroupId) ?? "", adGroupName: str(r.adGroupName), keywordId: str(r.keywordId) ?? "",
+    keywordText: str(r.keywordText) ?? str(r.keyword), matchType: matchTypeName(r.matchType), term: String(r.searchTerm).toLowerCase(), ...perf(r),
+  }));
+}
+
+/** SB keywords (a keyword text) and targets (a targeting expression); SD targets. */
+export function parseSbSdTargeting(json: unknown): { keywords: KeywordRow[]; targets: ProductTargetRow[] } {
+  const keywords: KeywordRow[] = [], targets: ProductTargetRow[] = [];
+  for (const r of rows(json)) {
+    const campaignId = str(r.campaignId), adGroupId = str(r.adGroupId);
+    if (!campaignId || !adGroupId) continue;
+    const kwId = str(r.keywordId), tgId = str(r.targetingId), text = str(r.keywordText);
+    const base = { campaignId, campaignName: str(r.campaignName) ?? campaignId, adGroupId, bid: numOrNull(r.keywordBid), state: stateName(r.adKeywordStatus), ...perf(r) };
+    const isKeyword = kwId && text && !/^TARGETING_EXPRESSION/i.test(String(r.keywordType ?? r.targetingType ?? ""));
+    if (isKeyword) keywords.push({ ...base, id: kwId!, text: text!, matchType: matchTypeName(r.matchType) ?? "" });
+    else if (tgId || kwId) targets.push({ ...base, id: (tgId ?? kwId)!, expression: str(r.targetingText) ?? str(r.targetingExpression) ?? "" });
+  }
+  return { keywords, targets };
+}
+
+export interface PurchasedRow { campaignId: string; campaignName: string; asin: string; orders: number; sales: number; units: number | null }
+export function parseSbPurchased(json: unknown): PurchasedRow[] {
+  return rows(json).filter((r) => str(r.campaignId) && str(r.purchasedAsin)).map((r) => {
+    const p = perf(r);
+    return { campaignId: String(r.campaignId), campaignName: str(r.campaignName) ?? String(r.campaignId), asin: String(r.purchasedAsin).toUpperCase(), orders: p.orders, sales: p.sales, units: p.units };
+  });
+}
+
+/** SD advertised products: the promoted ASIN and SKU. */
+export function parseSdAdvertised(json: unknown): AdvertisedRow[] {
+  return rows(json).filter((r) => str(r.campaignId) && str(r.adGroupId) && str(r.promotedAsin)).map((r) => ({
+    campaignId: String(r.campaignId), campaignName: str(r.campaignName) ?? String(r.campaignId), adGroupId: String(r.adGroupId),
+    asin: String(r.promotedAsin), sku: str(r.promotedSku), ...perf(r),
   }));
 }

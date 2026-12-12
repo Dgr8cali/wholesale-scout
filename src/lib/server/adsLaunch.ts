@@ -137,7 +137,7 @@ export async function launchInAmazon(input: LaunchInput, choice: LaunchChoice = 
   const d = db();
   const busy = must(await d.from("ads_launches").select("id, updated_at").eq("asin", input.asin).eq("status", "creating"), "launches") as { id: string; updated_at: string }[];
   if (busy.some((b) => Date.now() - Date.parse(b.updated_at) < STUCK_MS)) return { status: "blocked", message: `A launch of ${input.asin} is being created right now`, launch: null, preview: pv };
-  const row = must(await d.from("ads_launches").insert({ asin: input.asin, input, paused: pv.paused, status: "creating", error: null, updated_at: new Date().toISOString(), enabled_at: null, archived_at: null }).select("*").single(), "launch") as LaunchRow;
+  const row = must(await d.from("ads_launches").insert({ asin: input.asin, ad_type: "SP", input, paused: pv.paused, status: "creating", error: null, updated_at: new Date().toISOString(), enabled_at: null, archived_at: null }).select("*").single(), "launch") as LaunchRow;
   const rows = pv.items.map((it) => ({ launch_id: row.id, key: it.key, kind: it.kind, parent: it.parent, seq: it.seq, label: it.label, body: it.body, final_state: it.finalState, status: "pending", amazon_id: null, error: null }));
   for (const c of chunks(rows)) must(await d.from("ads_launch_items").insert(c), "launch items");
   return { ...(await run(row, opts)), preview: pv };
@@ -481,7 +481,7 @@ export async function archiveLaunch(id: string, confirm: { archive?: boolean } =
 
 async function launchRow(id: string): Promise<LaunchRow> {
   const r = must(await db().from("ads_launches").select("*").eq("id", id).maybeSingle(), "launch") as LaunchRow | null;
-  if (!r) throw new Error("No such launch");
+  if (!r || ((r as { ad_type?: string }).ad_type ?? "SP") !== "SP") throw new Error("No such launch");
   return r;
 }
 async function itemRows(id: string): Promise<ItemRow[]> {
@@ -501,7 +501,7 @@ export async function launchView(id: string): Promise<LaunchView> {
 
 /** The Launches list: newest first, each with its items. */
 export async function launches(asin?: string | null, limit = 30): Promise<LaunchView[]> {
-  let q = db().from("ads_launches").select("*");
+  let q = db().from("ads_launches").select("*").eq("ad_type", "SP");
   if (asin) q = q.eq("asin", asin);
   const rows = must(await q.order("created_at", { ascending: false }).limit(limit), "launches") as LaunchRow[];
   if (!rows.length) return [];

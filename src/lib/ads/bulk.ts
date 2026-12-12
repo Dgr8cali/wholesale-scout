@@ -178,17 +178,19 @@ export function parseBulk(data: ArrayBuffer | Uint8Array, opts: { fileName?: str
  * One change for Amazon, as a bulk upload row. Updates change bids, states, budgets and placement
  * percentages on existing entities (by ID); creates add keywords and negative keywords.
  */
+/** A change to a Sponsored Brands or Display entity: sent through the API only (the bulk sheet is Sponsored Products). */
+export type SbSd = "SB" | "SD";
 export type BulkChange =
-  | { kind: "keyword_bid"; campaignId: string; adGroupId: string; keywordId: string; bid: number }
-  | { kind: "keyword_state"; campaignId: string; adGroupId: string; keywordId: string; state: "enabled" | "paused" | "archived"; /** Set with the state (re-enabling at a bid). */ bid?: number }
+  | { kind: "keyword_bid"; campaignId: string; adGroupId: string; keywordId: string; bid: number; adType?: SbSd }
+  | { kind: "keyword_state"; campaignId: string; adGroupId: string; keywordId: string; state: "enabled" | "paused" | "archived"; /** Set with the state (re-enabling at a bid). */ bid?: number; adType?: SbSd }
   | { kind: "ad_group_bid"; campaignId: string; adGroupId: string; defaultBid: number }
-  | { kind: "campaign_budget"; campaignId: string; dailyBudget: number }
-  | { kind: "campaign_state"; campaignId: string; state: "enabled" | "paused" | "archived" }
+  | { kind: "campaign_budget"; campaignId: string; dailyBudget: number; adType?: SbSd }
+  | { kind: "campaign_state"; campaignId: string; state: "enabled" | "paused" | "archived"; adType?: SbSd }
   | { kind: "placement"; campaignId: string; biddingStrategy: string; placement: string; percentage: number }
   | { kind: "create_keyword"; campaignId: string; adGroupId: string; text: string; matchType: "Exact" | "Phrase" | "Broad"; bid: number }
-  | { kind: "create_negative"; campaignId: string; adGroupId: string | null; text: string; matchType: "Negative exact" | "Negative phrase" }
-  | { kind: "target_bid"; campaignId: string; adGroupId: string; targetId: string; bid: number }
-  | { kind: "target_state"; campaignId: string; adGroupId: string; targetId: string; state: "enabled" | "paused" | "archived" }
+  | { kind: "create_negative"; campaignId: string; adGroupId: string | null; text: string; matchType: "Negative exact" | "Negative phrase"; adType?: SbSd }
+  | { kind: "target_bid"; campaignId: string; adGroupId: string; targetId: string; bid: number; adType?: SbSd }
+  | { kind: "target_state"; campaignId: string; adGroupId: string; targetId: string; state: "enabled" | "paused" | "archived"; adType?: SbSd }
   /**
    * A new manual campaign with one ad group, its product ad and keywords. New entities have no ID
    * yet: the campaign's and ad group's names stand in as temporary IDs, which is how Amazon links

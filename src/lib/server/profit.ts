@@ -11,6 +11,7 @@ import "server-only";
  */
 import { ukDate, ukMinutes } from "../adsapi/reports";
 import { preferApi } from "../ads/source";
+import { campaignShares, splitByType, spreadRows, type AdType, type ShareBasis, type TypeSplit } from "../ads/adType";
 import { computeProfit, DEFAULT_VAT, rangeTotals, type AdDay, type EventIn, type LineIn, type ProfitResult, type VatSettings } from "../profit/calc";
 import { parseEventGroups, parseFinancialEvents, type AccountEvent, type OrderLine } from "../profit/finances";
 import { getSpApi, isSpTokenRejected, type SpApiClient } from "../spapi/client";
@@ -209,7 +210,7 @@ export async function landedCosts(): Promise<{ landed: Map<string, number | null
 }
 
 /** Everything the Profit page needs, worked out from what's stored. */
-export async function profitResult(now: Date = new Date()): Promise<{ result: ProfitResult; vat: VatSettings; titles: Map<string, string | null>; currencies: string[] }> {
+export async function profitResult(now: Date = new Date()): Promise<{ result: ProfitResult; vat: VatSettings; titles: Map<string, string | null>; currencies: string[]; adTypes: AdTypesByProduct }> {
   const since = iso(new Date(now.getTime() - (BACKFILL_DAYS + 31) * DAY));
   const [lines, events, payouts, vat, map, costs] = await Promise.all([
     selectAll<LineRow>("fin_order_lines", "kind, order_id, posted_at, marketplace, sku, quantity, principal, shipping, giftwrap, tax, tax_withheld, promotions, referral, fba_fee, refund_admin, other_fees, net, currency", ["posted_at", "id"], (q) => q.gte("posted_at", since)),
@@ -217,11 +218,15 @@ export async function profitResult(now: Date = new Date()): Promise<{ result: Pr
     selectAll<{ group_id: string; transfer_date: string | null; amount: number | null; period_start: string | null; period_end: string | null; beginning_balance: number | null; transfer_status: string | null }>("fin_payouts", "group_id, transfer_date, amount, period_start, period_end, beginning_balance, transfer_status", ["group_id"]),
     profitSettings(), skuAsins(), landedCosts(),
   ]);
-  const camps = await db().from("ads_campaigns").select("id, asin");
-  const campAsin = new Map(((camps.data ?? []) as { id: string; asin: string | null }[]).map((c) => [c.id, c.asin]));
+  // SP, SB and SD spend all count; an SB campaign showing several products is split between them (see campaignShares).
+  const camps = (await db().from("ads_campaigns").select("id, name, asin, asins, ad_type")).data as { id: string; name: string; asin: string | null; asins: string[] | null; ad_type: string | null }[] | null ?? [];
+  const purchased = await selectAll<{ campaign: string; asin: string; sales: number }>("ads_sb_purchased", "campaign, asin, sales", ["campaign", "asin", "date_from", "date_to"]).catch(() => []);
+  const shares = campaignShares(camps, purchased.map((p) => ({ ...p, sales: n(p.sales) })));
   const firstDay = lines.length || events.length ? [...lines.map((l) => l.posted_at), ...events.map((e) => e.posted_at)].sort()[0].slice(0, 10) : ukDate(now);
-  const daily = preferApi(await selectAll<{ campaign: string; date: string; cost: number; source: string | null }>("ads_campaign_daily", "campaign, date, cost, source", ["campaign", "date"], (q) => q.gte("date", firstDay)));
-  const ads: AdDay[] = daily.map((r) => ({ asin: campAsin.get(r.campaign) ?? null, date: String(r.date).slice(0, 10), cost: n(r.cost) }));
+  const daily = preferApi(await selectAll<{ campaign: string; date: string; cost: number; sales: number; source: string | null }>("ads_campaign_daily", "campaign, date, cost, sales, source", ["campaign", "date"], (q) => q.gte("date", firstDay)));
+  const spread = spreadRows(daily.map((r) => ({ campaign: r.campaign, date: String(r.date).slice(0, 10), cost: n(r.cost), sales: n(r.sales) })), shares);
+  const ads: AdDay[] = spread.map((r) => ({ asin: r.asin, date: r.date, cost: r.cost }));
+  const adTypes = adTypesByProduct(spread, camps, ukDate(now));
   const asinOf = (sku: string | null, asin?: string | null) => asin ?? (sku ? map.get(sku) ?? null : null);
   const result = computeProfit({
     lines: lines.map((l): LineIn => ({
@@ -235,13 +240,31 @@ export async function profitResult(now: Date = new Date()): Promise<{ result: Pr
     dataFrom: (await state()).backfill_from, now,
   });
   const currencies = [...new Set([...lines.map((l) => l.currency), ...events.map((e) => e.currency)].filter((c): c is string => !!c))];
-  return { result, vat, titles: costs.titles, currencies };
+  return { result, vat, titles: costs.titles, currencies, adTypes };
+}
+
+export type AdTypesByProduct = Record<string, { byType: Record<AdType, TypeSplit>; shared: { name: string; share: number; basis: ShareBasis }[] }>;
+
+/** Per product, the last 30 days' ad spend, sales and ACoS by SP, SB and SD, and which campaigns were split and how. */
+function adTypesByProduct(spread: { campaign: string; date: string; cost: number; sales: number; asin: string | null; share: number; basis: ShareBasis | null }[], camps: { id: string; name: string; ad_type: string | null }[], today: string): AdTypesByProduct {
+  const from = new Date(Date.parse(`${today}T12:00:00Z`) - 29 * DAY).toISOString().slice(0, 10);
+  const typeOf = new Map(camps.map((c) => [c.id, (c.ad_type ?? "SP") as AdType]));
+  const name = new Map(camps.map((c) => [c.id, c.name]));
+  const out: AdTypesByProduct = {};
+  const recent = spread.filter((r) => r.asin && r.date >= from && r.date <= today);
+  for (const asin of new Set(recent.map((r) => r.asin!))) {
+    const mine = recent.filter((r) => r.asin === asin);
+    const shared = new Map<string, { name: string; share: number; basis: ShareBasis }>();
+    for (const r of mine) if (r.basis && r.basis !== "single") shared.set(r.campaign, { name: name.get(r.campaign) ?? r.campaign, share: r.share, basis: r.basis });
+    out[asin] = { byType: splitByType(mine, typeOf), shared: [...shared.values()] };
+  }
+  return out;
 }
 
 const addDays = (date: string, k: number) => { const d = new Date(`${date}T12:00:00Z`); d.setUTCDate(d.getUTCDate() + k); return d.toISOString().slice(0, 10); };
 
 export async function profitPage(now: Date = new Date()) {
-  const { result, vat, titles, currencies } = await profitResult(now);
+  const { result, vat, titles, currencies, adTypes } = await profitResult(now);
   const today = ukDate(now);
   const monthStart = `${today.slice(0, 7)}-01`;
   const lastMonthEnd = addDays(monthStart, -1);
@@ -255,7 +278,7 @@ export async function profitPage(now: Date = new Date()) {
     },
     weeks: result.weeks, orders: result.orders, lossDays: result.lossDays, account: result.account,
     weekly: result.weekly, monthly: result.monthly, settlements: result.settlements, missingLanded: result.missingLanded, range: result.range,
-    titles: Object.fromEntries(titles), vat, currencies,
+    titles: Object.fromEntries(titles), vat, currencies, adTypes,
     unparsed: result.account.filter((a) => a.kind === "unparsed").map((a) => a.description),
     sync: { configured: !!getSpApi(), ...s, lease_until: undefined },
   };

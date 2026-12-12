@@ -8,11 +8,13 @@ import "server-only";
 import { describeChange, type BulkChange } from "../ads/bulk";
 import { restoresFor } from "../ads/snapshot";
 import {
-  apiPlacement, buildItems, canon, DEFAULT_LIMITS, entityKeyOf, liveFromApi, liveValue, planApply, sameValue, undoPlan,
-  type ApiItem, type ApplyLimits, type ApplyProposal, type FieldChange, type LiveState, type LogRow, type PlanGuards, type PlanStatus,
+  apiPlacement, baseEntity, buildItems, canon, DEFAULT_LIMITS, entityAdType, entityFor, entityKeyOf, liveFromApi, liveValue, planApply, sameValue, undoPlan,
+  type AdsEntity, type ApiItem, type ApplyLimits, type ApplyProposal, type FieldChange, type LiveState, type LogRow, type PlanGuards, type PlanStatus,
 } from "../ads/apply";
+import { changesAdType } from "../ads/adType";
 import { isTokenRejected } from "../adsapi/client";
-import { spDelete, spList, spWrite, type SpContext, type SpEntity } from "../adsapi/sp";
+import type { SpContext } from "../adsapi/sp";
+import { archiveEntities, listEntities, writeEntities } from "./adsEntities";
 import { adsSession, markNeedsReconnect } from "./adsConnection";
 import { entityState } from "./adsOps";
 import { chunks, db, must } from "./db";
@@ -147,8 +149,10 @@ const COLS = "id, rule, asin, status, changes";
 type Row = { id: string; rule: string; asin: string | null; status: string; changes: BulkChange[] };
 
 const describe = (f: FieldChange) => {
-  if (f.field === "create") return describeChange(f.change);
-  const what = f.entity === "keywords" ? `keyword ${f.entityId}` : f.entity === "targets" ? `target ${f.entityId}` : `campaign ${f.entityId}`;
+  const t = entityAdType(f.entity), pre = t === "SP" ? "" : `${t} `;
+  if (f.field === "create") return pre + describeChange(f.change);
+  const b = baseEntity(f.entity);
+  const what = pre + (b === "keywords" ? `keyword ${f.entityId}` : b === "targets" ? `target ${f.entityId}` : `campaign ${f.entityId}`);
   const field = f.field.startsWith("placement:") ? `${f.field.slice(10).replace("PLACEMENT_", "").replace(/_/g, " ").toLowerCase()} placement` : f.field;
   const fmt = (v: string | null) => (v == null ? "none" : f.field === "bid" || f.field === "budget" ? `£${Number(v).toFixed(2)}` : f.field.startsWith("placement:") ? `+${v}%` : v);
   return `${what}: ${field} ${fmt(f.oldValue)} → ${fmt(f.newValue)}`;
@@ -176,30 +180,45 @@ export function baseBids(live: LiveState, moved: Map<string, { base: number; app
   return live;
 }
 
-/** Read what Amazon has now for every entity the proposals touch (and the products' campaigns, for their caps). */
-async function readLive(ctx: SpContext, changes: BulkChange[], extraCampaigns: string[]): Promise<LiveState> {
-  const kw = new Set<string>(), tg = new Set<string>(), cp = new Set<string>(extraCampaigns);
+/** The entities as Amazon listed them, per entity: an SB keyword or target update takes its campaign and ad group from here. */
+type Raw = Map<AdsEntity, Map<string, Record<string, unknown>>>;
+
+/** Amazon campaign ID → its ad type (SP unless WS knows otherwise). */
+export async function campaignTypes(ids: string[]): Promise<Map<string, "SP" | "SB" | "SD">> {
+  const out = new Map<string, "SP" | "SB" | "SD">();
+  for (const c of chunks([...new Set(ids)])) if (c.length) for (const r of must(await db().from("ads_campaigns").select("campaign_id, ad_type").in("campaign_id", c), "campaign types") as { campaign_id: string; ad_type: string | null }[]) out.set(r.campaign_id, (r.ad_type ?? "SP") as "SP" | "SB" | "SD");
+  return out;
+}
+
+/**
+ * Read what Amazon has now for every entity the proposals touch (and the products' campaigns, for their caps), each
+ * through its ad type's API. SP, SB and SD IDs share the live maps: Amazon's IDs don't repeat across ad types.
+ */
+async function readLive(ctx: SpContext, changes: BulkChange[], extraCampaigns: string[]): Promise<{ live: LiveState; raw: Raw }> {
+  const want = new Map<AdsEntity, Set<string>>(), sbTargetCampaigns = new Set<string>();
+  const add = (e: AdsEntity | null, id: string) => { if (e) want.set(e, (want.get(e) ?? new Set()).add(id)); };
+  const types = await campaignTypes(extraCampaigns);
+  for (const id of extraCampaigns) { const t = types.get(id); add(entityFor("campaigns", t === "SP" ? undefined : t), id); }
   for (const c of changes) {
-    if (c.kind === "keyword_bid" || c.kind === "keyword_state") kw.add(c.keywordId);
-    else if (c.kind === "target_bid" || c.kind === "target_state") tg.add(c.targetId);
-    else if (c.kind === "campaign_budget" || c.kind === "campaign_state" || c.kind === "placement") cp.add(c.campaignId);
+    const t = (c as { adType?: "SB" | "SD" }).adType;
+    if (c.kind === "keyword_bid" || c.kind === "keyword_state") add(entityFor("keywords", t), c.keywordId);
+    else if (c.kind === "target_bid" || c.kind === "target_state") { add(entityFor("targets", t), c.targetId); if (t === "SB") sbTargetCampaigns.add(c.campaignId); }
+    else if (c.kind === "campaign_budget" || c.kind === "campaign_state" || c.kind === "placement") add(entityFor("campaigns", t), c.campaignId);
   }
-  const [k, t, cs] = await Promise.all([
-    kw.size ? spList(ctx, "keywords", [...kw]) : new Map(),
-    tg.size ? spList(ctx, "targets", [...tg]) : new Map(),
-    cp.size ? spList(ctx, "campaigns", [...cp]) : new Map(),
-  ]);
-  return liveFromApi(k.values(), t.values(), cs.values());
+  const raw: Raw = new Map();
+  await Promise.all([...want].map(async ([e, ids]) => { raw.set(e, await listEntities(ctx, e, [...ids], e === "sbTargets" ? [...sbTargetCampaigns] : undefined)); }));
+  const of = (b: string) => [...raw].filter(([e]) => baseEntity(e) === b).flatMap(([, m]) => [...m.values()]);
+  return { live: liveFromApi(of("keywords"), of("targets"), of("campaigns")), raw };
 }
 
 /** Send items, grouped per entity and method; each item's result, in order. */
-async function send(ctx: SpContext, items: ApiItem[]): Promise<Map<ApiItem, { ok: boolean; id: string | null; error: string | null }>> {
+async function send(ctx: SpContext, items: ApiItem[], raw: Raw = new Map()): Promise<Map<ApiItem, { ok: boolean; id: string | null; error: string | null }>> {
   const out = new Map<ApiItem, { ok: boolean; id: string | null; error: string | null }>();
   const groups = new Map<string, ApiItem[]>();
   for (const it of items) groups.set(`${it.entity}|${it.method}`, [...(groups.get(`${it.entity}|${it.method}`) ?? []), it]);
   for (const [k, group] of groups) {
-    const [entity, method] = k.split("|") as [SpEntity, "PUT" | "POST"];
-    const res = await spWrite(ctx, entity, method, group.map((g) => g.body));
+    const [entity, method] = k.split("|") as [AdsEntity, "PUT" | "POST"];
+    const res = await writeEntities(ctx, entity, method, group.map((g) => g.body), raw.get(entity));
     group.forEach((g, i) => { const r = res[i]; out.set(g, r.ok ? { ok: true, id: r.id, error: null } : { ok: false, id: null, error: r.error }); });
   }
   return out;
@@ -221,9 +240,16 @@ export async function applyProposals(ids: string[], opts: Opts = {}): Promise<Ap
   if (!settings.enabled) return all("blocked", "Applying is switched off (Rules → Ad settings → Apply): nothing was sent");
   const results: ProposalResult[] = [];
   const usable = ordered.filter((p) => {
-    if (p.status === "open" || p.status === "approved") return true;
-    results.push({ proposalId: p.id, asin: p.asin, rule: p.rule, status: "blocked", message: `This proposal is ${p.status}, not open or approved`, items: [] });
-    return false;
+    if (p.status !== "open" && p.status !== "approved") {
+      results.push({ proposalId: p.id, asin: p.asin, rule: p.rule, status: "blocked", message: `This proposal is ${p.status}, not open or approved`, items: [] });
+      return false;
+    }
+    // Sponsored Brands and Display are proposals only in this build: Apply now sends them, a scheduled run never does.
+    if (opts.source === "auto" && changesAdType(p.changes ?? []) !== "SP") {
+      results.push({ proposalId: p.id, asin: p.asin, rule: p.rule, status: "blocked", message: `${changesAdType(p.changes)} changes are never auto-applied: use Apply now`, items: [] });
+      return false;
+    }
+    return true;
   });
   // A bid dayparting has moved right now waits: its window's end puts the base back first (and a hand change is kept).
   const moved = await movedByDayparting();
@@ -254,10 +280,11 @@ export async function applyProposals(ids: string[], opts: Opts = {}): Promise<Ap
   const needCap = usable.filter((p) => p.changes.some((c) => c.kind === "campaign_budget" || c.kind === "campaign_state")).map((p) => p.asin).filter((a): a is string => !!a);
   const prior = must(await d.from("ads_change_log").select("proposal_id, run_id, change, api_status, undone_by").in("proposal_id", usable.map((p) => p.id)), "change log") as { proposal_id: string; run_id: string | null; change: BulkChange | null; api_status: string; undone_by: string | null }[];
   const done = alreadyApplied(prior);
-  let live: LiveState;
+  let live: LiveState, raw: Raw;
   const imported = await entityState();
   try {
-    live = baseBids(await readLive(ctx, usable.flatMap((p) => p.changes), needCap.flatMap((a) => campaignsByAsin.get(a) ?? [])), moved);
+    const r = await readLive(ctx, usable.flatMap((p) => p.changes), needCap.flatMap((a) => campaignsByAsin.get(a) ?? []));
+    live = baseBids(r.live, moved); raw = r.raw;
   } catch (e) {
     if (isTokenRejected(e)) await markNeedsReconnect((e as Error).message);
     const msg = isTokenRejected(e) ? TOKEN_MSG : `Couldn't read the live values from Amazon: ${(e as Error).message}`;
@@ -275,7 +302,7 @@ export async function applyProposals(ids: string[], opts: Opts = {}): Promise<Ap
     if (!items.length) return;
     if (tokenGone) { for (const it of items) for (const f of it.fields) fieldResult.set(f, { status: "error", id: null, error: TOKEN_MSG }); return; }
     try {
-      const res = await send(ctx, items);
+      const res = await send(ctx, items, raw);
       for (const it of items) {
         const r = res.get(it)!;
         for (const f of it.fields) fieldResult.set(f, r.ok ? { status: "applied", id: f.entityId ?? r.id, error: null } : { status: "error", id: f.entityId, error: r.error });
@@ -380,17 +407,18 @@ export async function followLocally(applied: { f: FieldChange; id: string | null
         if (c.kind === "create_keyword") {
           must(await d.from("ads_keywords").upsert({ keyword_id: id, campaign, ad_group_id: c.adGroupId, keyword_text: c.text, match_type: c.matchType, bid: c.bid, state: "enabled", source: "api" }, { onConflict: "keyword_id" }), "add keyword");
         } else {
-          const asin = f.entity === "negativeTargets" || f.entity === "campaignNegativeTargets";
+          const asin = baseEntity(f.entity) === "negativeTargets" || baseEntity(f.entity) === "campaignNegativeTargets";
           must(await d.from("ads_negative_keywords").upsert({ keyword_id: id, campaign, ad_group_id: c.adGroupId, keyword_text: asin ? c.text.trim().toUpperCase() : c.text, match_type: c.matchType, state: "enabled", level: c.adGroupId ? "ad group" : "campaign" }, { onConflict: "keyword_id" }), "add negative");
         }
         continue;
       }
       const eid = f.entityId ?? id;
       if (!eid) continue;
-      if (f.entity === "keywords" || f.entity === "targets") {
-        const table = f.entity === "keywords" ? "ads_keywords" : "ads_product_targets", key = f.entity === "keywords" ? "keyword_id" : "target_id";
+      const base = baseEntity(f.entity);
+      if (base === "keywords" || base === "targets") {
+        const table = base === "keywords" ? "ads_keywords" : "ads_product_targets", key = base === "keywords" ? "keyword_id" : "target_id";
         must(await d.from(table).update(f.field === "bid" ? { bid: Number(f.newValue) } : { state: f.newValue }).eq(key, eid), "update entity");
-      } else if (f.entity === "campaigns") {
+      } else if (base === "campaigns") {
         if (f.field === "budget") must(await d.from("ads_campaigns").update({ budget: Number(f.newValue) }).eq("campaign_id", eid), "update budget");
         else if (f.field === "state") must(await d.from("ads_campaigns").update({ state: f.newValue }).eq("campaign_id", eid), "update campaign state");
         else if (f.field.startsWith("placement:")) {
@@ -409,8 +437,9 @@ export async function followLocally(applied: { f: FieldChange; id: string | null
 const PLACEMENT_NAME: Record<string, string> = { PLACEMENT_TOP: "Top", PLACEMENT_PRODUCT_PAGE: "Product Page", PLACEMENT_REST_OF_SEARCH: "Rest Of Search" };
 
 /** An undo deleted something created: the keyword is archived here too; a negative is gone (rules don't read a negative's state). */
-export async function forgetLocally(entity: SpEntity, id: string) {
+export async function forgetLocally(e: AdsEntity, id: string) {
   const d = db();
+  const entity = baseEntity(e);
   try {
     if (entity === "keywords") must(await d.from("ads_keywords").update({ state: "archived" }).eq("keyword_id", id), "archive keyword");
     else if (entity === "targets") must(await d.from("ads_product_targets").update({ state: "archived" }).eq("target_id", id), "archive target");
@@ -484,19 +513,19 @@ export async function undoChange(id: string, opts: Opts = {}): Promise<{ status:
 
   try {
     if (first.kind === "delete") {
-      const [r] = await spDelete(ctx, first.entity, [first.id]);
+      const [r] = await archiveEntities(ctx, first.entity, [first.id]);
       const ins = await log(r.ok ? "applied" : "error", r.ok ? null : r.error, null);
       if (r.ok) await forgetLocally(first.entity, first.id);
       return { status: r.ok ? "applied" : "error", message: r.ok ? null : r.error, row: ins };
     }
-    const entity = row.entity_type;
-    const listed = await spList(ctx, entity, [row.entity_id!]);
-    const live = liveFromApi(entity === "keywords" ? listed.values() : [], entity === "targets" ? listed.values() : [], entity === "campaigns" ? listed.values() : []);
+    const entity = row.entity_type, base = baseEntity(entity);
+    const listed = await listEntities(ctx, entity, [row.entity_id!], entity === "sbTargets" ? await targetCampaigns([row.entity_id!]) : undefined);
+    const live = liveFromApi(base === "keywords" ? listed.values() : [], base === "targets" ? listed.values() : [], base === "campaigns" ? listed.values() : []);
     const now = liveValue(entity, row.entity_id!, row.field, live);
     if (!sameValue(now, row.new_value)) return { status: "stale", message: `Stale: Amazon has ${now ?? "nothing"} now, not the ${row.new_value} applied, so it wasn't changed`, row: null };
     const plan = undoPlan(row, live);
     if ("error" in plan || plan.kind !== "put") return { status: "blocked", message: "error" in plan ? plan.error : "Can't undo", row: null };
-    const [r] = await spWrite(ctx, plan.item.entity, "PUT", [plan.item.body]);
+    const [r] = await writeEntities(ctx, plan.item.entity, "PUT", [plan.item.body], listed);
     const ins = await log(r.ok ? "applied" : "error", r.ok ? null : r.error, null);
     if (r.ok) await followLocally([{ f: { ...plan.item.fields[0], entityId: row.entity_id }, id: row.entity_id }]);
     return { status: r.ok ? "applied" : "error", message: r.ok ? null : r.error, row: ins };
@@ -506,6 +535,14 @@ export async function undoChange(id: string, opts: Opts = {}): Promise<{ status:
     await log("error", msg, null).catch(() => null);
     return { status: "error", message: msg, row: null };
   }
+}
+
+/** The Amazon campaign IDs of these (SB) targets, as WS has them: SB targets can only be listed by campaign. */
+export async function targetCampaigns(targetIds: string[]): Promise<string[]> {
+  const rows = must(await db().from("ads_product_targets").select("campaign").in("target_id", targetIds), "targets") as { campaign: string }[];
+  if (!rows.length) return [];
+  const camps = must(await db().from("ads_campaigns").select("campaign_id").in("id", [...new Set(rows.map((r) => r.campaign))]), "campaigns") as { campaign_id: string | null }[];
+  return camps.map((c) => c.campaign_id).filter((x): x is string => !!x);
 }
 
 /** For the Proposals page: whether Apply can run, without reading Amazon. */

@@ -17,7 +17,9 @@ import {
 import type { ApiPlacement, FieldChange } from "../ads/apply";
 import type { BulkChange } from "../ads/bulk";
 import { isTokenRejected } from "../adsapi/client";
-import { spDelete, spList, spWrite, type SpContext } from "../adsapi/sp";
+import type { SpContext } from "../adsapi/sp";
+import { baseEntity, entityFor } from "../ads/apply";
+import { archiveEntities, listEntities, writeEntities } from "./adsEntities";
 import { applySettings, followLocally, forgetLocally, movedByDayparting, TOKEN_MSG, type ApplySettings, type ChangeLogRow } from "./adsApply";
 import { adsSession, markNeedsReconnect } from "./adsConnection";
 import { chunks, db, must } from "./db";
@@ -72,9 +74,9 @@ async function run(inputs: EditInput[], confirm: Confirm, send: boolean, opts: O
 
   // Amazon now: every entity edited, and the campaigns of products whose budget total may change (the cap).
   const moved = await movedByDayparting();
-  let live: LiveMap, budgets: Map<string, number>;
+  let live: LiveMap, budgets: Map<string, number>, raw: Map<string, Map<string, Record<string, unknown>>>;
   try {
-    ({ live, budgets } = await readLive(sp, inputs, ctx, moved));
+    ({ live, budgets, raw } = await readLive(sp, inputs, ctx, moved));
   } catch (e) {
     if (isTokenRejected(e)) await markNeedsReconnect((e as Error).message);
     return { ...blank("blocked", isTokenRejected(e) ? TOKEN_MSG : `Couldn't read the live values from Amazon: ${(e as Error).message}`), tokenRejected: isTokenRejected(e) };
@@ -120,7 +122,7 @@ async function run(inputs: EditInput[], confirm: Confirm, send: boolean, opts: O
       const [entity, method] = k.split("|") as [EditEntity, "PUT" | "POST" | "DELETE"];
       try {
         if (tokenGone) throw new Error(TOKEN_MSG);
-        const res = method === "DELETE" ? await spDelete(sp, entity, group.map((g) => String(g.body.id))) : await spWrite(sp, entity, method, group.map((g) => g.body));
+        const res = method === "DELETE" ? await archiveEntities(sp, entity, group.map((g) => String(g.body.id))) : await writeEntities(sp, entity, method, group.map((g) => g.body), raw.get(entity));
         group.forEach((g, i) => { const r = res[i]; for (const ix of g.edits) outcome.set(ix, r.ok ? { ok: true, id: r.id, error: null } : { ok: false, id: null, error: r.error }); });
       } catch (e) {
         if (isTokenRejected(e)) { tokenGone = true; await markNeedsReconnect((e as Error).message); }
@@ -185,13 +187,13 @@ async function contextOf(inputs: EditInput[]): Promise<(EditContext | null)[]> {
     return out;
   };
   const [kws, tgs, ags, negs] = await Promise.all([
-    sel<{ keyword_id: string; campaign: string; ad_group_id: string | null; keyword_text: string; match_type: string }>("ads_keywords", "keyword_id, campaign, ad_group_id, keyword_text, match_type", "keyword_id", ids(["keywords"])),
-    sel<{ target_id: string; campaign: string; ad_group_id: string | null; expression: string | null }>("ads_product_targets", "target_id, campaign, ad_group_id, expression", "target_id", ids(["targets"])),
+    sel<{ keyword_id: string; campaign: string; ad_group_id: string | null; keyword_text: string; match_type: string }>("ads_keywords", "keyword_id, campaign, ad_group_id, keyword_text, match_type", "keyword_id", ids(["keywords", "sbKeywords"])),
+    sel<{ target_id: string; campaign: string; ad_group_id: string | null; expression: string | null }>("ads_product_targets", "target_id, campaign, ad_group_id, expression", "target_id", ids(["targets", "sbTargets", "sdTargets"])),
     sel<{ ad_group_id: string; campaign: string; name: string | null }>("ads_ad_groups", "ad_group_id, campaign, name", "ad_group_id", ids(["adGroups"])),
     sel<{ keyword_id: string; campaign: string; ad_group_id: string | null; keyword_text: string; match_type: string }>("ads_negative_keywords", "keyword_id, campaign, ad_group_id, keyword_text, match_type", "keyword_id", ids(NEGATIVE_ENTITIES)),
   ]);
   const uuids = [...kws, ...tgs, ...ags, ...negs].map((x) => x.campaign);
-  const amazonIds = [...ids(["campaigns"]), ...inputs.filter((e) => e.field === "create" && e.campaignId).map((e) => e.campaignId!)];
+  const amazonIds = [...ids(["campaigns", "sbCampaigns", "sdCampaigns"]), ...inputs.filter((e) => e.field === "create" && e.campaignId).map((e) => e.campaignId!)];
   const camps = [
     ...await sel<Camp>("ads_campaigns", "id, campaign_id, asin, name", "id", [...new Set([...uuids, ...amazonIds.filter((x) => /^[0-9a-f-]{36}$/i.test(x))])]),
     ...await sel<Camp>("ads_campaigns", "id, campaign_id, asin, name", "campaign_id", [...new Set(amazonIds)]),
@@ -203,7 +205,7 @@ async function contextOf(inputs: EditInput[]): Promise<(EditContext | null)[]> {
       const c = e.campaignId ? byAmazon.get(e.campaignId) ?? byUuid.get(e.campaignId) : undefined;
       return c ? { asin: c.asin, campaignId: c.campaign_id ?? e.campaignId!, adGroupId: e.adGroupId ?? null, label: c.name } : null;
     }
-    switch (e.entity) {
+    switch (baseEntity(e.entity)) {
       case "keywords": { const k = kws.find((x) => x.keyword_id === e.id); return k ? at(k.campaign, k.ad_group_id, `${k.keyword_text} (${k.match_type.toLowerCase()})`) : null; }
       case "targets": { const t = tgs.find((x) => x.target_id === e.id); return t ? at(t.campaign, t.ad_group_id, t.expression || `target ${t.target_id}`) : null; }
       case "adGroups": { const g = ags.find((x) => x.ad_group_id === e.id); return g ? at(g.campaign, g.ad_group_id, g.name ?? `ad group ${g.ad_group_id}`) : null; }
@@ -215,20 +217,29 @@ async function contextOf(inputs: EditInput[]): Promise<(EditContext | null)[]> {
 
 /* ===================== Amazon now ===================== */
 
-async function readLive(sp: SpContext, inputs: EditInput[], ctx: (EditContext | null)[], moved: Map<string, { base: number; applied: number }>): Promise<{ live: LiveMap; budgets: Map<string, number> }> {
+async function readLive(sp: SpContext, inputs: EditInput[], ctx: (EditContext | null)[], moved: Map<string, { base: number; applied: number }>): Promise<{ live: LiveMap; budgets: Map<string, number>; raw: Map<string, Map<string, Record<string, unknown>>> }> {
   const want = new Map<EditEntity, Set<string>>();
   const add = (e: EditEntity, id: string) => want.set(e, (want.get(e) ?? new Set()).add(id));
   for (const e of inputs) if (e.id && e.field !== "create") add(e.entity, e.id);
-  // The cap: every campaign of each product whose budget total may move.
-  const capAsins = [...new Set(inputs.flatMap((e, i) => (e.entity === "campaigns" && (e.field === "budget" || e.field === "state") && ctx[i]?.asin ? [ctx[i]!.asin!] : [])))];
+  // SB targets are listed by campaign.
+  const sbTargetCampaigns = [...new Set(inputs.flatMap((e, i) => (e.entity === "sbTargets" && ctx[i]?.campaignId ? [ctx[i]!.campaignId!] : [])))];
+  // The cap: every campaign (of every ad type) of each product whose budget total may move.
+  const capAsins = [...new Set(inputs.flatMap((e, i) => (baseEntity(e.entity) === "campaigns" && (e.field === "budget" || e.field === "state") && ctx[i]?.asin ? [ctx[i]!.asin!] : [])))];
   const campaignsOf = new Map<string, string[]>();
   if (capAsins.length) {
-    const rows = must(await db().from("ads_campaigns").select("asin, campaign_id, archived").in("asin", capAsins), "campaigns") as { asin: string; campaign_id: string | null; archived: boolean | null }[];
-    for (const r of rows) if (r.campaign_id && !r.archived) { campaignsOf.set(r.asin, [...(campaignsOf.get(r.asin) ?? []), r.campaign_id]); add("campaigns", r.campaign_id); }
+    const rows = must(await db().from("ads_campaigns").select("asin, campaign_id, archived, ad_type").in("asin", capAsins), "campaigns") as { asin: string; campaign_id: string | null; archived: boolean | null; ad_type: string | null }[];
+    for (const r of rows) {
+      if (!r.campaign_id || r.archived) continue;
+      const e = entityFor("campaigns", r.ad_type === "SB" || r.ad_type === "SD" ? r.ad_type : undefined) as EditEntity;
+      campaignsOf.set(r.asin, [...(campaignsOf.get(r.asin) ?? []), liveKey(e, r.campaign_id)]);
+      add(e, r.campaign_id);
+    }
   }
   const live: LiveMap = new Map();
+  const raw = new Map<string, Map<string, Record<string, unknown>>>();
   for (const [entity, set] of want) {
-    const m = await spList(sp, entity, [...set]);
+    const m = await listEntities(sp, entity, [...set], entity === "sbTargets" ? sbTargetCampaigns : undefined);
+    raw.set(entity, m);
     for (const [id, x] of m) live.set(liveKey(entity, id), liveFieldsOf(entity, x));
   }
   // Dayparting's temporary bid reads as its base: the form shows the base, and the edit sets a new one.
@@ -237,8 +248,8 @@ async function readLive(sp: SpContext, inputs: EditInput[], ctx: (EditContext | 
     if (f?.bid != null && Math.abs(Number(f.bid) - m.applied) < 0.005) live.set(k, { ...f, bid: String(m.base) });
   }
   const budgets = new Map<string, number>();
-  for (const [asin, ids] of campaignsOf) budgets.set(asin, Math.round(ids.reduce((a, id) => { const f = live.get(liveKey("campaigns", id)); return a + (f?.state === "enabled" ? Number(f.budget ?? 0) : 0); }, 0) * 100) / 100);
-  return { live, budgets };
+  for (const [asin, keys] of campaignsOf) budgets.set(asin, Math.round(keys.reduce((a, k) => { const f = live.get(k); return a + (f?.state === "enabled" ? Number(f.budget ?? 0) : 0); }, 0) * 100) / 100);
+  return { live, budgets, raw };
 }
 
 /* ===================== WS's own records ===================== */
@@ -250,7 +261,7 @@ async function followEdits(done: { p: PlannedEdit; id: string | null }[]) {
   for (const { p, id } of done) {
     try {
       if (p.field === "create") {
-        generic.push({ f: fc(p, { kind: "create_negative", campaignId: p.campaignId!, adGroupId: p.entity === "negativeKeywords" || p.entity === "negativeTargets" ? p.adGroupId : null, text: p.create!.text, matchType: p.create!.matchType === "NEGATIVE_PHRASE" ? "Negative phrase" : "Negative exact" }), id });
+        generic.push({ f: fc(p, { kind: "create_negative", campaignId: p.campaignId!, adGroupId: p.entity === "negativeKeywords" || p.entity === "negativeTargets" || p.entity === "sbNegativeKeywords" || p.entity === "sdNegativeTargets" ? p.adGroupId : null, text: p.create!.text, matchType: p.create!.matchType === "NEGATIVE_PHRASE" ? "Negative phrase" : "Negative exact" }), id });
       } else if (p.field === "archive") await forgetLocally(p.entity, p.id!);
       else if (p.entity === "adGroups") must(await d.from("ads_ad_groups").update(p.field === "defaultBid" ? { default_bid: Number(p.newValue) } : { state: p.newValue }).eq("ad_group_id", p.id!), "ad group");
       else if (p.field === "strategy") must(await d.from("ads_campaigns").update({ bidding_strategy: STRATEGIES[p.newValue as Strategy] ?? p.newValue }).eq("campaign_id", p.id!), "strategy");
@@ -295,7 +306,7 @@ export async function recentEdits(asin: string, limit = 30): Promise<RecentEdit[
 export async function campaignDetail(idOrUuid: string) {
   const d = db();
   const uuid = /^[0-9a-f-]{36}$/i.test(idOrUuid);
-  const c = (await d.from("ads_campaigns").select("id, campaign_id, name, asin, state, budget, bidding_strategy, targeting").eq(uuid ? "id" : "campaign_id", idOrUuid).maybeSingle()).data as { id: string; campaign_id: string | null; name: string; asin: string | null; state: string | null; budget: number | null; bidding_strategy: string | null; targeting: string | null } | null;
+  const c = (await d.from("ads_campaigns").select("id, campaign_id, name, asin, state, budget, bidding_strategy, targeting, ad_type").eq(uuid ? "id" : "campaign_id", idOrUuid).maybeSingle()).data as { id: string; campaign_id: string | null; name: string; asin: string | null; state: string | null; budget: number | null; bidding_strategy: string | null; targeting: string | null; ad_type: string | null } | null;
   if (!c) throw new Error("No such campaign");
   const [ags, kws, tgs, negs, pls] = await Promise.all([
     d.from("ads_ad_groups").select("ad_group_id, name, default_bid, state").eq("campaign", c.id),

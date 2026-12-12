@@ -1,4 +1,5 @@
 import "server-only";
+import type { AdType } from "../ads/adType";
 /**
  * Keyword finder (Step 6.3), read-only against Amazon.
  *
@@ -287,19 +288,22 @@ export interface KeywordFinder {
   tooBroad: TooBroad[];
   /** The product's listing keywords (normalised), to show which rows are already on the list. */
   listing: string[];
+  /** The product's campaigns per ad type (whatever the filter), for the filter's chips. */
+  typeCounts?: Record<AdType, number>;
 }
 
 /** One product's keyword finder: its ad search terms, Amazon's recommendations and Brand Analytics, each keyword marked. */
-export async function keywordFinder(asin: string, now = new Date()): Promise<KeywordFinder> {
+export async function keywordFinder(asin: string, now = new Date(), opts: { adType?: AdType | "all" } = {}): Promise<KeywordFinder> {
   const d = db();
   const [products, all, sqpAll, recRows, harvestRows, s] = await Promise.all([
-    ownAsins(), loadAll(),
+    ownAsins(), loadAll(opts),
     selectAll<Record<string, unknown>>("kw_sqp_weekly", "*", ["week_start", "query"], (q) => q.eq("asin", asin)),
     selectAll<Record<string, unknown>>("kw_recommendations", "*", ["keyword", "match_type"], (q) => q.eq("asin", asin)),
     d.from("ads_proposals").select("entity, status").eq("asin", asin).in("rule", ["harvest", "ngram_winner"]).in("status", ["approved", "exported", "uploaded", "applied"]),
     state(),
   ]);
-  const camps = all.campaigns.filter((c) => c.asin === asin);
+  // The product's campaigns of every ad type (or the one filtered): mapped to it, or an SB campaign whose ads show it.
+  const camps = all.campaigns.filter((c) => c.asin === asin || (!c.asin && (c.asins ?? []).includes(asin)));
   const ids = camps.map((c) => c.id);
   const campSet = new Set(ids);
   const [kws, negs] = ids.length ? await Promise.all([
@@ -351,7 +355,15 @@ export async function keywordFinder(asin: string, now = new Date()): Promise<Key
     asin, title: products.find((p) => p.asin === asin)?.title ?? null, rows, sqpWeek, sqpWeeks, topTermsWeek,
     recsFetchedAt: s.recs_fetched?.[asin] ?? null, coverage, latestCompleteWeek: lastCompleteWeek(ukDate(now)).start,
     adsDays: { from: factDays[0] ?? null, to: factDays.at(-1) ?? null }, tooBroad: broad, listing: listing.map((l) => l.norm),
+    typeCounts: await productTypeCounts(asin),
   };
+}
+
+async function productTypeCounts(asin: string): Promise<Record<AdType, number>> {
+  const out: Record<AdType, number> = { SP: 0, SB: 0, SD: 0 };
+  const rows = must(await db().from("ads_campaigns").select("asin, asins, ad_type").eq("archived", false), "campaign types") as { asin: string | null; asins: string[] | null; ad_type: string | null }[];
+  for (const c of rows) if (c.asin === asin || (!c.asin && (c.asins ?? []).includes(asin))) out[(c.ad_type ?? "SP") as AdType]++;
+  return out;
 }
 
 /* ===================== actions (nothing is sent to Amazon) ===================== */

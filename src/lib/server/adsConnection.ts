@@ -9,12 +9,15 @@ export interface AdsConnection {
   connected: boolean; profileId: string | null; profileName: string | null; profileCountry: string | null; connectedAt: string | null;
   /** Amazon rejected the token: the schedule is stopped until you connect again. */
   needsReconnect: boolean; reconnectReason: string | null; lastError: string | null; nextDailyAttemptAt: string | null;
+  /** The last read of the Sponsored Brands and Display structure, and what stopped it. */
+  structureReadAt?: string | null; structureError?: string | null;
 }
 export const NOT_CONNECTED: AdsConnection = { connected: false, profileId: null, profileName: null, profileCountry: null, connectedAt: null, needsReconnect: false, reconnectReason: null, lastError: null, nextDailyAttemptAt: null };
 
 interface Row {
   refresh_token_enc: string; profile_id: string | null; profile_name: string | null; profile_country: string | null; connected_at: string;
   needs_reconnect: boolean | null; reconnect_reason: string | null; last_error: string | null; next_daily_attempt_at: string | null;
+  structure_read_at?: string | null; structure_error?: string | null;
 }
 
 async function row(): Promise<Row | null> {
@@ -29,6 +32,7 @@ export async function connectionStatus(): Promise<AdsConnection> {
   return r ? {
     connected: true, profileId: r.profile_id, profileName: r.profile_name, profileCountry: r.profile_country, connectedAt: r.connected_at,
     needsReconnect: !!r.needs_reconnect, reconnectReason: r.reconnect_reason, lastError: r.last_error, nextDailyAttemptAt: r.next_daily_attempt_at,
+    structureReadAt: r.structure_read_at ?? null, structureError: r.structure_error ?? null,
   } : NOT_CONNECTED;
 }
 
@@ -78,3 +82,7 @@ export async function dailyRowsBySource(from: string, to: string, source: "impor
 }
 
 export const importedDays = (from: string, to: string) => dailyRowsBySource(from, to, "import");
+
+export async function setStructureRead(at: string, error: string | null): Promise<void> {
+  must(await db().from("ads_connection").update({ structure_read_at: at, structure_error: error?.slice(0, 300) ?? null }).eq("id", 1), "save structure read");
+}

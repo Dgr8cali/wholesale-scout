@@ -5,6 +5,7 @@ import { ngramTable } from "../ads/ngrams";
 import { restoresFor } from "../ads/snapshot";
 import { countByRule, DEFAULT_RULES, mergeRules, RULE_IDS, runRules, type Proposal, type RuleConfig, type RuleId, type RulesConfig, type RulesInput, type RuleTerm } from "../ads/rules";
 import { adsDashboard, adsSettings, loadAll } from "./ads";
+import { changesAdType, tagAdType, type AdType } from "../ads/adType";
 import { listsByAsin } from "./adsKeywords";
 import { createBatch, entityState, guardsByAsin, launchPlans, rankHistory, stockByAsin } from "./adsOps";
 import { chunks, db, must, selectAll } from "./db";
@@ -107,7 +108,8 @@ async function rulesInput(): Promise<RulesInput> {
       const b = bulkRanges.find((r) => r.campaign === c.id && range && r.date_from === range.from && r.date_to === range.to);
       const t = b ? perf(b) : c.totals ? { impressions: c.totals.impressions, clicks: c.totals.clicks, cost: c.totals.cost, orders: c.totals.orders, sales: c.totals.sales } : { impressions: null, clicks: 0, cost: 0, orders: 0, sales: 0 };
       return {
-        id: c.id, campaignId: c.campaign_id, name: c.name, asin: c.asin, targeting: c.targeting, state: c.state, budget: n(c.budget), biddingStrategy: c.bidding_strategy, startDate: c.start_date, firstSeen: c.first_seen, ...t,
+        // An SB campaign showing several products counts towards the one with the largest share.
+        id: c.id, campaignId: c.campaign_id, name: c.name, asin: c.mainAsin ?? c.asin, targeting: c.targeting, state: c.state, budget: n(c.budget), biddingStrategy: c.bidding_strategy, startDate: c.start_date, firstSeen: c.first_seen, ...t,
         daily: dailyRows.filter((r) => r.campaign === c.id).map((r) => ({ date: r.date as string, impressions: n(r.impressions), clicks: Number(r.clicks), cost: Number(r.cost), orders: Number(r.orders), sales: Number(r.sales) })),
       };
     }),
@@ -160,8 +162,24 @@ export async function ngramReport() {
 export async function dryRun(config?: Partial<Record<string, Partial<RuleConfig>>>) {
   const cfg = config ? mergeRules(config) : await rulesConfig();
   // A dry run counts every rule, on or off.
-  const r = runRules(await rulesInput(), mergeRules(Object.fromEntries(RULE_IDS.map((id) => [id, { ...cfg[id], enabled: true }]))));
+  const r = await runTagged(await rulesInput(), mergeRules(Object.fromEntries(RULE_IDS.map((id) => [id, { ...cfg[id], enabled: true }]))));
   return { counts: countByRule(r), notes: r.notes, proposals: r.proposals.map((p) => ({ rule: p.rule, asin: p.asin, campaign: p.campaignName, label: p.entity.label, current: p.current, proposed: p.proposed, reason: p.reason })) };
+}
+
+/**
+ * The rules, with each proposal's changes marked with its campaign's ad type: SB and SD proposals come only from the
+ * rules that may act on them (Negative, Bid down, Bid up, Pause, Budget) and only with changes the API takes for them.
+ */
+async function runTagged(input: RulesInput, config: RulesConfig): Promise<ReturnType<typeof runRules>> {
+  const r = runRules(input, config);
+  const camps = must(await db().from("ads_campaigns").select("campaign_id, ad_type"), "campaigns") as { campaign_id: string | null; ad_type: AdType | null }[];
+  const types = new Map(camps.filter((c) => c.campaign_id).map((c) => [c.campaign_id!, c.ad_type ?? "SP"]));
+  if (![...types.values()].some((t) => t !== "SP")) return r;
+  const proposals = r.proposals.flatMap((p) => {
+    const t = tagAdType(p.rule, p.changes, types);
+    return "drop" in t ? [] : [{ ...p, changes: t.changes }];
+  });
+  return { ...r, proposals };
 }
 
 /* ===================== proposals ===================== */
@@ -186,7 +204,7 @@ const fields = (p: Proposal) => ({
  */
 export async function refreshProposals(): Promise<{ notes: Partial<Record<RuleId, string[]>> }> {
   const d = db();
-  const result = runRules(await rulesInput(), await rulesConfig());
+  const result = await runTagged(await rulesInput(), await rulesConfig());
   // Every proposal ever raised (they accumulate), a page at a time.
   const existing = await selectAll<Pick<ProposalRow, "id" | "rule" | "entity_key" | "status" | "hold_until">>("ads_proposals", "id, rule, entity_key, status, hold_until", ["id"]);
   const now = Date.now();
@@ -249,8 +267,10 @@ export async function decide(ids: string[], action: "approve" | "skip" | "snooze
  */
 export async function exportApproved(): Promise<{ id: string; label: string; rows: number; proposals: number }> {
   const d = db();
-  const approved = must(await d.from("ads_proposals").select(COLS).eq("status", "approved").order("asin").order("rule"), "approved") as ProposalRow[];
-  if (!approved.length) throw new Error("Nothing approved to export");
+  const all = must(await d.from("ads_proposals").select(COLS).eq("status", "approved").order("asin").order("rule"), "approved") as ProposalRow[];
+  // The bulk sheet is Sponsored Products only: SB and SD proposals stay approved, for Apply now.
+  const approved = all.filter((p) => changesAdType(p.changes ?? []) === "SP");
+  if (!approved.length) throw new Error(all.length ? "Only Sponsored Brands or Display proposals are approved: they go through Apply now, not the bulk sheet" : "Nothing approved to export");
   const seen = new Set<string>();
   const changes: BulkChange[] = [];
   for (const p of approved) for (const c of p.changes) { const k = JSON.stringify(c); if (!seen.has(k)) { seen.add(k); changes.push(c); } }

@@ -37,6 +37,8 @@ import { KpiSkeleton, PanelSkeleton, TableSkeleton } from "@/components/ui/skele
 import dynamic from "next/dynamic";
 import { ExplainPanel, TargetsPanel } from "@/components/ads/AiPanels";
 import { BidStateForm, BulkBidBar, CampaignDetailButton, EditButton, RecentEdits } from "@/components/ads/DirectEdit";
+import { AdTypeFilter, AdTypeSplit, AdTypeTag, isAdTypeFilter, type AdTypeFilterValue } from "@/components/ads/AdTypeBits";
+import type { AdType, Share, ShareBasis, TypeSplit } from "@/lib/ads/adType";
 
 // The Import sheet and the imports history load when they're opened (the AI panels are on the
 // first screen, so they load with the page: lazily, their request would wait for their code).
@@ -53,19 +55,21 @@ interface Insights {
   breakEvenTacos: number | null; optimise: "acos" | "tacos"; targetTacos: number | null; acosForTacos: { acos: number; adShare: number | null; capped: boolean } | null;
   health: { status: "ok" | "problem" | "not enough data"; message: string; problems: string[] };
 }
-interface AsinRow { asin: string; title: string | null; campaigns: number; totals: Totals; ratios: Ratios; economics: Economics; phase: "launch" | "steady"; targetAcos: number; profitAfterAds: number | null; from: string | null; to: string | null; insights?: Insights; harvestCampaignId: string | null; autoApply?: boolean; autoApplyDays?: number[] }
+interface AsinRow { asin: string; title: string | null; campaigns: number; totals: Totals; ratios: Ratios; economics: Economics; phase: "launch" | "steady"; targetAcos: number; profitAfterAds: number | null; from: string | null; to: string | null; insights?: Insights; harvestCampaignId: string | null; autoApply?: boolean; autoApplyDays?: number[];
+  byType?: Record<AdType, TypeSplit>; shared?: { campaign: string; name: string; share: number; basis: ShareBasis }[] }
 interface CampaignRow {
   id: string; campaign_id: string | null; name: string; state: string | null; targeting: string | null; asin: string | null; asin_source: string | null;
   totals: Totals | null; ratios: Ratios | null; source: string | null; from: string | null; to: string | null; breakEvenAcos: number | null; targetAcos: number; profitAfterAds: number | null;
   bidding_strategy: string | null; budget: number | null; keywords: number; negatives: number; advertised: string[];
+  adType?: AdType; mainAsin?: string | null; shares?: Share[]; asins?: string[] | null;
   placements: { placement: string; percentage: number | null; totals: Totals; ratios: Ratios; from: string | null; to: string | null }[];
 }
 interface Matched { text: string; matchType: string | null; clicks: number; cost: number; orders: number }
 interface TermRow { campaign: string; campaignName: string; term: string; asin: string | null; totals: Totals; ratios: Ratios; status: TermStatus; why: string; from: string; to: string; breakEvenAcos: number | null; targetAcos: number; matched: Matched[] }
 interface Stock { fulfillable: number; inbound: number; home?: number; tiktok_fbt?: number; total?: number; unitsPerDay: number | null; daysOfCover: number | null; source: string; updatedAt: string | null }
 interface Plan { asin: string; start_date: string; input: { price: number; headTerms: string[] }; plan: { from: string; to: string | null; title: string; detail: string }[]; batch_id: string | null }
-interface KeywordRow { keywordId: string; campaign: string; campaignName: string; asin: string | null; text: string; matchType: string; bid: number | null; state: string | null; clicks: number; cost: number; orders: number; sales: number; ranks: { position: number | null; page: number | null; checkedAt: string }[] }
-interface Dash { settings: { targetAcos: number; cpc: number; cpcAuto: boolean }; asins: AsinRow[]; campaigns: CampaignRow[]; terms: TermRow[]; imports: number; stock: Record<string, Stock>; plans: Plan[]; keywords: KeywordRow[];
+interface KeywordRow { keywordId: string; campaign: string; campaignName: string; adType?: AdType; asin: string | null; text: string; matchType: string; bid: number | null; state: string | null; clicks: number; cost: number; orders: number; sales: number; ranks: { position: number | null; page: number | null; checkedAt: string }[] }
+interface Dash { settings: { targetAcos: number; cpc: number; cpcAuto: boolean }; adType?: AdTypeFilterValue; typeCounts?: Partial<Record<AdType, number>>; asins: AsinRow[]; campaigns: CampaignRow[]; terms: TermRow[]; imports: number; stock: Record<string, Stock>; plans: Plan[]; keywords: KeywordRow[];
   looks: Record<string, { title: string | null; image: string | null; candidate?: string | null }>; archived: { id: string; name: string; campaign_id: string | null; state: string | null }[] }
 
 const gbp = (v: number | null | undefined) => (v == null ? "—" : `${v < 0 ? "−" : ""}£${Math.abs(v).toFixed(2)}`);
@@ -97,13 +101,21 @@ type Tab = (typeof TABS)[number];
 function AdsDashboard() {
   const [d, setD] = useState<Dash | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const load = useCallback(() => api<Dash>("/api/ads/dashboard").then(setD).catch((e: Error) => setError(e.message)), []);
-  useEffect(() => { load(); }, [load]);
-  // ?asin= (the product picker) belongs to the Overview tab but survives a trip to the history.
-  const [tab, setTab] = useTab(TABS, ["asin"]);
-  // ?import=1 (⌘K's Import ads bulk file, the empty states) opens the import sheet; closing it drops the flag.
   const params = useSearchParams();
   const router = useRouter();
+  // ?type=SB (the ad-type filter) narrows every figure on the page; all by default.
+  const typeParam = params.get("type");
+  const adType: AdTypeFilterValue = isAdTypeFilter(typeParam) ? typeParam : "all";
+  const setAdType = (t: AdTypeFilterValue) => {
+    const q = new URLSearchParams(params.toString());
+    if (t === "all") q.delete("type"); else q.set("type", t);
+    router.replace(q.size ? `/ads/dashboard?${q}` : "/ads/dashboard", { scroll: false });
+  };
+  const load = useCallback(() => api<Dash>(`/api/ads/dashboard${adType === "all" ? "" : `?adType=${adType}`}`).then(setD).catch((e: Error) => setError(e.message)), [adType]);
+  useEffect(() => { load(); }, [load]);
+  // ?asin= (the product picker) and ?type= belong to the Overview tab but survive a trip to the history.
+  const [tab, setTab] = useTab(TABS, ["asin", "type"]);
+  // ?import=1 (⌘K's Import ads bulk file, the empty states) opens the import sheet; closing it drops the flag.
   const [importing, setImportingState] = useState(() => params.get("import") === "1");
   const setImporting = (open: boolean) => {
     setImportingState(open);
@@ -120,7 +132,7 @@ function AdsDashboard() {
       <PageHeader
         title="Dashboard"
         crumbs={[{ label: "Ads", href: "/ads/dashboard" }, { label: "Dashboard" }]}
-        subtitle={d ? `Sponsored Products from ${d.imports} import${d.imports === 1 ? "" : "s"}, product by product.` : "Sponsored Products, product by product."}
+        subtitle={d ? `${adType === "all" ? "Sponsored Products, Brands and Display" : AD_LABEL[adType]} from ${d.imports} import${d.imports === 1 ? "" : "s"} and the Ads API, product by product.` : "Product by product."}
         info={<>
           <p>ACoS is green at or under the target, amber up to break-even, red past it.{d ? ` Default target ACoS ${d.settings.targetAcos}% (Ads → Rules → Ad settings, or per product).` : ""}</p>
           <p><b>Import</b> takes the bulk export from Amazon Ads (Campaign manager → Bulk operations, with the search term data): campaigns, placements, ad groups, keywords with their IDs and bids, negatives, product ads (which map campaigns to ASINs) and search terms. CSV reports still work: Search term, Campaign, the Campaign Manager grid, and the daily Campaign and Placement reports, which the Bid up, Budget and Revive rules need. Importing the same data again doesn&apos;t double it.</p>
@@ -135,11 +147,15 @@ function AdsDashboard() {
         <TabsContent value="overview">
           {error ? <ErrorState title="Couldn't load Ads" message={error} onRetry={load} />
             : !d ? <div className="space-y-4"><KpiSkeleton /><PanelSkeleton lines={6} /><TableSkeleton rows={6} /></div>
-            : !d.campaigns.length ? (
+            : !d.campaigns.length && adType !== "all" ? (
+              <EmptyState icon={<MegaphoneIcon />} title={`No ${AD_LABEL[adType]} campaigns`} action={<Button variant="secondary" onClick={() => setAdType("all")}>Show all ad types</Button>}>
+                WS reads Sponsored Brands and Display campaigns from the Ads API once a day.
+              </EmptyState>
+            ) : !d.campaigns.length ? (
               <EmptyState icon={<FileUpIcon />} title="No ad data yet" action={<Button variant="secondary" onClick={() => setImporting(true)}><FileUpIcon /> Import</Button>}>
                 Import the bulk export from Amazon Ads; <Link className="link" href="/help/ads-playbook">the playbook</Link> covers the rest.
               </EmptyState>
-            ) : <Dashboard d={d} load={load} />}
+            ) : <Dashboard d={d} load={load} adType={adType} setAdType={setAdType} />}
         </TabsContent>
         <TabsContent value="imports"><ImportsHistory refresh={imported} /></TabsContent>
       </Tabs>
@@ -156,9 +172,13 @@ function AdsDashboard() {
   );
 }
 
+const AD_LABEL: Record<AdType, string> = { SP: "Sponsored Products", SB: "Sponsored Brands", SD: "Sponsored Display" };
+/** A campaign counts towards a product when it's mapped to it or (SB showing several) shares its spend with it. */
+const countsFor = (c: CampaignRow, asin: string) => c.asin === asin || (!c.asin && !!c.shares?.some((s) => s.asin === asin));
+
 /** One section per product (picked, or all), then the campaigns no product owns, then the archived ones. */
-function Dashboard({ d, load }: { d: Dash; load: () => void }) {
-  const unmapped = d.campaigns.filter((c) => !c.asin);
+function Dashboard({ d, load, adType, setAdType }: { d: Dash; load: () => void; adType: AdTypeFilterValue; setAdType: (t: AdTypeFilterValue) => void }) {
+  const unmapped = d.campaigns.filter((c) => !c.asin && !c.shares?.length);
   const launchOnly = d.plans.filter((p) => !d.asins.some((a) => a.asin === p.asin));
   const products = [...d.asins.map((a) => ({ asin: a.asin, title: d.looks?.[a.asin]?.title ?? a.title })), ...launchOnly.map((p) => ({ asin: p.asin, title: d.looks?.[p.asin]?.title ?? null }))];
   const [pick, setPick] = useAdsProduct(products.map((p) => p.asin));
@@ -168,6 +188,7 @@ function Dashboard({ d, load }: { d: Dash; load: () => void }) {
     <div className="space-y-5">
       <div className="flex flex-wrap items-end gap-2">
         {(products.length > 1 || unlisted) && <ProductPicker products={products} value={pick} onChange={setPick} />}
+        <AdTypeFilter value={adType} onChange={setAdType} counts={d.typeCounts} className="pb-1" />
         <FetchStock onDone={load} />
       </div>
 
@@ -181,7 +202,8 @@ function Dashboard({ d, load }: { d: Dash; load: () => void }) {
       {d.asins.filter((a) => shown(a.asin)).map((a) => (
         <ProductSection key={a.asin} asin={a.asin} look={d.looks?.[a.asin]} stock={d.stock[a.asin]} plan={d.plans.find((p) => p.asin === a.asin)} onSaved={load}
           sub={`${a.campaigns} campaign${a.campaigns === 1 ? "" : "s"} · ${day(a.from)} – ${day(a.to)} · ${a.phase} · target ACoS ${pct(a.targetAcos, 0)}`}>
-          <AsinTile a={a} campaigns={d.campaigns.filter((c) => c.asin === a.asin)} onSaved={load} />
+          <AsinTile a={a} campaigns={d.campaigns.filter((c) => countsFor(c, a.asin))} onSaved={load} />
+          <AdTypeSplit split={a.byType} shared={a.shared} />
           {a.insights && <ListingHealth h={a.insights.health} />}
           <ExplainPanel asin={a.asin} />
           <ListingWatchPanel asin={a.asin} />
@@ -189,7 +211,7 @@ function Dashboard({ d, load }: { d: Dash; load: () => void }) {
           <ReviewsPanel asin={a.asin} />
           <ListingKeywordsPanel asin={a.asin} />
           <KeywordBankPanel asin={a.asin} />
-          <CampaignTable rows={d.campaigns.filter((c) => c.asin === a.asin)} onSaved={load} />
+          <CampaignTable rows={d.campaigns.filter((c) => countsFor(c, a.asin))} onSaved={load} />
           <KeywordTable rows={d.keywords.filter((k) => k.asin === a.asin)} onSaved={load} />
           <RecentEdits asin={a.asin} refresh={d} onChanged={load} />
           <p className="text-sm"><Link className="link font-medium" href={`/ads/search-terms?tab=all&asin=${a.asin}`}>Search terms (<span className="num">{d.terms.filter((t) => t.asin === a.asin).length}</span>) →</Link> <span className="text-muted-foreground">with their status, the n-grams and the keyword bank</span></p>
@@ -612,7 +634,7 @@ function CampaignTable({ rows, onSaved }: { rows: CampaignRow[]; onSaved: () => 
   const columns: DataColumn<CampaignRow>[] = [
     {
       id: "name", header: "Campaign", mobile: "title", sortValue: (c) => c.name, className: "min-w-[14rem]",
-      cell: (c) => <div className="min-w-0"><div className="font-medium">{c.name}</div><div className="text-meta text-muted-foreground">{campaignMeta(c)}</div></div>,
+      cell: (c) => <div className="min-w-0"><div className="font-medium">{c.name}<AdTypeTag type={c.adType} /></div><div className="text-meta text-muted-foreground">{campaignMeta(c)}</div></div>,
     },
     { id: "asin", header: "ASIN", sortValue: (c) => c.asin, cell: (c) => <AsinCell c={c} onSaved={onSaved} /> },
     { id: "impressions", header: "Impr.", numeric: true, sortValue: (c) => c.totals?.impressions, cell: (c) => n0(c.totals?.impressions) },

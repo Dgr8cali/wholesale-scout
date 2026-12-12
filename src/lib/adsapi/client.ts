@@ -124,7 +124,7 @@ const UUID = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i;
 /** What Amazon's Reporting API v3 takes to create a report (read-only: it only builds a file for us to download). */
 export interface ReportRequest {
   name: string; startDate: string; endDate: string;
-  configuration: { adProduct: "SPONSORED_PRODUCTS"; groupBy: string[]; columns: string[]; reportTypeId: string; timeUnit: "DAILY" | "SUMMARY"; format: "GZIP_JSON" };
+  configuration: { adProduct: "SPONSORED_PRODUCTS" | "SPONSORED_BRANDS" | "SPONSORED_DISPLAY"; groupBy: string[]; columns: string[]; reportTypeId: string; timeUnit: "DAILY" | "SUMMARY"; format: "GZIP_JSON" };
 }
 
 /** Ask for a report. If Amazon says an identical one exists (425, the id is in the message) that id is used. */
@@ -160,5 +160,14 @@ export async function downloadReport(url: string, f: Fetch = fetch): Promise<unk
   if (!file.ok) throw new AdsApiError(`Downloading the report failed (${file.status})`, file.status);
   let buf = Buffer.from(await file.arrayBuffer());
   if (buf[0] === 0x1f && buf[1] === 0x8b) buf = gunzipSync(buf);
-  return JSON.parse(buf.toString("utf8"));
+  return parseJson(buf.toString("utf8"));
+}
+
+/**
+ * JSON with Amazon's int64 IDs kept exact: any integer of 16 digits or more is read as a string (SB v3, SD and the
+ * reports give IDs as JSON numbers, past what a JS number holds).
+ */
+export function parseJson(text: string): unknown {
+  if (!text) return null;
+  return JSON.parse(text.replace(/([:[,]\s*)(-?\d{16,})(?=\s*[,}\]])/g, '$1"$2"'));
 }

@@ -1,10 +1,11 @@
 import "server-only";
+import { readSbSdStructure } from "./adsSbSd";
 import { AdsApiError, downloadReport, isTokenRejected, isTransient, reportStatus, requestReport } from "../adsapi/client";
-import { backoffS, DAILY_AT_MINUTES, GIVE_UP_MS, KINDS, nextDailyAt, REPORTS, reportBody, ukDate, ukMinutes, windowFor, type ReportKind, type Trigger } from "../adsapi/reports";
+import { backoffS, DAILY_AT_MINUTES, GIVE_UP_MS, KINDS, nextDailyAt, SB_SD_KINDS, SP_KINDS, reportAdType, REPORTS, reportBody, ukDate, ukMinutes, windowFor, type ReportKind, type Trigger } from "../adsapi/reports";
 import { summariseSources, type SourceSummary } from "../ads/source";
 import { storeApiReport } from "./adsApiStore";
 import { afterImport } from "./ads";
-import { adsSession, connectionStatus, markNeedsReconnect, setDailyAttempt, type AdsConnection } from "./adsConnection";
+import { adsSession, connectionStatus, markNeedsReconnect, setDailyAttempt, setStructureRead, type AdsConnection } from "./adsConnection";
 import { notifySystem } from "./notify";
 import { db, must, selectAll } from "./db";
 import { redact } from "./secrets";
@@ -51,6 +52,17 @@ export interface PullResult { requested: { kind: ReportKind; from: string; to: s
  * A type already being fetched for the same dates is skipped, never asked twice. If Amazon says an
  * identical report exists, its id is reused. Stops at the first sign Amazon wants us to slow down.
  */
+/**
+ * The report types to pull: Sponsored Products always; Sponsored Brands and Display only once WS
+ * knows the account has a campaign of that type (from the structure read or an import), so an account
+ * without them isn't shown a refused report every day.
+ */
+export async function activeKinds(): Promise<ReportKind[]> {
+  const rows = must(await db().from("ads_campaigns").select("ad_type").neq("ad_type", "SP").limit(1000), "campaign types") as { ad_type: string }[];
+  const has = new Set(rows.map((r) => r.ad_type));
+  return [...SP_KINDS, ...SB_SD_KINDS.filter((k) => has.has(reportAdType(k)))];
+}
+
 export async function requestPull(trigger: Trigger, opts: PullOpts & { kinds?: ReportKind[] } = {}): Promise<PullResult> {
   const f = opts.f ?? fetch, now = opts.now ?? new Date();
   let session;
@@ -60,7 +72,7 @@ export async function requestPull(trigger: Trigger, opts: PullOpts & { kinds?: R
   if (!profileId) throw new Error("Choose the UK profile first");
   const out: PullResult = { requested: [], skipped: [], error: null, retryAfterS: null };
   const d = db();
-  for (const kind of opts.kinds ?? KINDS) {
+  for (const kind of opts.kinds ?? await activeKinds()) {
     const win = windowFor(kind, trigger, now);
     const dup = must(await d.from("ads_api_reports").select("id").eq("profile_id", profileId).eq("report_type", kind).eq("date_from", win.from).eq("date_to", win.to).eq("status", "pending"), "pending reports") as { id: string }[];
     if (dup.length) { out.skipped.push({ kind, reason: "already being fetched" }); continue; }
@@ -140,6 +152,10 @@ export async function advanceAdsPulls(opts: PullOpts = {}): Promise<{ state: str
 
   // The daily pull: from 06:30 UK, each report type once a day (a type that failed to be asked for is tried again).
   if (ukMinutes(now) >= DAILY_AT_MINUTES && (!conn.nextDailyAttemptAt || Date.parse(conn.nextDailyAttemptAt) <= now.getTime())) {
+    // Once a day, the SB and SD structure first (read-only), so the day's pull knows which ad types the account has.
+    if (!conn.structureReadAt || now.getTime() - Date.parse(conn.structureReadAt) > 20 * 3600_000) {
+      await readSbSdStructure({ f, now }).catch(() => setStructureRead(iso(now), "Couldn't read the Sponsored Brands and Display campaigns").catch(() => {}));
+    }
     const missing = await missingDaily(conn, now);
     if (missing.length) {
       try {
@@ -170,7 +186,7 @@ async function missingDaily(conn: AdsConnection, now: Date): Promise<ReportKind[
   const today = ukDate(now);
   const rows = must(await db().from("ads_api_reports").select("report_type, requested_at").eq("profile_id", conn.profileId!).eq("trigger", "daily").gte("requested_at", iso(plus(now, -36 * 3600))), "daily reports") as { report_type: ReportKind; requested_at: string }[];
   const done = new Set(rows.filter((r) => ukDate(new Date(r.requested_at)) === today).map((r) => r.report_type));
-  return KINDS.filter((k) => !done.has(k));
+  return (await activeKinds()).filter((k) => !done.has(k));
 }
 
 /* ===================== status, for Settings ===================== */

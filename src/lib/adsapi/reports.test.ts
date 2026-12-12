@@ -11,8 +11,9 @@ describe("report requests", () => {
     expect(reportBody("advertised_products", "a", "b").configuration).toMatchObject({ reportTypeId: "spAdvertisedProduct", groupBy: ["advertiser"], timeUnit: "SUMMARY" });
   });
   it("every type carries the performance columns, and its core fallback is a subset without the optional ones", () => {
-    for (const d of Object.values(REPORTS)) {
-      for (const c of ["impressions", "clicks", "cost", "purchases7d", "sales7d"]) { expect(d.columns).toContain(c); expect(d.core).toContain(c); }
+    for (const [kind, d] of Object.entries(REPORTS)) {
+      const need = kind === "sb_purchased_products" ? ["orders14d", "sales14d"] : d.adProduct === "SPONSORED_PRODUCTS" ? ["impressions", "clicks", "cost", "purchases7d", "sales7d"] : ["impressions", "clicks", "cost", "purchases", "sales"];
+      for (const c of need) { expect(d.columns).toContain(c); expect(d.core).toContain(c); }
       expect(d.core.every((c) => d.columns.includes(c))).toBe(true);
       expect(d.core).not.toContain("unitsSoldClicks7d");
     }

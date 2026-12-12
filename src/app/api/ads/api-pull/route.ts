@@ -1,5 +1,6 @@
 import type { NextRequest } from "next/server";
 import { advanceAdsPulls, pullStatus, requestPull } from "@/lib/server/adsApiPulls";
+import { readSbSdStructure } from "@/lib/server/adsSbSd";
 import { handle } from "@/lib/server/http";
 
 /** Where the pulls stand, for Settings → Amazon Ads: last success, pending and failed reports, next run, which source the app uses. */
@@ -14,7 +15,9 @@ export const POST = handle(async (req: NextRequest) => {
   const { kind } = (await req.json().catch(() => ({}))) as { kind?: string };
   if (kind !== "backfill" && kind !== "manual") return Response.json({ error: "kind must be backfill or manual" }, { status: 400 });
   try {
-    const res = await requestPull(kind);
+    // Sponsored Brands and Display campaigns first (read-only), so their reports are asked for too.
+    const structure = await readSbSdStructure().catch((e: Error) => ({ error: e.message }));
+    const res = { ...(await requestPull(kind)), structure };
     // Look at once rather than a minute from now: Amazon sometimes has it ready.
     if (res.requested.length) setTimeout(() => { void advanceAdsPulls().catch(() => {}); }, 35_000);
     return Response.json(res);

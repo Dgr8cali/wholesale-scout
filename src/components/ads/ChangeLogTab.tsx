@@ -18,7 +18,10 @@ interface LogRow {
   api_status: "applied" | "error"; api_error: string | null; source: string; undo_of: string | null; undone_by: string | null;
 }
 
-const ENTITY: Record<string, string> = { keywords: "Keyword", targets: "Target", campaigns: "Campaign", adGroups: "Ad group", productAds: "Product ad", negativeKeywords: "Negative keyword", campaignNegativeKeywords: "Campaign negative", negativeTargets: "Negative ASIN", campaignNegativeTargets: "Campaign negative ASIN" };
+const ENTITY: Record<string, string> = { keywords: "Keyword", targets: "Target", campaigns: "Campaign", adGroups: "Ad group", productAds: "Product ad", negativeKeywords: "Negative keyword", campaignNegativeKeywords: "Campaign negative", negativeTargets: "Negative ASIN", campaignNegativeTargets: "Campaign negative ASIN",
+  sbCampaigns: "SB campaign", sbAdGroups: "SB ad group", sbAds: "SB ad", sbKeywords: "SB keyword", sbNegativeKeywords: "SB negative keyword", sbTargets: "SB target",
+  sdCampaigns: "SD campaign", sdAdGroups: "SD ad group", sdProductAds: "SD product ad", sdTargets: "SD target", sdNegativeTargets: "SD negative ASIN",
+  sbAsset: "SB creative asset" };
 const fieldName = (f: string) => (f.startsWith("placement:") ? `${f.slice(20).replace(/_/g, " ").toLowerCase()} placement` : f);
 function value(field: string, v: string | null): string {
   if (v == null) return "—";
