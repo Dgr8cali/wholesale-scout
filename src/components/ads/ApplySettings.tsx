@@ -75,7 +75,7 @@ export function ApplySettingsBox() {
         <p>A run skips anything changed outside WS since WS last recorded it (another tool or a hand edit) and anything WS changed in the last 7 days. 3 or more API errors, or a rejected token, stop the run and switch Auto-apply off. Each run is listed in Proposals → Auto runs.</p>
       </div>
       {data.autoOffReason && !data.autoEnabled && <p role="status" className="rounded-lg bg-warn-soft px-3 py-2 text-sm text-warn-ink">Auto-apply switched itself off{data.autoOffAt ? ` on ${new Date(data.autoOffAt).toLocaleString("en-GB", { timeZone: "Europe/London", dateStyle: "medium", timeStyle: "short" })}` : ""}: {data.autoOffReason}</p>}
-      {!data.emailConfigured && <p className="text-xs text-muted-foreground">Run summaries aren&apos;t emailed yet: email isn&apos;t set up on the server (SMTP_HOST, SMTP_USER, SMTP_PASS and ALERT_EMAIL_TO; see Settings → Notifications). They&apos;re still listed in Proposals → Auto runs.</p>}
+      {!data.emailConfigured && <p className="text-xs text-muted-foreground">Run summaries aren&apos;t emailed yet: email isn&apos;t set up on the server (RESEND_API_KEY and ALERT_EMAIL_TO; see Settings → Notifications). They&apos;re still listed in Proposals → Auto runs.</p>}
       <div className="flex flex-wrap items-end gap-4">
         <label className="block w-36 space-y-1.5"><span className="field-label">Bid floor (£)</span>
           <Input className="num" type="number" step="0.01" min={0.02} value={form.floor} onChange={(e) => set({ floor: e.target.value })} /></label>

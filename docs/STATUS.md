@@ -1,7 +1,7 @@
 # Wholesale Scout: status
 
 Read this first in a new session. Keep it current: every commit that changes a feature updates
-it (what's built, the backlog, the rough edges). Last updated: 20 Dec 2026 (email notifications through SMTP).
+it (what's built, the backlog, the rough edges). Last updated: 21 Dec 2026 (hijacker and Buy Box alerts; Resend is the active mailer).
 
 Wholesale Scout is a single-user Amazon UK seller's workbench: Next.js 16 (App Router, `proxy.ts`
 sign-in gate: passkeys, email links, extension tokens), self-hosted Supabase (Postgres, RLS on, service-role access from the server only),
@@ -660,8 +660,8 @@ One mailer, `src/lib/server/email.ts` (`sendEmail`, never throws): SMTP through 
 to 587 STARTTLS (`requireTLS`) only on a connection-level error (timeout, refused, reset, unreachable) and remembering that until
 restart; else Resend (`RESEND_API_KEY`). Every subject gets `[WS] `; `ALERT_EMAIL_TO` (comma-separated), `ALERT_EMAIL_FROM` else the
 SMTP user. Error text is scrubbed of the SMTP user/password and the Resend key. Sign-in links still call `sendEmail` directly (to the
-address asked for). On top, `src/lib/server/notify.ts`: kinds auto_run, apply_results, review_alerts, system, watchlist (plus
-hijacker and listing, placeholders), each switchable in **Settings → Notifications** (`notify_settings.enabled`, missing = on); a
+address asked for). On top, `src/lib/server/notify.ts`: kinds auto_run, apply_results, review_alerts, system, watchlist (plus hijacker, the listing watch's, and
+listing, a placeholder), each switchable in **Settings → Notifications** (`notify_settings.enabled`, missing = on; `instant`: kinds sent at once even with the digest on, hijacker by default); a
 daily digest (one email from 18:00 UK of everything queued as `digest`; switching it off flushes the queue on the next tick); every
 send logged in `notify_outbox` (sent / failed / gave_up / digest / digested). A failed send is retried by the watchdog
 (`advanceNotify`) after 10 min, 30 min and 2 h, then `gave_up` and listed under Failed sends. System problems (`notifySystem`, deduped
@@ -670,9 +670,32 @@ Ads report failed or given up, the daily Ads pull not starting, auto-apply switc
 adsApply `emailRun`, reviewTracker `emailAlerts` (marks `emailed_at` when sent or queued), watchlist `sendDigest`. **Send test email**
 (`POST /api/notifications {action:"test"}`) sends now, whatever the switches, logged and not retried. `GET /api/notifications`
 (mailer kind, port, recipient count, never values), `POST {action:"save",enabled,digest}`. Migration
-`20261220000100_notifications.sql`. Help: `email-notifications`. **Network:** from the Netcup host, `mail.dgr8cali.co.uk`
-(185.61.154.52) timed out on both 465 and 587 on 20 Dec (one connection test each, no email): either Netcup blocks outbound mail
-ports or the cPanel host's firewall blocks the Netcup IP. Until that's opened, sends fail and are retried, then listed as Not sent.
+`20261220000100_notifications.sql`. Help: `email-notifications`.
+
+**Active mailer: Resend** (21 Dec): `RESEND_API_KEY`, `ALERT_EMAIL_FROM=alerts@notify.dgr8cali.co.uk` (domain verified in
+Resend), `ALERT_EMAIL_TO`; a test email from Settings → Notifications reached the Gmail inbox. The `SMTP_*` settings were removed from
+the server: Netcup blocks outbound mail ports (from the host, `mail.dgr8cali.co.uk` timed out on 465 and 587 on 20 Dec), and Resend
+sends over HTTPS. The SMTP path stays in the code and would be preferred again if `SMTP_HOST/USER/PASS` were set.
+
+## Listing watch: hijacker and Buy Box alerts (21 Dec 2026)
+
+`src/lib/listingWatch/watch.ts` (pure: `parseOffers`, `evaluate`, `buyBoxShare`) and `src/lib/server/listingWatch.ts`. The watchdog's
+`advanceListingWatch` starts a run every 60 minutes over the **active** ASINs (`amazon_inventory` total/fulfillable/inbound > 0, or
+`ads_campaign_daily` impressions or spend in the last 30 days, through `ads_campaigns.asin`) and checks one batch of 20 a tick with
+`SpApiClient.itemOffersRaw` (getItemOffersBatch, New, read-only; whole-batch 429s retried with backoff by `request()`, still throttled:
+the batch waits 3 min; entries throttled inside a batch go back on this run's queue a minute later, dropped after 55 min). Each check:
+a row in `listing_offer_snapshots` (offers jsonb: seller, FBA, landed = price + shipping, Buy Box, me = `SPAPI_SELLER_ID` or MyOffer;
+kept 90 days), `listing_sellers` (present / gone, first and last seen), and `listing_alerts`. Rules: **own brand**: every other seller
+is a possible hijacker, once while present (unresolved alert per seller, dismissed included), "seller gone" follow-up after 2 checks in
+a row without them; **any**: Buy Box lost when you have an offer and someone else had it 2 checks in a row, "back" follow-up;
+**wholesale**: cheapest other more than X% below your price (`listing_watch_products.undercut_pct`, default 5), closed quietly when it
+ends; **no Buy Box** (offers but no winner and no BuyBoxPrices), closed quietly. Product type: `listing_watch_products.product_type`,
+else own brand with a launch plan or a DONE Brand Analytics SQP report with rows (Brand Registry), else wholesale; set in Price, costs and
+target or under Listing watch. Emails: `notify("hijacker")`, dedupe key `listing:<asin>:<kind>` for 6 hours; the hijacker email has the
+storefront link and the checklist (test-buy, Brand Registry Report a violation, keep evidence; sellers are never contacted). UI:
+`ListingWatchPanel` on each Ads dashboard product (also for an ASIN without ads via `?asin=`), Check now (one read), alerts with dismiss;
+Today's next steps carry each open alert (`ads:listing-alert:<id>`). `GET /api/listing-watch?asin=`, `POST {action:"save"|"dismiss"|"check"}`.
+Migration `20261221000100_listing_watch.sql`. Help: `listing-watch`. Not yet seen against live offers at the time of writing.
 
 ## Sourcing (7 Nov 2026; called Find suppliers until 8 Nov)
 
@@ -700,14 +723,14 @@ The HTTP Basic `APP_PASSWORD` gate is gone. `src/proxy.ts` is the one gate on ev
 | Service | State |
 |---|---|
 | **Keepa** | Live. About 21 tokens a minute refill; spend is logged per feature (Home's Keepa tile). Token-conscious: estimate before spending, report what was spent. |
-| **SP-API** | Live: orders report, Request a Review (Solicitations, getOrders, getOrderItems; Buyer Solicitation role), FBA inventory (getInventorySummaries), catalog, fee estimates, listing restrictions, offers. Nightly sync plus on demand. The **Brand Analytics** and **Finance** roles are approved but the token still gets 403: no Buy Box %, no exact fees charged (the fee estimate stands in). Retry later. |
+| **SP-API** | Live: orders report, Request a Review (Solicitations, getOrders, getOrderItems; Buyer Solicitation role), the hourly listing watch (getItemOffersBatch; needs `SPAPI_SELLER_ID`), FBA inventory (getInventorySummaries), catalog, fee estimates, listing restrictions, offers. Nightly sync plus on demand. The **Brand Analytics** and **Finance** roles are approved but the token still gets 403: no Buy Box %, no exact fees charged (the fee estimate stands in). Retry later. |
 | **Amazon Ads API** | **Approved; connector built (24 Nov 2026), connecting is a manual step.** LWA app "Wholesale Scout Ads", scope `advertising::campaign_management`, Europe: consent `eu.account.amazon.com`, token `api.amazon.co.uk`, API `advertising-api-eu.amazon.com`. Env on the server: `ADS_CLIENT_ID`, `ADS_CLIENT_SECRET` (the older `ADS_LWA_*` names still work), `ADS_REDIRECT_URI=https://ws.dgr8cali.co.uk/api/ads/callback` (must be registered as an allowed return URL on the LWA security profile, exactly). The refresh token is stored AES-256-GCM encrypted in `ads_connection` (key derived from `ADS_TOKEN_KEY`, else `ADS_CLIENT_SECRET`; changing it means connecting again). Settings → Amazon Ads (`/settings?tab=amazon-ads`; `tab=ads` is the old Ads-settings redirect): Connect, choose the UK profile, Backfill 30 days, Pull last 7 days, status of the automatic pulls. **Automatic pulls (read only; no write endpoint is used):** `src/lib/server/adsApiPulls.ts` asks Reporting API v3 for four Sponsored Products reports, records each in `ads_api_reports` (pending/imported/failed, Amazon's report id, dates) and returns; the watchdog's one-minute tick (`/api/cron/watchdog`, pg_cron) calls `advanceAdsPulls`, which starts the daily pull from 06:30 UK time (trailing 7 days; targeting 30) and checks due pending reports with backoff 30 s→5 min (Retry-After respected) for up to 2 hours, then downloads and stores them through `adsApiStore.ts`. Reports: `spCampaigns` (DAILY, groupBy campaign), `spSearchTerm` (DAILY, searchTerm), `spTargeting` (SUMMARY, targeting), `spAdvertisedProduct` (SUMMARY, advertiser); columns in `src/lib/adsapi/reports.ts` (a 400 on a column name retries with the core set). Rows are marked `source='api'` and upserted (campaign/day, search term per day, keyword/target ids, ad ids), so re-pulls replace; imported rows are never touched, and where both cover a campaign-day the API's row counts (`preferApi`, shown in Settings). A rejected token sets `ads_connection.needs_reconnect` and stops the schedule. Redirects from `/api/ads/connect` and `/api/ads/callback` are built on the origin of `ADS_REDIRECT_URI`, never on the request URL (the container's route handlers see `http://0.0.0.0:3000`). The state is a `Lax` host-only cookie (`Path=/api/ads`, 10 minutes, cleared on every callback); a refused return says `state_cookie_missing` (no cookie arrived) or `state_mismatch` (a different one) and the server logs which cookie names came, never values. Bulk-sheet import is unchanged and stays the fallback. |
 | **Anthropic API** | Live (`@anthropic-ai/sdk`): Ads Explain, Recommend targets and the monthly review, Private label's review summary and Listing Writer, only on a click or the monthly schedule (off by default). Model and prices in Settings → Ads (Sonnet 5.5 default); cost per call logged in `ads_ai_calls`. Claude 5-family models think by default, hidden but billed as output (`ads_ai_calls.thinking_tokens` logs it): the Listing Writer's calls are `lean` (Sonnet 5.5 `thinking: between_tools`; Sonnet 5, Haiku 5.5, Opus 5 `disabled`; Opus 5.5, Fable, Mythos effort `low`), and their answer format caps every field (title 200, bullet 250, description 1,000, differentiation 400 characters, backend a list of ≤ 40 single words joined and trimmed to 249 bytes in code; the caps go in the descriptions, since structured outputs can't enforce lengths, and normaliseDraft enforces them). An answer cut off at max_tokens is retried once at double the limit (cap 16,000), both attempts logged; still cut off, it says "The answer was cut off (too long)" and nothing is cached. Limits: listing 8,000 (repair and per-field 4,000), Explain and Recommend targets 6,000, monthly review 8,000, Gate 4 summary 4,000; the AI routes allow 300 s. |
 | **Supabase** | Self-hosted on the server (https://db.dgr8cali.co.uk; nightly dumps to `~/backups`, 14 days). Postgres with RLS on every table; pg_cron + pg_net run the watchdog (restarts stalled runs and hunts). The old Supabase Cloud project is kept untouched as a rollback. |
 | **Netcup server** | Hosting (Docker; `make deploy`, `make migrate`, `make logs`). Crons in its crontab: Qogita nightly 03:00, Watchlist Sunday 06:00, Ads review 1st of the month 06:00 (does nothing unless turned on), secret from `~/wholesale-scout/.cron.env`, output in `cron.log`. Env vars in `~/wholesale-scout/.env`. |
 | **Vercel** | Retired 17 Oct 2026. `wholesale-scout.vercel.app` only redirects (308, every path) to the server; no crons. |
 | **Qogita** | Live: nightly catalogue and offer pull. |
-| **Email (SMTP)** | The cPanel mailbox on `mail.dgr8cali.co.uk` (465 TLS, 587 STARTTLS fallback): `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`, `ALERT_EMAIL_TO`, `ALERT_EMAIL_FROM` are in the server's `.env` (20 Dec). Every notification and sign-in links. Resend (`RESEND_API_KEY`) is still supported, used only when SMTP isn't set. **Unreachable from Netcup so far** (465 and 587 time out). Self-hosted Supabase's own `SMTP_*` are separate (docker placeholders), GoTrue doesn't send mail. |
+| **Email (Resend)** | Active mailer since 21 Dec: `RESEND_API_KEY`, `ALERT_EMAIL_FROM=alerts@notify.dgr8cali.co.uk`, `ALERT_EMAIL_TO`; every notification and sign-in links. SMTP (the cPanel mailbox) is supported in code but not configured: Netcup blocks outbound mail ports (465/587 time out). Self-hosted Supabase's own `SMTP_*` are separate (docker placeholders); GoTrue doesn't send mail. |
 | **fail2ban (server)** | `sshd` and KaliStudio's `caddy-kalistudio` / `-slow` jails read one Caddy log for every site. WS's 401s counted and banned the home IP (28 Oct, 01:30 GMT, slow jail: 40 in 6 h → 24 h). Fix: `infra/fail2ban/caddy-kalistudio.local` (ignore `ws.dgr8cali.co.uk`), installed with sudo (`sudo cp … /etc/fail2ban/filter.d/ && sudo fail2ban-client reload`). |
 
 ## Backlog (priority order)
@@ -716,7 +739,7 @@ The HTTP Basic `APP_PASSWORD` gate is gone. `src/proxy.ts` is the one gate on ev
 2. **Ads: competitor research** (keyword research is built: Ads → Keywords; next: feed its new opportunities to the launcher and the rules, and watch the top clicked ASINs over time).
 3. **Stock: TikTok/eBay sales recording in use** (record real sales so demand, cover and reorder points mean something; a faster entry path or imports from TikTok Shop/eBay order exports).
 4. **General: move pg_net out of the public schema** (Supabase advisor: extension in public).
-5. **General: email reaching the mailbox** (Netcup → `mail.dgr8cali.co.uk` on 465/587 times out: ask Netcup to unblock outbound mail ports or whitelist the Netcup IP on the cPanel host), then more kinds: hijacker/Buy Box and listing alerts (placeholders now), stock low/out, reorder due, hunt finished.
+5. **General: more notification kinds**: listing alerts (title, images, category changes; placeholder now), stock low/out, reorder due, hunt finished.
 6. **General: data backup workflow** (only the schema is backed up today, to `supabase/schema.sql`; data relies on Supabase's own backups).
 7. **Sourcing, step 5:** contact details and quote requests (most factories publish no price), Qogita offers, add to Suppliers, screening. Re-measure prices on real searches. Delete the spike's Brave data under `docs/ui-audit/supplier-spike/`.
 

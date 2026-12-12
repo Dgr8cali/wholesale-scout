@@ -5,7 +5,7 @@ synonyms: [email, notifications, alerts, digest, smtp, mailbox, test email, fail
 workspace: general
 order: 6
 ---
-The app emails you through your own mailbox (SMTP on `mail.dgr8cali.co.uk`). Every email's subject starts with **[WS]** and the email links to the page it's about. Emails never carry tokens, keys or buyer details.
+The app emails you through **Resend**, from `alerts@notify.dgr8cali.co.uk`. Every email's subject starts with **[WS]** and the email links to the page it's about. Emails never carry tokens, keys or buyer details.
 
 ## What's emailed
 
@@ -18,11 +18,12 @@ Each kind has its own switch in **Settings → Notifications**. All are on until
 | **Review alerts** | A star rating down 0.1 or more, or a new 1- or 2-star rating. |
 | **System problems** | Amazon rejecting the Ads or Seller Central token, an Ads report or the daily pull failing, the profit pull failing, auto-apply switching itself off. Each problem is emailed at most once a day while it lasts. |
 | **Watchlist alerts** | Shortlist → Watching: a watched product now passes, or a supplier was found. |
-| **Hijacker and Buy Box**, **Listing alerts** | Coming later; the switches are there but do nothing yet. |
+| **Hijacker / Buy Box** | Another seller on an own-brand listing (and when they've gone), the Buy Box lost for 2 checks in a row (and won back), a competitor undercutting a wholesale price, no Buy Box at all. At most one email per product and alert type every 6 hours; see [Listing watch](/help/howto/listing-watch). |
+| **Listing alerts** | Coming later; the switch is there but does nothing yet. |
 
 ## Daily digest
 
-Switch on **Daily digest** to get one email at 18:00 UK time with everything from the day, instead of one email each. Switching it off sends anything waiting straight away.
+Switch on **Daily digest** to get one email at 18:00 UK time with everything from the day, instead of one email each. Switching it off sends anything waiting straight away. With the digest on, each kind has a **Send straight away, not in the digest** switch; it's on for Hijacker / Buy Box until you change it.
 
 ## Send test email
 
@@ -34,4 +35,6 @@ A failed send is tried again up to 3 times: after 10 minutes, 30 minutes and 2 h
 
 ## Setting it up
 
-On the server, `SMTP_HOST`, `SMTP_USER`, `SMTP_PASS` and `ALERT_EMAIL_TO` must be set (`SMTP_PORT` and `ALERT_EMAIL_FROM` are optional). Port 465 is used with TLS and a checked certificate; if 465 can't be reached the app tries 587 with STARTTLS. See [Add an environment variable](/help/howto/add-an-env-var). Resend (`RESEND_API_KEY`) still works instead, when SMTP isn't set.
+The active mailer is Resend: `RESEND_API_KEY`, `ALERT_EMAIL_TO` and `ALERT_EMAIL_FROM` (`alerts@notify.dgr8cali.co.uk`, a domain verified in Resend) on the server. Your own mailbox over SMTP was tried first, but the Netcup server can't reach any mail server: Netcup blocks outgoing mail ports (465 and 587 time out), and Resend sends over HTTPS instead.
+
+SMTP is still supported if that changes: set `SMTP_HOST`, `SMTP_USER` and `SMTP_PASS` (`SMTP_PORT` optional) and the app uses SMTP in preference to Resend. See [Add an environment variable](/help/howto/add-an-env-var).

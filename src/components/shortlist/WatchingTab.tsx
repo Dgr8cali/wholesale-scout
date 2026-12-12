@@ -73,7 +73,7 @@ export function WatchingTab() {
       {header}
       {!data.email && (
         <p className="flex items-center gap-2 rounded-lg bg-warn-soft px-3 py-2 text-sm text-warn-ink">
-          <MailWarningIcon className="size-4 flex-none" /> Email alerts are off: set SMTP_HOST, SMTP_USER, SMTP_PASS and ALERT_EMAIL_TO in the server&apos;s .env (Settings → Notifications). Alerts still show here.
+          <MailWarningIcon className="size-4 flex-none" /> Email alerts are off: set RESEND_API_KEY and ALERT_EMAIL_TO in the server&apos;s .env (Settings → Notifications). Alerts still show here.
         </p>
       )}
 

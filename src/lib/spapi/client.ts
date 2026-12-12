@@ -572,6 +572,39 @@ export class SpApiClient {
     return out;
   }
 
+  /**
+   * Every New offer on up to 20 ASINs, raw (getItemOffersBatch, read-only), for the listing watch.
+   * A whole-batch 429 is retried with backoff by request(); entries Amazon throttled inside the
+   * batch come back in `throttled` for the caller to try again later, other failures in `failed`.
+   */
+  async itemOffersRaw(asins: string[]): Promise<{ payloads: Map<string, unknown>; throttled: string[]; failed: { asin: string; error: string }[] }> {
+    const chunk = asins.slice(0, 20);
+    const res = await this.request<{ responses?: { status?: { statusCode?: number; reasonPhrase?: string }; body?: { payload?: { ASIN?: string }; errors?: { message?: string }[] }; request?: { Asin?: string; uri?: string } }[] }>(
+      "offersBatch", "POST", "/batches/products/pricing/v0/itemOffers", {
+        body: {
+          requests: chunk.map((asin) => ({
+            uri: `/products/pricing/v0/items/${asin}/offers`, method: "GET",
+            MarketplaceId: this.config.marketplaceId, ItemCondition: "New", CustomerType: "Consumer",
+          })),
+        },
+      });
+    const out = { payloads: new Map<string, unknown>(), throttled: [] as string[], failed: [] as { asin: string; error: string }[] };
+    const seen = new Set<string>();
+    (res.responses ?? []).forEach((r, i) => {
+      const fromUri = r.request?.uri?.match(/items\/([A-Z0-9]{10})\//)?.[1];
+      const asin = r.body?.payload?.ASIN ?? r.request?.Asin ?? fromUri ?? chunk[i];
+      if (!asin) return;
+      seen.add(asin);
+      const code = r.status?.statusCode ?? 200;
+      if (code === 429) out.throttled.push(asin);
+      else if (code >= 300 || !r.body?.payload) out.failed.push({ asin, error: `${code}${r.body?.errors?.[0]?.message ? `: ${r.body.errors[0].message}` : r.status?.reasonPhrase ? `: ${r.status.reasonPhrase}` : ""}` });
+      else out.payloads.set(asin, r.body.payload);
+    });
+    // An ASIN Amazon left out of the answer is tried again too.
+    for (const a of chunk) if (!seen.has(a)) out.throttled.push(a);
+    return out;
+  }
+
   async getCompetitivePricing(asins: string[]): Promise<Map<string, CompetitivePrice>> {
     const out = new Map<string, CompetitivePrice>();
     for (let i = 0; i < asins.length; i += 20) {

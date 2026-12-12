@@ -37,7 +37,7 @@ export function AutoRunsTab() {
         <Link className="link ml-2" href="/ads/rules">Switches and limits (Rules → Ad settings → Apply)</Link>
       </div>
       {data.offReason && !data.autoEnabled && <p role="status" className="rounded-lg bg-warn-soft px-3 py-2 text-sm text-warn-ink">Auto-apply switched itself off{data.offAt ? ` (${when(data.offAt)})` : ""}: {data.offReason}</p>}
-      {!data.emailConfigured && <p className="text-xs text-muted-foreground">Run summaries aren&apos;t emailed yet: email isn&apos;t set up on the server (SMTP_HOST, SMTP_USER, SMTP_PASS and ALERT_EMAIL_TO; see Settings → Notifications).</p>}
+      {!data.emailConfigured && <p className="text-xs text-muted-foreground">Run summaries aren&apos;t emailed yet: email isn&apos;t set up on the server (RESEND_API_KEY and ALERT_EMAIL_TO; see Settings → Notifications).</p>}
       <p className="max-w-3xl text-sm text-muted-foreground">At 07:00 UK, on each product&apos;s days, proposals from rules set to Auto are applied for products with Auto-apply on, within the Apply limits. Skipped: <b>stale</b> (Amazon differs from when proposed), <b>changed elsewhere</b> (changed outside WS since WS last recorded it), <b>cooling off</b> (WS changed it in the last 7 days), <b>limit</b> (bid or per-run limits), <b>budget cap</b>.</p>
       {!data.runs.length ? (
         <EmptyState icon={<BotIcon />} title="No automatic runs yet">Runs appear here once Auto-apply, a product&apos;s own switch and a rule in Auto mode are all on.</EmptyState>

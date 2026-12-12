@@ -50,7 +50,7 @@ export function NotificationsTab() {
   if (error) return <ErrorState title="Couldn't load notifications" message={error} />;
   if (!o) return <Skeleton className="h-60 rounded-lg" />;
 
-  const save = async (key: string, json: { enabled?: Record<string, boolean>; digest?: boolean }) => {
+  const save = async (key: string, json: { enabled?: Record<string, boolean>; digest?: boolean; instant?: Record<string, boolean> }) => {
     setBusy(key);
     try { setO(await api<NotifyOverview>("/api/notifications", { method: "POST", json: { action: "save", ...json } })); }
     catch (e) { toast.error((e as Error).message); } finally { setBusy(null); }
@@ -72,7 +72,7 @@ export function NotificationsTab() {
       <section className="panel space-y-4 p-4 sm:p-5">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <SectionTitle title="Email notifications">
-            <p>Sent through your own mailbox (SMTP), with <b>[WS]</b> at the start of the subject and a link to the page it&apos;s about. Emails never carry tokens, keys or buyer details.</p>
+            <p>Sent through Resend (SMTP would be used instead if it were set up; Netcup blocks outgoing mail ports), with <b>[WS]</b> at the start of the subject and a link to the page it&apos;s about. Emails never carry tokens, keys or buyer details.</p>
             <p>A send that fails is tried again up to 3 times (after 10 minutes, 30 minutes and 2 hours), then listed below as Not sent.</p>
           </SectionTitle>
           <Button variant="secondary" onClick={test} loading={busy === "test"} disabled={!o.configured || !!busy}><MailIcon /> Send test email</Button>
@@ -83,7 +83,7 @@ export function NotificationsTab() {
           <div><dt className="text-muted-foreground">From</dt><dd>{o.fromSet ? "ALERT_EMAIL_FROM" : "the SMTP user"}</dd></div>
         </dl>
         {!o.configured && (
-          <p className="text-sm text-warn-ink">Email isn&apos;t set up on the server: it needs SMTP_HOST, SMTP_USER, SMTP_PASS and ALERT_EMAIL_TO (or RESEND_API_KEY instead of the SMTP ones). Until then nothing is sent or logged.</p>
+          <p className="text-sm text-warn-ink">Email isn&apos;t set up on the server: it needs RESEND_API_KEY and ALERT_EMAIL_TO (or SMTP_HOST, SMTP_USER and SMTP_PASS instead of Resend). Until then nothing is sent or logged.</p>
         )}
       </section>
 
@@ -102,6 +102,12 @@ export function NotificationsTab() {
                 {k.planned && <StatusChip tone="neutral" icon={false}>Coming later</StatusChip>}
               </label>
               <p className="ml-11 text-xs text-muted-foreground">{k.about}</p>
+              {o.settings.digest && !k.planned && o.settings.enabled[k.id] && (
+                <label className="ml-11 mt-1 flex flex-wrap items-center gap-2 text-xs">
+                  <Switch checked={o.settings.instant[k.id]} disabled={!!busy} onCheckedChange={(on) => save(`instant:${k.id}`, { instant: { [k.id]: on } })} />
+                  <span>Send straight away, not in the digest</span>
+                </label>
+              )}
             </li>
           ))}
         </ul>
@@ -113,7 +119,7 @@ export function NotificationsTab() {
           <span className="font-medium">Daily digest</span>
           {o.settings.digest ? <StatusChip tone="good">On</StatusChip> : <StatusChip tone="neutral">Off</StatusChip>}
         </label>
-        <p className="text-xs text-muted-foreground">One email at 18:00 UK time with the day&apos;s notifications, instead of one email each. Switching it off sends anything waiting straight away.{o.waitingForDigest ? ` ${o.waitingForDigest} waiting for the next digest.` : ""}</p>
+        <p className="text-xs text-muted-foreground">One email at 18:00 UK time with the day&apos;s notifications, instead of one email each. A kind set to Send straight away (Hijacker / Buy Box is, until you change it) still goes at once. Switching it off sends anything waiting straight away.{o.waitingForDigest ? ` ${o.waitingForDigest} waiting for the next digest.` : ""}</p>
       </section>
 
       {o.problems.length > 0 && (

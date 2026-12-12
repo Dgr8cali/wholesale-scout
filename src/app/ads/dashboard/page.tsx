@@ -28,6 +28,7 @@ import { cn } from "@/lib/utils";
 import { KeywordBankPanel } from "@/components/ads/KeywordBank";
 import { ListingKeywordsPanel } from "@/components/ads/ListingKeywordsPanel";
 import { ReviewsPanel } from "@/components/ads/ReviewsPanel";
+import { ListingWatchPanel, WatchSettingsForm } from "@/components/ads/ListingWatchPanel";
 import { TextButton } from "@/components/ui/text-button";
 import { ChipToggle } from "@/components/ui/chip-toggle";
 import { ListButton } from "@/components/ui/list-button";
@@ -168,7 +169,12 @@ function Dashboard({ d, load }: { d: Dash; load: () => void }) {
         <FetchStock onDone={load} />
       </div>
 
-      {unlisted && <p className="panel p-4 text-sm text-muted-foreground"><span className="num">{pick}</span> has no ads data yet: no imported campaign and no launch plan. <TextButton onClick={() => setPick("")}>Show all products</TextButton></p>}
+      {unlisted && (
+        <div className="panel space-y-3 p-4">
+          <p className="text-sm text-muted-foreground"><span className="num">{pick}</span> has no ads data yet: no imported campaign and no launch plan. <TextButton onClick={() => setPick("")}>Show all products</TextButton></p>
+          {/^[A-Z0-9]{10}$/.test(pick) && <ListingWatchPanel asin={pick} withSettings />}
+        </div>
+      )}
       {!products.length && <p className="panel p-4 text-sm text-muted-foreground">No campaign is linked to a product yet: assign one below. Then see <Link className="link" href="/help/ads-playbook">Ads: the playbook</Link> for the weekly loop.</p>}
       {d.asins.filter((a) => shown(a.asin)).map((a) => (
         <ProductSection key={a.asin} asin={a.asin} look={d.looks?.[a.asin]} stock={d.stock[a.asin]} plan={d.plans.find((p) => p.asin === a.asin)} onSaved={load}
@@ -176,6 +182,7 @@ function Dashboard({ d, load }: { d: Dash; load: () => void }) {
           <AsinTile a={a} campaigns={d.campaigns.filter((c) => c.asin === a.asin)} onSaved={load} />
           {a.insights && <ListingHealth h={a.insights.health} />}
           <ExplainPanel asin={a.asin} />
+          <ListingWatchPanel asin={a.asin} />
           <ReviewsPanel asin={a.asin} />
           <ListingKeywordsPanel asin={a.asin} />
           <KeywordBankPanel asin={a.asin} />
@@ -540,6 +547,7 @@ function EconEditor({ a, campaigns, onSaved }: { a: AsinRow; campaigns: Campaign
         {f.optimise === "tacos" ? field("tacos", "Target TACoS (%)", ins?.breakEvenTacos != null ? (ins.breakEvenTacos * 100).toFixed(1) : undefined, `Blank: break-even TACoS ${pct(ins?.breakEvenTacos ?? null)}`) : <span />}
         <p className="text-xs text-muted-foreground sm:self-end sm:pb-2">TACoS = ad spend ÷ all sales (ads and organic){ins?.tacos != null ? `: ${pct(ins.tacos)} ${ins.period}` : ""}.</p>
       </div>
+      <WatchSettingsForm asin={a.asin} />
       <div className="space-y-2 rounded-lg bg-subtle p-3">
         <label className="flex flex-wrap items-center gap-2 text-sm">
           <Switch checked={f.autoApply} onCheckedChange={(v) => setF({ ...f, autoApply: v })} aria-describedby={`auto-help-${a.asin}`} />

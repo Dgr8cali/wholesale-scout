@@ -17,7 +17,7 @@ export const KIND_LABEL: Record<NotifyKind, { label: string; about: string; plan
   review_alerts: { label: "Review alerts", about: "A star rating down 0.1 or more, or a new 1- or 2-star rating." },
   system: { label: "System problems", about: "Amazon rejecting a token, a report pull failing, auto-apply switching itself off. At most once a day each." },
   watchlist: { label: "Watchlist alerts", about: "Shortlist → Watching: price, rank and offer changes." },
-  hijacker: { label: "Hijacker and Buy Box", about: "Another seller on your listing, or the Buy Box lost.", planned: true },
+  hijacker: { label: "Hijacker / Buy Box", about: "Another seller on your own-brand listing, the Buy Box lost or back, a competitor undercutting a wholesale price, no Buy Box at all. At most one email per product and alert type every 6 hours." },
   listing: { label: "Listing alerts", about: "Changes to your listing's title, images or category.", planned: true },
 };
 
@@ -26,7 +26,9 @@ export const DIGEST_AT = 18 * 60;
 export const RETRY_AFTER_MIN = [10, 30, 120];
 export const MAX_ATTEMPTS = RETRY_AFTER_MIN.length + 1;
 
-export interface NotifySettings { enabled: Record<NotifyKind, boolean>; digest: boolean; lastDigestOn: string | null }
+export interface NotifySettings { enabled: Record<NotifyKind, boolean>; digest: boolean; lastDigestOn: string | null; instant: Record<NotifyKind, boolean> }
+/** Kinds sent straight away even with the daily digest on, until you say otherwise. */
+export const INSTANT_DEFAULT: NotifyKind[] = ["hijacker"];
 export type NotifyResult = { state: "sent" | "queued" | "failed" | "off" | "not configured" | "duplicate"; reason?: string };
 export interface Msg { subject: string; text: string; html: string }
 
@@ -34,18 +36,22 @@ const iso = (d: Date) => d.toISOString();
 const plusMin = (d: Date, m: number) => new Date(d.getTime() + m * 60_000);
 
 export async function notifySettings(): Promise<NotifySettings> {
-  const r = await db().from("notify_settings").select("enabled, digest, last_digest_on").eq("id", 1).maybeSingle();
-  const row = (r.error ? null : r.data) as { enabled: Record<string, boolean> | null; digest: boolean | null; last_digest_on: string | null } | null;
+  let r = await db().from("notify_settings").select("enabled, digest, last_digest_on, instant").eq("id", 1).maybeSingle();
+  if (r.error) r = await db().from("notify_settings").select("enabled, digest, last_digest_on").eq("id", 1).maybeSingle(); // before the instant column
+  const row = (r.error ? null : r.data) as { enabled: Record<string, boolean> | null; digest: boolean | null; last_digest_on: string | null; instant?: Record<string, boolean> | null } | null;
   const enabled = Object.fromEntries(KINDS.map((k) => [k, row?.enabled?.[k] !== false])) as Record<NotifyKind, boolean>;
-  return { enabled, digest: !!row?.digest, lastDigestOn: row?.last_digest_on ? String(row.last_digest_on).slice(0, 10) : null };
+  const instant = Object.fromEntries(KINDS.map((k) => [k, typeof row?.instant?.[k] === "boolean" ? row.instant[k] : INSTANT_DEFAULT.includes(k)])) as Record<NotifyKind, boolean>;
+  return { enabled, digest: !!row?.digest, lastDigestOn: row?.last_digest_on ? String(row.last_digest_on).slice(0, 10) : null, instant };
 }
 
-export async function saveNotifySettings(x: { enabled?: Partial<Record<string, unknown>>; digest?: unknown }): Promise<NotifySettings> {
+export async function saveNotifySettings(x: { enabled?: Partial<Record<string, unknown>>; digest?: unknown; instant?: Partial<Record<string, unknown>> }): Promise<NotifySettings> {
   const cur = await notifySettings();
   const enabled = { ...cur.enabled };
   for (const k of KINDS) if (typeof x.enabled?.[k] === "boolean") enabled[k] = x.enabled[k] as boolean;
+  const instant = { ...cur.instant };
+  for (const k of KINDS) if (typeof x.instant?.[k] === "boolean") instant[k] = x.instant[k] as boolean;
   const digest = typeof x.digest === "boolean" ? x.digest : cur.digest;
-  must(await db().from("notify_settings").upsert({ id: 1, enabled, digest, updated_at: iso(new Date()) }, { onConflict: "id" }), "notification settings");
+  must(await db().from("notify_settings").upsert({ id: 1, enabled, digest, ...(x.instant ? { instant } : {}), updated_at: iso(new Date()) }, { onConflict: "id" }), "notification settings");
   return notifySettings();
 }
 
@@ -71,7 +77,7 @@ export async function notify(kind: NotifyKind, msg: Msg, opts: { dedupeKey?: str
       if (!dup.error && (dup.data ?? []).length) return { state: "duplicate" };
     }
     const base = { kind, subject: withPrefix(msg.subject), text_body: msg.text, html_body: msg.html, dedupe_key: opts.dedupeKey ?? null, created_at: iso(now) };
-    if (s.digest) { await log({ ...base, status: "digest" }); return { state: "queued" }; }
+    if (s.digest && !s.instant[kind]) { await log({ ...base, status: "digest" }); return { state: "queued" }; }
     const r = await sendEmail(msg);
     await log(r.sent
       ? { ...base, status: "sent", attempts: 1, sent_at: iso(now) }

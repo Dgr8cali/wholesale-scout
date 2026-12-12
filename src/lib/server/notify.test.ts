@@ -100,6 +100,15 @@ describe("the daily digest", () => {
     expect(await advanceNotify({ now: new Date("2026-12-13T18:01:00Z") })).toMatchObject({ digest: 1 });
   });
 
+  it("hijacker / Buy Box alerts go straight away even with the digest on, until set otherwise", async () => {
+    await saveNotifySettings({ digest: true });
+    expect(await notify("hijacker", msg("Possible hijacker"), { now: NOON })).toEqual({ state: "sent" });
+    expect(await notify("auto_run", msg("Run"), { now: NOON })).toEqual({ state: "queued" });
+    await saveNotifySettings({ instant: { hijacker: false, auto_run: true } });
+    expect(await notify("hijacker", msg("Buy Box lost"), { now: NOON })).toEqual({ state: "queued" });
+    expect(await notify("auto_run", msg("Run 2"), { now: NOON })).toEqual({ state: "sent" });
+  });
+
   it("switching it off sends what's waiting on the next tick", async () => {
     await saveNotifySettings({ digest: true });
     await notify("auto_run", msg("Run"), { now: NOON });
@@ -131,6 +140,7 @@ describe("Send test email", () => {
     const o = await notifyOverview();
     expect(o).toMatchObject({ configured: true, mailer: "smtp", port: 465, recipients: 1, fromSet: false });
     expect(JSON.stringify(o)).not.toMatch(/s3cret|alerts@example|me@example|mail\.example/);
-    expect(o.kinds.find((k) => k.id === "hijacker")?.planned).toBe(true);
+    expect(o.kinds.find((k) => k.id === "hijacker")?.planned).toBe(false);
+    expect(o.kinds.find((k) => k.id === "listing")?.planned).toBe(true);
   });
 });
