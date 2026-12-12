@@ -26,6 +26,7 @@ import { listingsOverview, listingWatch, openListingAlerts } from "./listingWatc
 import type { McpAuth } from "./mcpAuth";
 import { profitResult } from "./profit";
 import { reviewOverview } from "./reviewRequests";
+import { stockForAsins, type AsinStock } from "./stock";
 import { redact } from "./secrets";
 
 export interface ToolCtx { auth: McpAuth; now?: Date }
@@ -108,6 +109,12 @@ export function periodRange(period: (typeof PERIODS)[number], now: Date): { from
   }
 }
 
+/** A product's stock, as the tools show it (read-only). */
+const stockView = (s: AsinStock | undefined) => s ? {
+  fba_sellable: s.fbaSellable, fba_reserved: s.fbaReserved, fba_inbound: s.fbaInbound, home: s.home, ...(s.tiktokFbt ? { tiktok_fbt: s.tiktokFbt } : {}),
+  total: s.total, units_per_day: s.perDay, days_of_cover: s.daysOfCover, fba_days_of_cover: s.fbaDaysOfCover, fba_synced_at: s.fbaSyncedAt, in_stock_records: s.inStock,
+} : null;
+
 const undoable = (r: ChangeLogRow) => r.api_status === "applied" && !r.undone_by && !r.undo_of && r.source !== "launch" && r.rule !== "dayparting_restore" && r.source !== "dayparting";
 const logRow = (r: ChangeLogRow) => ({
   id: r.id, applied_at: r.applied_at, source: r.source, rule: r.rule, asin: r.product_asin, run_id: r.run_id, entity_type: r.entity_type, entity_id: r.entity_id,
@@ -158,25 +165,27 @@ const readTools: ToolDef[] = [
   },
   {
     name: "list_products", title: "Ads products", write: false, changesAmazon: false,
-    description: `Products with ad campaigns: phase, target ACoS, spend, sales, ACoS, orders and auto-apply, over everything imported or pulled. ${READ}`,
+    description: `Products with ad campaigns: phase, target ACoS, spend, sales, ACoS, orders and auto-apply, over everything imported or pulled, and stock: FBA sellable, reserved and inbound, home stock (Stock's records), the total and days of cover (total ÷ units a day over 30 days). ${READ}`,
     input: { limit: limitArg(25, 100), offset: offsetArg },
     run: async (a) => {
       const d = await adsDashboard();
+      const stock = await stockForAsins(d.asins.map((r) => r.asin));
       const rows = d.asins.map((r) => ({
         asin: r.asin, title: d.looks[r.asin]?.title ?? r.title, phase: r.phase, target_acos_pct: r2(r.targetAcos * 100), campaigns: r.campaigns,
         spend: r2(r.totals.cost), sales: r2(r.totals.sales), orders: r.totals.orders, acos_pct: acos(r.totals.cost, r.totals.sales),
         break_even_acos_pct: r.economics.breakEvenAcos == null ? null : r2(r.economics.breakEvenAcos * 100), auto_apply: r.autoApply, auto_apply_days: r.autoApplyDays, from: r.from, to: r.to,
+        stock: stockView(stock.get(r.asin)),
       })).sort((p, q) => q.spend - p.spend);
       return page(rows, a.limit as number, a.offset as number);
     },
   },
   {
     name: "get_product_dashboard", title: "Product dashboard", write: false, changesAmazon: false,
-    description: `One product's ads: totals and economics, its campaigns (spend, ACoS, state, budget), the last N days day by day, and its top search terms. ${READ}`,
+    description: `One product's ads: totals and economics, its campaigns (spend, ACoS, state, budget), the last N days day by day, its top search terms, and its stock: FBA sellable, reserved and inbound, home stock (Stock's records), the total and days of cover. ${READ}`,
     input: { asin: asinArg, days: z.number().int().min(1).max(90).default(30) },
     run: async (a, ctx) => {
       const asin = a.asin as string, days = a.days as number;
-      const d = await adsDashboard([asin]);
+      const [d, stock] = await Promise.all([adsDashboard([asin]), stockForAsins([asin])]);
       const p = d.asins.find((x) => x.asin === asin);
       const mine = d.campaigns.filter((c) => c.mainAsin === asin || c.shares.some((s) => s.asin === asin));
       const shareOf = new Map(mine.map((c) => [c.id, c.shares.find((s) => s.asin === asin)?.share ?? 1]));
@@ -199,6 +208,7 @@ const readTools: ToolDef[] = [
           all_time: { spend: r2(p.totals.cost), sales: r2(p.totals.sales), orders: p.totals.orders, clicks: p.totals.clicks, acos_pct: acos(p.totals.cost, p.totals.sales), from: p.from, to: p.to },
           by_ad_type: p.byType, auto_apply: p.autoApply, auto_apply_days: p.autoApplyDays, tacos: p.insights ?? null,
         } : null,
+        stock: stockView(stock.get(asin)),
         last_days: { days, from, totals: { spend: r2(sum.spend), sales: r2(sum.sales), clicks: sum.clicks, orders: sum.orders, acos_pct: acos(sum.spend, sum.sales) }, daily: series },
         campaigns: mine.slice(0, 25).map((c) => ({
           id: c.id, campaign_id: c.campaign_id, name: c.name, ad_type: c.adType, state: c.state, targeting: c.targeting, budget: c.budget, share: shareOf.get(c.id),

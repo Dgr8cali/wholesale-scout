@@ -10,7 +10,7 @@ const m = vi.hoisted(() => ({
   autoRuns: vi.fn(), previewEdits: vi.fn(), applyEdits: vi.fn(), queueExact: vi.fn(),
   decide: vi.fn(), listProposals: vi.fn(), rulesConfig: vi.fn(), saveRule: vi.fn(), pullStatus: vi.fn(),
   daypartOverview: vi.fn(), daypartSettings: vi.fn(), keywordFinder: vi.fn(),
-  listingsOverview: vi.fn(), listingWatch: vi.fn(), openListingAlerts: vi.fn(), reviewOverview: vi.fn(),
+  listingsOverview: vi.fn(), listingWatch: vi.fn(), openListingAlerts: vi.fn(), reviewOverview: vi.fn(), stockForAsins: vi.fn(),
 }));
 vi.mock("./profit", () => ({ profitResult: m.profitResult }));
 vi.mock("./ads", () => ({ adsDashboard: m.adsDashboard, adsSettings: m.adsSettings, saveAdsProduct: m.saveAdsProduct, saveAdsTarget: m.saveAdsTarget }));
@@ -24,6 +24,7 @@ vi.mock("./daypart", () => ({ daypartOverview: m.daypartOverview, daypartSetting
 vi.mock("./keywordFinder", () => ({ keywordFinder: m.keywordFinder }));
 vi.mock("./listingWatch", () => ({ listingsOverview: m.listingsOverview, listingWatch: m.listingWatch, openListingAlerts: m.openListingAlerts }));
 vi.mock("./reviewRequests", () => ({ reviewOverview: m.reviewOverview }));
+vi.mock("./stock", () => ({ stockForAsins: m.stockForAsins }));
 
 import { auditArgs, callTool, page, periodRange, shape, TOOLS } from "./mcpTools";
 
@@ -59,6 +60,7 @@ beforeEach(() => {
   for (const t of ["mcp_audit", "mcp_edit_previews", "ads_change_log", "ads_targets", "ads_products", "ads_proposals", "listing_alerts", "ads_campaign_daily"]) db.tables[t] = [];
   m.applySettings.mockResolvedValue(SETTINGS);
   m.adsDashboard.mockImplementation(async () => dash());
+  m.stockForAsins.mockResolvedValue(new Map([[ASIN, { fbaSellable: 60, fbaReserved: 5, fbaInbound: 20, home: 42, tiktokFbt: 0, total: 127, perDay: 2, daysOfCover: 63.5, fbaDaysOfCover: 32.1, fbaSyncedAt: "2026-12-14T06:30:00Z", inStock: true }]]));
 });
 afterEach(() => vi.restoreAllMocks());
 
@@ -151,6 +153,9 @@ describe("read tools", () => {
     const list = await ok("list_products", { limit: 10 });
     expect(list).toMatchObject({ total: 1, items: [{ asin: ASIN, spend: 50, acos_pct: 25, target_acos_pct: 30, break_even_acos_pct: 45 }] });
     expect(JSON.stringify(list)).toContain("untrusted_text");
+    expect(m.stockForAsins).toHaveBeenCalledWith([ASIN]);
+    const STOCK = { fba_sellable: 60, fba_reserved: 5, fba_inbound: 20, home: 42, total: 127, units_per_day: 2, days_of_cover: 63.5, fba_days_of_cover: 32.1, fba_synced_at: "2026-12-14T06:30:00Z", in_stock_records: true };
+    expect((list.items as { stock: unknown }[])[0].stock).toEqual(STOCK);
     db.tables.ads_campaign_daily = [
       { campaign: "u1", date: "2026-12-14", cost: 4, sales: 10, clicks: 8, orders: 1, source: "api" },
       { campaign: "u1", date: "2026-12-14", cost: 99, sales: 0, clicks: 0, orders: 0, source: "import" },
@@ -161,6 +166,11 @@ describe("read tools", () => {
     expect(d.last_days).toMatchObject({ days: 7, totals: { spend: 4, sales: 10, acos_pct: 40 }, daily: [{ date: "2026-12-14", spend: 4 }] });
     expect(d.top_search_terms).toEqual([expect.objectContaining({ term: { untrusted_text: "pill box" }, spend: 10 })]);
     expect(JSON.stringify(d)).not.toContain("img/x.jpg");
+    expect(d.stock).toEqual(STOCK);
+    expect(m.stockForAsins).toHaveBeenLastCalledWith([ASIN]);
+    // No stock known for the product: null, not zeros.
+    m.stockForAsins.mockResolvedValueOnce(new Map());
+    expect((await ok("get_product_dashboard", { asin: ASIN })).stock).toBeNull();
   });
 
   it("list_proposals filters by asin, rule and confidence", async () => {

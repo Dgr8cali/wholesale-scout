@@ -1,7 +1,7 @@
 # Wholesale Scout: status
 
 Read this first in a new session. Keep it current: every commit that changes a feature updates
-it (what's built, the backlog, the rough edges). Last updated: 29 Dec 2026 (the MCP server: Claude, as a claude.ai custom connector, uses WS at /mcp with OAuth 2.1; 13 read tools and 11 write tools through the UI's own functions, logged as source 'mcp'; Settings → Security → Connected apps).
+it (what's built, the backlog, the rough edges). Last updated: 29 Dec 2026 (stock in the MCP product tools; the MCP server: Claude, as a claude.ai custom connector, uses WS at /mcp with OAuth 2.1; 13 read tools and 11 write tools through the UI's own functions, logged as source 'mcp'; Settings → Security → Connected apps).
 
 Wholesale Scout is a single-user Amazon UK seller's workbench: Next.js 16 (App Router, `proxy.ts`
 sign-in gate: passkeys, email links, extension tokens), self-hosted Supabase (Postgres, RLS on, service-role access from the server only),
@@ -696,6 +696,10 @@ Migration 20261229000100: `mcp_clients`, `mcp_codes`, `mcp_tokens`, `mcp_audit`,
 - **Read tools**: get_profit(period, asin?), list_products, get_product_dashboard(asin, days), list_proposals(asin?, rule?, confidence?),
   list_auto_runs(limit), get_change_log(run_id? | asin?, limit), get_keywords(asin, filter, days), get_review_status, get_listing_watch(asin?),
   get_listing_alerts(open_only), get_dayparting(asin?), get_settings, get_pull_status (`src/lib/server/mcpTools.ts`).
+  list_products and get_product_dashboard also carry each product's **stock** (read-only, `stockForAsins` in `src/lib/server/stock.ts`):
+  FBA sellable, reserved and inbound (amazon_inventory, summed over the ASIN's SKUs), home and TikTok FBT from Stock's ledger (archived
+  items left out), the total, units a day (Amazon's orders over 30 days once, plus Stock's own sales), days of cover (total ÷ units a
+  day; null with no sales, 0 with nothing) and FBA days of cover (sellable ÷ Amazon's units a day); null when nothing is known.
 - **Write tools**, through the UI's functions (every limit, stale check, kill switch, cap, change log and Undo): apply_proposals
   (`applyProposals`, source 'mcp'), approve_proposals, dismiss_proposals, undo_change (`undoChange`, the undo row is 'mcp'), direct_edit
   (the 6.8 path: a call without preview_id previews and stores the exact edit for 10 min, with Amazon's value as `expected` when none is

@@ -35,6 +35,16 @@ There are no launch or archive tools.
 
 Ask Claude to tell you what it will change before it calls a tool that changes Amazon.
 
+## Stock
+
+When Claude lists your products or opens one product's dashboard, it also sees each product's stock:
+
+- FBA sellable, reserved and inbound, from Amazon's inventory sync;
+- home stock, from your Stock records;
+- the total, and days of cover (the total divided by units sold a day over the last 30 days).
+
+Claude can only read stock. It can't change it.
+
 ## Disconnect
 
 Open **Settings → Security → Connected apps** and choose **Revoke**. Claude's tokens stop working immediately. To connect again, add the connector again.
