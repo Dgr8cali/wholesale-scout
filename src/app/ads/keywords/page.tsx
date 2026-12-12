@@ -283,36 +283,53 @@ const addDaysTxt = (iso: string, n: number) => { const x = new Date(`${iso}T00:0
 /** "Too broad?": each negative phrase or exact that blocks searches with purchases (SQP) or orders (ad search terms). */
 function TooBroadPanel({ items }: { items: TooBroad[] }) {
   const [open, setOpen] = useState(false);
+  const [routing, setRouting] = useState(false);
+  const losing = items.filter((t) => t.lost > 0), routed = items.filter((t) => t.lost === 0);
   return (
     <div>
       <TextButton aria-expanded={open} className="text-meta font-medium" onClick={() => setOpen((v) => !v)}>
         <ChevronRightIcon className={cn("size-3.5 transition-transform", open && "rotate-90")} /> Too broad? Negatives that block buyers
-        <span className="num ml-1 font-normal text-muted-foreground">{items.length}</span>
+        <span className="num ml-1 font-normal text-muted-foreground">{losing.length}</span>
       </TextButton>
       {open && (
         <div className="mt-2 space-y-2">
-          <p className="text-meta text-muted-foreground">Each negative (phrase or exact) in this product&apos;s campaigns, with the searches it blocks that had purchases in Brand Analytics (any stored week: everyone&apos;s, and yours) or orders from your ads (any stored day: from before the negative, or another campaign). A negative phrase blocks any search with its words in that order.</p>
-          {!items.length ? <p className="text-sm text-muted-foreground">None of the negatives blocks a search with purchases or orders.</p> : (
-            <ul className="space-y-2">
-              {items.map((t) => (
-                <li key={`${t.matchType}|${t.negative}`} className="rounded-lg border border-border px-3 py-2 text-sm">
-                  <p><b>{t.negative}</b> <span className="text-muted-foreground">negative {t.matchType} · {t.campaigns.join(", ")}</span></p>
-                  <ul className="mt-1 space-y-0.5 text-meta">
-                    {t.blocked.map((b) => (
-                      <li key={b.search}>
-                        {b.search}: <span className="text-muted-foreground">
-                          {[b.sqpPurchases ? `${fmt(b.sqpPurchases)} purchase${b.sqpPurchases === 1 ? "" : "s"} in SQP${b.sqpMine ? ` (${fmt(b.sqpMine)} yours)` : ""} over ${b.sqpWeeks} week${b.sqpWeeks === 1 ? "" : "s"}` : null,
-                            b.adOrders ? `${fmt(b.adOrders)} ad order${b.adOrders === 1 ? "" : "s"}` : null].filter(Boolean).join(" · ")}
-                        </span>
-                      </li>
-                    ))}
-                  </ul>
-                </li>
-              ))}
-            </ul>
+          <p className="text-meta text-muted-foreground">Each negative (phrase or exact) in this product&apos;s campaigns, with the searches it blocks that had purchases in Brand Analytics (any stored week: everyone&apos;s, and yours) or orders from your ads (any stored day: from before the negative, or another campaign). A negative phrase blocks any search with its words in that order. A blocked search is <b>still reached</b> when a live keyword in a campaign without the negative can match it (the usual routing: negative exact in broad and auto, the keyword in the exact campaign); otherwise it&apos;s <b>lost</b>.</p>
+          {!losing.length ? <p className="text-sm text-muted-foreground">No negative keeps buyers&apos; searches from all of your ads.</p> : <TooBroadList items={losing} />}
+          {routed.length > 0 && (
+            <>
+              <TextButton aria-expanded={routing} className="text-meta" onClick={() => setRouting((v) => !v)}>
+                <ChevronRightIcon className={cn("size-3.5 transition-transform", routing && "rotate-90")} /> Routing negatives: every blocked search still reached elsewhere ({routed.length})
+              </TextButton>
+              {routing && <TooBroadList items={routed} />}
+            </>
           )}
         </div>
       )}
     </div>
+  );
+}
+
+function TooBroadList({ items }: { items: TooBroad[] }) {
+  return (
+    <ul className="space-y-2">
+      {items.map((t) => (
+        <li key={`${t.matchType}|${t.negative}`} className="rounded-lg border border-border px-3 py-2 text-sm">
+          <p><b>{t.negative}</b> <span className="text-muted-foreground">negative {t.matchType} · {t.campaigns.join(", ")}{t.lost ? ` · ${t.lost} search${t.lost === 1 ? "" : "es"} lost` : ""}</span></p>
+          <ul className="mt-1 space-y-0.5 text-meta">
+            {t.blocked.map((b) => (
+              <li key={b.search} className="flex flex-wrap items-center gap-x-1.5">
+                <StatusChip tone={b.reachedBy ? "neutral" : "bad"}>{b.reachedBy ? "Still reached" : "Lost"}</StatusChip>
+                <span>{b.search}:</span>
+                <span className="text-muted-foreground">
+                  {[b.sqpPurchases ? `${fmt(b.sqpPurchases)} purchase${b.sqpPurchases === 1 ? "" : "s"} in SQP${b.sqpMine ? ` (${fmt(b.sqpMine)} yours)` : ""} over ${b.sqpWeeks} week${b.sqpWeeks === 1 ? "" : "s"}` : null,
+                    b.adOrders ? `${fmt(b.adOrders)} ad order${b.adOrders === 1 ? "" : "s"}` : null,
+                    b.reachedBy ? `by ${b.reachedBy}` : null].filter(Boolean).join(" · ")}
+                </span>
+              </li>
+            ))}
+          </ul>
+        </li>
+      ))}
+    </ul>
   );
 }

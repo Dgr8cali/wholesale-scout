@@ -42,7 +42,9 @@ Add as negative and Track rank are on **Search terms → Keywords** (the keyword
 
 ## Too broad? Negatives that block buyers
 
-Under the table, each negative phrase or exact in the product's campaigns that blocks a search with purchases in Brand Analytics (any stored week; everyone's, and yours) or orders from your ads (any stored day: from before the negative was added, or in another campaign). A negative phrase blocks any search with its words in that order; a negative exact only that search. Use it to spot a negative that keeps buyers away.
+Under the table, each negative phrase or exact in the product's campaigns that blocks a search with purchases in Brand Analytics (any stored week; everyone's, and yours) or orders from your ads (any stored day: from before the negative was added, or in another campaign). A negative phrase blocks any search with its words in that order; a negative exact only that search.
+
+Each blocked search is **Still reached** when a live keyword in a campaign without that negative can match it (the usual routing: a negative exact in the broad and auto campaigns sends the search to its exact keyword), or **Lost** when nothing else of yours can show for it. Negatives with lost searches come first; those whose searches are all still reached are folded under **Routing negatives**. A lost search with purchases is the one to look at.
 
 ## When the data arrives
 

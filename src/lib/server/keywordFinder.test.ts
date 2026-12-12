@@ -99,7 +99,7 @@ describe("keyword finder: Brand Analytics pulls", () => {
     const f = fakeSp();
     db.tables.ads_products = [{ asin: A, title: "Pill organiser" }];
     db.tables.ads_search_terms = [{ id: "s1", term: "Dosette Box", campaign: "c" }, { id: "s2", term: "b0aaaaaaaa", campaign: "c" }];
-    // Every SQP week already settled.
+    // Every SQP week already settled. (Amazon repeats some rows: "pill box" #1 comes twice, the first is kept.)
     db.tables.kw_reports = Array.from({ length: 8 }, (_, i) => {
       const d = new Date(Date.UTC(2026, 10, 29 - 7 * i)).toISOString().slice(0, 10);
       return { report_id: `old${i}`, kind: "sqp", asin: A, week_start: d, status: "DONE", requested_at: NOW.toISOString(), checked_at: NOW.toISOString() };
@@ -110,7 +110,7 @@ describe("keyword finder: Brand Analytics pulls", () => {
     expect(f.created[0]).toMatchObject({ type: "GET_BRAND_ANALYTICS_SEARCH_TERMS_REPORT", options: { reportPeriod: "WEEK" } });
     f.status.set("r1", { status: "DONE", documentId: "big" });
     const row = (term: string, rank: number, asin: string) => JSON.stringify({ departmentName: "Amazon.co.uk", searchTerm: term, searchFrequencyRank: 9, clickedAsin: asin, clickedItemName: "x", clickShareRank: rank, clickShare: 0.3, conversionShare: 0.2 });
-    f.streams.set("big", `{"reportSpecification":{},"dataByDepartmentAndSearchTerm":[${[row("pill box", 1, "B000000001"), row("dosette box", 1, A), row("cat flap", 1, "B000000002")].join(",")}]}`);
+    f.streams.set("big", `{"reportSpecification":{},"dataByDepartmentAndSearchTerm":[${[row("pill box", 1, "B000000001"), row("dosette box", 1, A), row("cat flap", 1, "B000000002"), row("pill box", 1, "B000000009")].join(",")}]}`);
     const jobs: Promise<unknown>[] = [];
     await advanceKeywordFinder({ now: later(5), sp: f.sp, ads: noAds, background: (p) => jobs.push(p) });
     expect(db.tables.kw_reports.find((r) => r.report_id === "r1")!.status).toBe("PROCESSING");

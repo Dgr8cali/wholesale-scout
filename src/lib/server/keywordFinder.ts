@@ -86,13 +86,16 @@ export async function storeTopTerms(sp: SpApiClient, r: ReportRow, documentId: s
   await sp.reportStream(documentId, (t) => scanner.push(t));
   const d = db();
   must(await d.from("kw_top_terms").delete().eq("week_start", r.week_start), "top terms");
-  for (const c of chunks(scanner.rows, 500)) {
+  // A term can appear more than once (Amazon repeats some rows): one row per term and click rank, the first kept.
+  const seen = new Set<string>();
+  const unique = scanner.rows.filter((x) => { const k = `${x.searchTerm}|${x.clickRank}`; if (seen.has(k)) return false; seen.add(k); return true; });
+  for (const c of chunks(unique, 500)) {
     must(await d.from("kw_top_terms").upsert(c.map((x) => ({
       week_start: r.week_start, search_term: x.searchTerm, frequency_rank: x.frequencyRank, click_rank: x.clickRank,
       clicked_asin: x.asin, clicked_title: x.title, click_share: x.clickShare, conversion_share: x.conversionShare,
     })), { onConflict: "week_start,search_term,click_rank" }), "top terms");
   }
-  return scanner.rows.length;
+  return unique.length;
 }
 
 async function storeSqp(sp: SpApiClient, documentId: string): Promise<number> {
@@ -300,7 +303,7 @@ export async function keywordFinder(asin: string, now = new Date()): Promise<Key
   const ids = camps.map((c) => c.id);
   const campSet = new Set(ids);
   const [kws, negs] = ids.length ? await Promise.all([
-    selectAll<{ keyword_text: string; match_type: string; state: string | null }>("ads_keywords", "keyword_text, match_type, state", ["keyword_id"], (q) => q.in("campaign", ids)),
+    selectAll<{ keyword_text: string; match_type: string; state: string | null; campaign: string }>("ads_keywords", "keyword_text, match_type, state, campaign", ["keyword_id"], (q) => q.in("campaign", ids)),
     selectAll<{ keyword_text: string; match_type: string; campaign: string; level: string | null }>("ads_negative_keywords", "keyword_text, match_type, campaign, level", ["keyword_id"], (q) => q.in("campaign", ids)),
   ]) : [[], []];
   const listing = await selectAll<{ norm: string }>("listing_keywords", "norm", ["norm"], (q) => q.eq("asin", asin)).catch(() => [] as { norm: string }[]);
@@ -341,6 +344,7 @@ export async function keywordFinder(asin: string, now = new Date()): Promise<Key
     negs.map((n) => ({ text: n.keyword_text, matchType: n.match_type, campaign: campName.get(n.campaign) ?? n.campaign, level: n.level })),
     sqpAll.map((r) => ({ query: String(r.query), purchasesTotal: num(r.purchases_total), purchasesAsin: num(r.purchases_asin), weekStart: day(r.week_start) })),
     facts.map((f) => ({ term: f.term, orders: f.orders })),
+    kws.map((k) => ({ text: k.keyword_text, matchType: k.match_type, state: k.state, campaign: campName.get(k.campaign) ?? k.campaign })),
   );
   const factDays = facts.flatMap((f) => [f.dateFrom, f.dateTo]).sort();
   return {

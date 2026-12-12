@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  buildFinder, isAsinTerm, lastCompleteWeek, markKeyword, negativeBlocks, parseKeywordRecs, tooBroad, parseSqp, recentWeeks, termWindows, TopTermsScanner, type TermFact,
+  buildFinder, isAsinTerm, lastCompleteWeek, keywordReaches, markKeyword, negativeBlocks, parseKeywordRecs, tooBroad, parseSqp, recentWeeks, termWindows, TopTermsScanner, type TermFact,
 } from "./finder";
 
 describe("Brand Analytics weeks", () => {
@@ -190,7 +190,7 @@ describe("Too broad? negatives that block buyers", () => {
     expect(negativeBlocks({ text: "pill", matchType: "Negative phrase" }, "pills")).toBe(false);
   });
 
-  it("lists each negative with the searches it blocks that had SQP purchases or ad orders, most buyers first", () => {
+  it("lists each negative with the searches it blocks that had SQP purchases or ad orders; lost ones first, routing ones after", () => {
     const out = tooBroad(
       [
         { text: "dispenser", matchType: "Negative phrase", campaign: "Broad", level: "campaign" },
@@ -205,13 +205,29 @@ describe("Too broad? negatives that block buyers", () => {
         { query: "pill box xl", purchasesTotal: 1, purchasesAsin: null, weekStart: "2026-11-29" },
       ],
       [{ term: "automatic pill dispenser", orders: 1 }, { term: "free pill box", orders: 0 }],
+      [
+        // The routing: pill box xl is an exact keyword in the Exact campaign, negatived in Broad.
+        { text: "pill box xl", matchType: "Exact", campaign: "Exact", state: "enabled" },
+        // In a campaign that has the negative: doesn't reach.
+        { text: "pill dispenser", matchType: "Phrase", campaign: "Broad", state: "enabled" },
+        // Paused: doesn't reach.
+        { text: "automatic pill dispenser", matchType: "Exact", campaign: "Exact", state: "paused" },
+      ],
     );
     expect(out).toEqual([
-      { negative: "dispenser", matchType: "phrase", campaigns: ["Auto", "Broad"], blocked: [
-        { search: "automatic pill dispenser", sqpPurchases: 0, sqpMine: 0, sqpWeeks: 0, adOrders: 1 },
-        { search: "pill dispenser 14 day", sqpPurchases: 5, sqpMine: 1, sqpWeeks: 2, adOrders: 0 },
+      { negative: "dispenser", matchType: "phrase", campaigns: ["Auto", "Broad"], lost: 2, blocked: [
+        { search: "automatic pill dispenser", sqpPurchases: 0, sqpMine: 0, sqpWeeks: 0, adOrders: 1, reachedBy: null },
+        { search: "pill dispenser 14 day", sqpPurchases: 5, sqpMine: 1, sqpWeeks: 2, adOrders: 0, reachedBy: null },
       ] },
-      { negative: "pill box xl", matchType: "exact", campaigns: ["Broad"], blocked: [{ search: "pill box xl", sqpPurchases: 1, sqpMine: 0, sqpWeeks: 1, adOrders: 0 }] },
+      { negative: "pill box xl", matchType: "exact", campaigns: ["Broad"], lost: 0, blocked: [{ search: "pill box xl", sqpPurchases: 1, sqpMine: 0, sqpWeeks: 1, adOrders: 0, reachedBy: 'exact "pill box xl" in Exact' }] },
     ]);
+  });
+
+  it("a keyword reaches a search by its match type", () => {
+    expect(keywordReaches({ text: "pill box", matchType: "Exact" }, "pill box")).toBe(true);
+    expect(keywordReaches({ text: "pill box", matchType: "Exact" }, "pill box xl")).toBe(false);
+    expect(keywordReaches({ text: "pill box", matchType: "Phrase" }, "weekly pill box xl")).toBe(true);
+    expect(keywordReaches({ text: "pill box", matchType: "Phrase" }, "box pill")).toBe(false);
+    expect(keywordReaches({ text: "pill box", matchType: "Broad" }, "box for my pill")).toBe(true);
   });
 });

@@ -82,6 +82,6 @@ describe("keyword finder actions", () => {
     expect(f.adsDays).toEqual({ from: "2026-12-01", to: "2026-12-01" });
     expect(f.sqpWeeks).toEqual(["2026-11-29"]);
     expect(f.listing).toEqual(["weekly pill box"]);
-    expect(f.tooBroad).toEqual([{ negative: "dispenser", matchType: "phrase", campaigns: ["Pill Broad"], blocked: [{ search: "pill dispenser 14 day", sqpPurchases: 3, sqpMine: 0, sqpWeeks: 1, adOrders: 1 }] }]);
+    expect(f.tooBroad).toEqual([{ negative: "dispenser", matchType: "phrase", campaigns: ["Pill Broad"], lost: 1, blocked: [{ search: "pill dispenser 14 day", sqpPurchases: 3, sqpMine: 0, sqpWeeks: 1, adOrders: 1, reachedBy: null }] }]);
   });
 });

@@ -647,8 +647,10 @@ product's Apply floor/ceiling else the account's (`exactBid`); approved because 
 it goes out by Apply now or the bulk sheet. **Add to listing keywords**: migration 20261219000100 `listing_keywords` (asin, keyword,
 norm, source), shown as **Listing keywords** on each product in Ads → Dashboard (`ListingKeywordsPanel`: add, remove, copy, download
 .txt via `GET /api/ads/listing-keywords?asin=&format=txt`); the Amazon listing isn't touched. **Too broad?** (`tooBroad`,
-`negativeBlocks`): each negative phrase/exact of the product's campaigns with the searches it blocks that had SQP purchases (any stored
-week) or ad orders (any stored day). `GET /api/ads/keyword-finder` (status) / `?asin=`; `POST {action:"recs"|"exact"|"listing",asin,keywords}`,
+`negativeBlocks`, `keywordReaches`): each negative phrase/exact of the product's campaigns with the searches it blocks that had SQP purchases
+(any stored week) or ad orders (any stored day), each marked still reached (a live keyword in a campaign without the negative can match it:
+the usual routing) or lost; routing-only negatives are folded away. Top Search Terms rows are de-duplicated by term and click rank
+before storing (Amazon repeats some rows; the first read of 29 Nov failed on that). `GET /api/ads/keyword-finder` (status) / `?asin=`; `POST {action:"recs"|"exact"|"listing",asin,keywords}`,
 `{action:"run"}`. Help: `ads-keyword-finder`.
 
 ## Sourcing (7 Nov 2026; called Find suppliers until 8 Nov)
