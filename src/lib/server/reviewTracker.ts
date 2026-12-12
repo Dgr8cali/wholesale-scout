@@ -15,7 +15,8 @@ import { getKeepa } from "../keepa/client";
 import type { KeepaClient } from "../keepa/types";
 import { detectAlerts, gainedSince, historyDays, weeklyReviews, type AlertKind, type ReviewDay, type ReviewWeek } from "../reviews/tracker";
 import { chunks, db, must, selectAll } from "./db";
-import { appUrl, emailConfigured, escapeHtml } from "./email";
+import { appUrl, emailConfigured } from "./email";
+import { buildAlertEmail } from "../alertEmail";
 import { notify } from "./notify";
 
 export const RUN_FROM = 10 * 60 + 30;
@@ -114,18 +115,27 @@ export async function advanceReviewTracker(opts: Opts = {}): Promise<TrackerTick
   }
 }
 
-/** Open alerts not yet emailed go out as one email, when Resend is set up; otherwise they stay in the app. */
+export const REVIEW_ALERT_TITLE: Record<AlertKind, string> = { rating_drop: "Star rating down", low_rating: "New 1- or 2-star rating" };
+
+/** One product's review alerts as one email, in the shared alert layout. */
+export function reviewEmail(asin: string, title: string | null, alerts: { kind: AlertKind; detail: string }[]) {
+  const kinds = [...new Set(alerts.map((a) => a.kind))];
+  return buildAlertEmail({
+    label: kinds.length === 1 ? REVIEW_ALERT_TITLE[kinds[0]] : "Review alerts", asin, title,
+    body: [...alerts.map((a) => `${REVIEW_ALERT_TITLE[a.kind]}: ${a.detail}`), "Read the newest reviews on Amazon and check the listing, stock and returns."],
+    link: { label: "Reviews in Wholesale Scout", url: `${appUrl()}/ads/dashboard?asin=${encodeURIComponent(asin)}` },
+  });
+}
+
+/** Open alerts not yet emailed go out as one email per product, when email is set up; otherwise they stay in the app. */
 async function emailAlerts(products: { asin: string; title: string | null }[]) {
   if (!emailConfigured()) return;
-  const open = must(await db().from("review_alerts").select("id, asin, detail").is("emailed_at", null).is("dismissed_at", null), "review alerts") as { id: string; asin: string; detail: string }[];
-  if (!open.length) return;
-  const name = (asin: string) => products.find((p) => p.asin === asin)?.title ?? asin;
-  const r = await notify("review_alerts", {
-    subject: `Reviews: ${open.length} alert${open.length === 1 ? "" : "s"}`,
-    text: open.map((a) => `${name(a.asin)} (${a.asin}): ${a.detail}`).join("\n") + `\n\n${appUrl()}/ads/dashboard`,
-    html: `<ul>${open.map((a) => `<li><b>${escapeHtml(name(a.asin))}</b> (${escapeHtml(a.asin)}): ${escapeHtml(a.detail)} <a href="${appUrl()}/ads/dashboard?asin=${encodeURIComponent(a.asin)}">Open</a></li>`).join("")}</ul>`,
-  });
-  if (r.state === "sent" || r.state === "queued") must(await db().from("review_alerts").update({ emailed_at: iso(new Date()) }).in("id", open.map((a) => a.id)), "review alerts");
+  const open = must(await db().from("review_alerts").select("id, asin, kind, detail").is("emailed_at", null).is("dismissed_at", null), "review alerts") as { id: string; asin: string; kind: AlertKind; detail: string }[];
+  for (const asin of [...new Set(open.map((a) => a.asin))]) {
+    const mine = open.filter((a) => a.asin === asin);
+    const r = await notify("review_alerts", reviewEmail(asin, products.find((p) => p.asin === asin)?.title ?? null, mine));
+    if (r.state === "sent" || r.state === "queued") must(await db().from("review_alerts").update({ emailed_at: iso(new Date()) }).in("id", mine.map((a) => a.id)), "review alerts");
+  }
 }
 
 export async function openReviewAlerts(asin?: string): Promise<ReviewAlert[]> {

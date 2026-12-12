@@ -35,7 +35,7 @@ const COLS: DataColumn<ListingRow>[] = [
     id: "bb", header: "Buy Box now", mobile: 2, sortValue: (r) => r.buyBox.owner,
     cell: (r) => r.buyBox.owner == null ? "—" : r.buyBox.owner === "me" ? <StatusChip tone="good">You</StatusChip>
       : r.buyBox.owner === "none" ? <StatusChip tone="bad">None</StatusChip>
-      : <span className="text-xs"><StatusChip tone="warn">Other</StatusChip> <span className="num">{gbp(r.buyBox.price)}</span></span>,
+      : <span className="text-xs"><StatusChip tone="warn">Other</StatusChip> <span className="num">{gbp(r.buyBox.price)}</span>{r.buyBox.sellerId && <span className="block text-muted-foreground" title={r.buyBox.sellerId}>{r.buyBox.sellerName ?? "Seller name unknown"}</span>}</span>,
   },
   { id: "s24", header: "Share 24 h", numeric: true, mobile: 3, sortValue: (r) => r.share24.share, cell: (r) => <span title={`${r.share24.checks} checks with your offer`}>{share(r.share24)}</span> },
   { id: "s7", header: "Share 7 d", numeric: true, sortValue: (r) => r.share7.share, cell: (r) => <span title={`${r.share7.checks} checks with your offer`}>{share(r.share7)}</span> },

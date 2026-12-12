@@ -81,6 +81,7 @@ describe("the hourly listing watch", () => {
     expect(await tick(30)).toEqual({ state: "idle" });
 
     // 2. A hijacker on the own brand; the competitor drops to 10% below on the wholesale one.
+    db.tables.seller_names = [{ seller_id: "COMP", name: "Comp Traders Ltd", checked_at: at(0).toISOString(), named_at: at(0).toISOString() }];
     next = { items: { [OWN]: [offer(ME, 20, { bb: true }), offer("HIJ", 15, { fba: false })], [WH]: [offer(ME, 10, { bb: true }), offer("COMP", 9)] } };
     expect(await tick(60)).toMatchObject({ alerts: 2 });
     expect(alerts().map((a) => [a.asin, a.kind, a.seller_id])).toEqual([[OWN, "hijacker", "HIJ"], [WH, "undercut", "COMP"]]);
@@ -89,6 +90,12 @@ describe("the hourly listing watch", () => {
     expect(h.text).toContain("https://www.amazon.co.uk/sp?seller=HIJ");
     expect(h.text).toContain("brandregistry.amazon.co.uk");
     expect(h.text).toContain(`/ads/dashboard?asin=${OWN}`);
+    // Seller names: from the cache (Keepa isn't set up in tests); unknown ones keep the id.
+    expect(h.text).toContain("Seller on your listing: Seller name unknown\n  Seller ID: HIJ");
+    const u = notified.calls.find((c) => c.subject.startsWith("Undercut"))!;
+    expect(u.text).toContain("Cheapest other offer: Comp Traders Ltd\n  Seller ID: COMP");
+    expect(u.text).toContain("Seller Comp Traders Ltd (COMP) is at £9.00");
+    expect((await openListingAlerts()).find((a) => a.kind === "undercut")).toMatchObject({ sellerName: "Comp Traders Ltd" });
 
     // 3. The hijacker's gone once (a blip?); the shared listing's Buy Box goes to the competitor.
     next = { items: { [OWN]: [offer(ME, 20, { bb: true })], [WH]: [offer(ME, 10), offer("COMP", 9, { bb: true })] } };

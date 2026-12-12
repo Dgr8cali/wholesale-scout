@@ -44,6 +44,10 @@ Emails go out as **Hijacker / Buy Box** in Settings → Notifications: straight 
 
 The app never contacts sellers.
 
+## Seller names
+
+Sellers are shown by name, with their seller ID underneath. Names come from Keepa (1 token per new seller, looked up once and kept for 30 days; a seller Keepa can't name is tried again at most once a day) and show as "Seller name unknown" until found.
+
 ## Limits
 
 - Amazon's offers list holds at most 20 offers; a seller outside the cheapest 20 isn't seen.

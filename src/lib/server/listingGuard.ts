@@ -11,7 +11,8 @@ import { evaluateGuard, parseGuard, suppressedOf, type GuardAlert, type GuardOpe
 import { ALERT_TITLE, type GuardKind } from "../listingWatch/kinds";
 import { getSpApi, isSpTokenRejected, SpApiError, type SpApiClient } from "../spapi/client";
 import { db, must } from "./db";
-import { appUrl, escapeHtml } from "./email";
+import { appUrl } from "./email";
+import { buildAlertEmail } from "../alertEmail";
 import { activeAsins, titles, watchSettings } from "./listingWatch";
 import { notify, notifySystem } from "./notify";
 import { skuAsins } from "./profit";
@@ -54,15 +55,15 @@ const toSnap = (r: Row): GuardSnapshot => ({
   listingUpdatedAt: r.listing_updated_at, title: r.title, brand: r.brand, mainImage: r.main_image, bullets: r.bullets ?? [], category: r.category,
 });
 
-function guardEmail(asin: string, title: string | null, a: GuardAlert) {
-  const url = `${appUrl()}/ads/dashboard?asin=${asin}`;
-  const name = title ? `${title.slice(0, 50)}${title.length > 50 ? "…" : ""} (${asin})` : asin;
-  const html = [`<p>${escapeHtml(a.detail.split("\n")[0])}</p>`];
-  if (a.before != null || a.after != null) html.push(`<table cellpadding="4" style="border-collapse:collapse"><tr><th align="left">Before</th><td>${escapeHtml(a.before ?? "—")}</td></tr><tr><th align="left">After</th><td>${escapeHtml(a.after ?? "—")}</td></tr></table>`);
-  else if (a.detail.includes("\n")) html.push(`<p>${escapeHtml(a.detail.split("\n").slice(1).join(" "))}</p>`);
-  html.push(`<p><a href="${escapeHtml(url)}">Listing guard in Wholesale Scout</a></p>`);
-  const lead = a.notByMe ? "Changed, not by you: " : "";
-  return { subject: `${lead}${ALERT_TITLE[a.kind]}: ${name}`, text: `${a.detail}\n\n${url}`, html: html.join("") };
+export function guardEmail(asin: string, title: string | null, a: GuardAlert) {
+  const [first, ...rest] = a.detail.split("\n");
+  const changed = a.before != null || a.after != null;
+  return buildAlertEmail({
+    label: ALERT_TITLE[a.kind], subjectLead: a.notByMe ? "Changed, not by you: " : "", asin, title,
+    body: [first, ...(!changed && rest.length ? [rest.join(" ")] : [])],
+    beforeAfter: changed ? { before: a.before, after: a.after } : undefined,
+    link: { label: "Listing guard in Wholesale Scout", url: `${appUrl()}/ads/dashboard?asin=${asin}` },
+  });
 }
 
 /** Read one ASIN (listing + catalog), store it, raise and close alerts. */

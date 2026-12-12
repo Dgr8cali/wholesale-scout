@@ -1,6 +1,8 @@
 import { preferApi } from "../ads/source";
 import "server-only";
 import { ALERT_TITLE } from "../listingWatch/kinds";
+import { namedDetail } from "../alertEmail";
+import { cachedSellerNames } from "./sellerNames";
 import { brandsToChase, type BrandSummary } from "../brandMap";
 import { getKeepa } from "../keepa/client";
 import { withAdsDefaults } from "../pl/adsDefaults";
@@ -448,7 +450,8 @@ async function adsFacts(): Promise<TodayFacts["ads"]> {
   const titles = new Map((must(prods, "ads products") as { asin: string; title: string | null }[]).map((p) => [p.asin, p.title]));
   // Before the review tracker's migration there's no table: no alerts.
   const alerts = await d.from("review_alerts").select("id, asin, kind, detail, created_at").is("dismissed_at", null).then((r) => (r.error ? [] : (r.data ?? []) as { id: string; asin: string; kind: "rating_drop" | "low_rating"; detail: string; created_at: string }[]), () => []);
-  const listing = await d.from("listing_alerts").select("id, asin, kind, detail, created_at").is("resolved_at", null).is("dismissed_at", null).then((r) => (r.error ? [] : (r.data ?? []) as { id: string; asin: string; kind: string; detail: string; created_at: string }[]), () => []);
+  const listing = await d.from("listing_alerts").select("id, asin, kind, detail, created_at, seller_id").is("resolved_at", null).is("dismissed_at", null).then((r) => (r.error ? [] : (r.data ?? []) as { id: string; asin: string; kind: string; detail: string; created_at: string; seller_id: string | null }[]), () => []);
+  const sellerName = await cachedSellerNames(listing.map((a) => a.seller_id)).catch(() => new Map<string, string | null>());
   const byAsin = new Map<string, boolean>();
   for (const c of must(camps, "campaigns") as CampaignRow[]) {
     if (c.archived || !c.asin) continue;
@@ -462,7 +465,7 @@ async function adsFacts(): Promise<TodayFacts["ads"]> {
     proposals: (must(props, "proposals") as { asin: string | null; rule: string; created_at: string }[])
       .map((p) => ({ asin: p.asin, title: p.asin ? titles.get(p.asin) ?? null : null, rule: p.rule, createdAt: p.created_at })),
     reviewAlerts: alerts.map((a) => ({ id: a.id, asin: a.asin, title: titles.get(a.asin) ?? null, kind: a.kind, detail: a.detail, createdAt: a.created_at })),
-    listingAlerts: listing.map((a) => ({ id: a.id, asin: a.asin, title: titles.get(a.asin) ?? null, kind: a.kind, detail: a.detail, createdAt: a.created_at })),
+    listingAlerts: listing.map((a) => ({ id: a.id, asin: a.asin, title: titles.get(a.asin) ?? null, kind: a.kind, detail: namedDetail(a.detail, a.seller_id, a.seller_id ? sellerName.get(a.seller_id) : null), createdAt: a.created_at })),
   };
 }
 

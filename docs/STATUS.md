@@ -1,7 +1,7 @@
 # Wholesale Scout: status
 
 Read this first in a new session. Keep it current: every commit that changes a feature updates
-it (what's built, the backlog, the rough edges). Last updated: 22 Dec 2026 (Listing guard; Ads → Listings; wholesale Buy Box share alerts and match price).
+it (what's built, the backlog, the rough edges). Last updated: 23 Dec 2026 (alert emails: product names, Amazon links, seller names from Keepa).
 
 Wholesale Scout is a single-user Amazon UK seller's workbench: Next.js 16 (App Router, `proxy.ts`
 sign-in gate: passkeys, email links, extension tokens), self-hosted Supabase (Postgres, RLS on, service-role access from the server only),
@@ -676,6 +676,20 @@ adsApply `emailRun`, reviewTracker `emailAlerts` (marks `emailed_at` when sent o
 Resend), `ALERT_EMAIL_TO`; a test email from Settings → Notifications reached the Gmail inbox. The `SMTP_*` settings were removed from
 the server: Netcup blocks outbound mail ports (from the host, `mail.dgr8cali.co.uk` timed out on 465 and 587 on 20 Dec), and Resend
 sends over HTTPS. The SMTP path stays in the code and would be preferred again if `SMTP_HOST/USER/PASS` were set.
+
+## Alert emails: one layout (23 Dec 2026)
+
+Every alert email (Listing watch `alertEmail`, Listing guard `guardEmail`, Reviews `reviewEmail`, and future kinds through
+`src/lib/alertEmail.ts` `buildAlertEmail`) has the subject `<alert>: <title cut to ~40 chars at a word> (<ASIN>)` (ASIN alone without
+a title; "[WS]" added by the mailer), then the full title, ASIN, View on Amazon (`/dp/`) and See all offers (`/gp/offer-listing/`),
+the alert, the seller's details wherever a seller is named (name, seller ID, storefront, FBA/FBM, price; "Seller name unknown" when
+Keepa has none), any before/after or checklist, then the app link. The plain text carries the same. Review alerts are now one email per
+product (were one per run). **Seller names** (`src/lib/server/sellerNames.ts`, table `seller_names`, migration
+`20261223000100_seller_names.sql`): `sellerNames(ids)` reuses a name for 30 days, else one Keepa seller request for the rest (1 token
+each, 100 a request), never asking about a seller more than once a day (also when Keepa has no name; an older name is kept); names in
+`keepa_sellers` from sourcing count too. The hourly watch looks up every other seller in its batch in one request; pages and Today use
+`cachedSellerNames` only (no Keepa). Names show in the Listing watch panel (offers, seller history, alerts), Ads → Listings (Buy Box
+owner) and Today's listing alerts (`namedDetail`: "Seller Name (ID)"). Alert rules and thresholds unchanged.
 
 ## Listing guard and Ads → Listings (22 Dec 2026)
 

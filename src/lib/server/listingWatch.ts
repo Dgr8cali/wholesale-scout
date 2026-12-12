@@ -6,14 +6,16 @@ import "server-only";
  * (kind "hijacker": at most one email per product and alert type every 6 hours; the app lists all).
  * Active: FBA stock now, or ad impressions or spend in the last 30 days.
  */
-import { ALERT_TITLE, buyBoxShare, DEFAULT_SHARE_DROP_PTS, DEFAULT_SHARE_MIN_PCT, DEFAULT_UNDERCUT_PCT, evaluate, parseOffers, storefront, type AlertKind, type NewAlert, type Offer, type OpenAlert, type ProductType, type RawPayload, type Shares, type Snapshot } from "../listingWatch/watch";
+import { ALERT_TITLE, buyBoxShare, DEFAULT_SHARE_DROP_PTS, DEFAULT_SHARE_MIN_PCT, DEFAULT_UNDERCUT_PCT, evaluate, parseOffers, type AlertKind, type NewAlert, type Offer, type OpenAlert, type ProductType, type RawPayload, type Shares, type Snapshot } from "../listingWatch/watch";
 import { FOLLOW_UP_KINDS } from "../listingWatch/kinds";
 import { feeCost, saleValue } from "../profit/calc";
 import { ukDate } from "../adsapi/reports";
 import { landedCosts, profitSettings, skuAsins } from "./profit";
 import { getSpApi, isSpTokenRejected, SpApiError, type SpApiClient } from "../spapi/client";
 import { db, must, selectAll } from "./db";
-import { appUrl, escapeHtml } from "./email";
+import { appUrl } from "./email";
+import { buildAlertEmail, namedDetail, type SellerInfo } from "../alertEmail";
+import { cachedSellerNames, sellerNames } from "./sellerNames";
 import { notify, notifySystem } from "./notify";
 
 export const RUN_EVERY_MIN = 60;
@@ -125,7 +127,6 @@ export const titles = async (asins: string[]) => {
   }
   return out;
 };
-const nameOf = (asin: string, title: string | null | undefined) => (title ? `${title.slice(0, 50)}${title.length > 50 ? "…" : ""} (${asin})` : asin);
 
 type SnapRow = { asin: string; checked_at: string; offers: Offer[]; offer_count: number; buy_box_seller_id: string | null; buy_box_price: number | null; no_buy_box: boolean; my_price: number | null; lowest_other_price: number | null };
 const toSnap = (r: SnapRow): Snapshot => ({
@@ -151,15 +152,21 @@ export const HIJACK_CHECKLIST = [
   "Keep the evidence: screenshots of the offer and storefront, the order, photos of what arrives.",
 ];
 
-function alertEmail(asin: string, title: string | null, a: NewAlert) {
-  const url = `${appUrl()}/ads/dashboard?asin=${asin}`;
-  const lines = [a.detail];
-  if (a.kind === "hijacker" && a.sellerId) lines.push("", "What to do:", ...HIJACK_CHECKLIST.map((c) => `- ${c}`), "", "The app doesn't contact sellers.");
-  const html = [`<p>${escapeHtml(a.detail)}</p>`];
-  if (a.sellerId && ["hijacker", "buybox_lost", "undercut"].includes(a.kind)) html.push(`<p><a href="${escapeHtml(storefront(a.sellerId))}">Seller's storefront</a></p>`);
-  if (a.kind === "hijacker") html.push(`<p><b>What to do:</b></p><ul>${HIJACK_CHECKLIST.map((c) => `<li>${escapeHtml(c)}</li>`).join("")}</ul><p>The app doesn't contact sellers.</p>`);
-  html.push(`<p><a href="${escapeHtml(url)}">Listing watch in Wholesale Scout</a></p>`);
-  return { subject: `${ALERT_TITLE[a.kind]}: ${nameOf(asin, title)}`, text: `${lines.join("\n")}\n\n${url}`, html: html.join("") };
+const SELLER_ROLE: Partial<Record<AlertKind, string>> = {
+  hijacker: "Seller on your listing", hijacker_gone: "Seller who left", buybox_lost: "Buy Box winner", undercut: "Cheapest other offer",
+  share_low: "Buy Box winner now", share_drop: "Buy Box winner now",
+};
+
+/** One alert's email: the product and its Amazon links, the alert, the seller's details, the app link. */
+export function alertEmail(asin: string, title: string | null, a: NewAlert, sellerName: string | null = null) {
+  const seller: SellerInfo | null = a.sellerId && SELLER_ROLE[a.kind] ? { sellerId: a.sellerId, name: sellerName, fba: a.fba, price: a.price, role: SELLER_ROLE[a.kind] } : null;
+  return buildAlertEmail({
+    label: ALERT_TITLE[a.kind], asin, title,
+    body: [namedDetail(a.detail, a.sellerId, sellerName)],
+    sellers: seller ? [seller] : [],
+    list: a.kind === "hijacker" && a.sellerId ? { heading: "What to do:", items: HIJACK_CHECKLIST, after: "The app doesn't contact sellers." } : undefined,
+    link: { label: "Listing watch in Wholesale Scout", url: `${appUrl()}/ads/dashboard?asin=${asin}` },
+  });
 }
 
 /** Store one check of one ASIN and act on it: sellers, alerts, emails. */
@@ -192,8 +199,9 @@ export async function recordCheck(asin: string, snap: Snapshot, s: WatchSettings
   for (const id of ev.left) must(await d.from("listing_sellers").update({ present: false, gone_at: iso(now) }).eq("asin", asin).eq("seller_id", id).eq("present", true), "seller");
   if (ev.resolve.length) must(await d.from("listing_alerts").update({ resolved_at: iso(now) }).in("id", ev.resolve), "alerts");
 
+  const named = ev.alerts.some((a) => a.sellerId && SELLER_ROLE[a.kind]) ? await sellerNames(ev.alerts.map((a) => (SELLER_ROLE[a.kind] ? a.sellerId : null)), { now }) : new Map<string, string | null>();
   for (const a of ev.alerts) {
-    const r = await notify("hijacker", alertEmail(asin, title, a), { dedupeKey: `listing:${asin}:${a.kind}`, dedupeHours: EMAIL_EVERY_HOURS, now });
+    const r = await notify("hijacker", alertEmail(asin, title, a, a.sellerId ? named.get(a.sellerId) ?? null : null), { dedupeKey: `listing:${asin}:${a.kind}`, dedupeHours: EMAIL_EVERY_HOURS, now });
     must(await d.from("listing_alerts").insert({
       asin, kind: a.kind, seller_id: a.sellerId, price: a.price, fba: a.fba, detail: a.detail, created_at: iso(now),
       // Follow-ups are closed as they're raised; the conditions stay open until they end.
@@ -251,11 +259,11 @@ export async function advanceListingWatch(opts: { now?: Date; sp?: SpApiClient |
 
   const settings = await watchSettings(batch);
   const names = await titles(batch);
+  const snaps = [...res.payloads].map(([asin, payload]) => parseOffers(asin, payload as RawPayload, mine, iso(now)));
+  // Every other seller in this batch in one Keepa request (cached 30 days, at most once a day each): names for the panel and emails.
+  await sellerNames(snaps.flatMap((x) => x.offers.filter((o) => !o.me).map((o) => o.sellerId)), { now });
   let alerts = 0;
-  for (const [asin, payload] of res.payloads) {
-    const snap = parseOffers(asin, payload as RawPayload, mine, iso(now));
-    alerts += (await recordCheck(asin, snap, settings.get(asin)!, names.get(asin) ?? null, now)).length;
-  }
+  for (const snap of snaps) alerts += (await recordCheck(snap.asin, snap, settings.get(snap.asin)!, names.get(snap.asin) ?? null, now)).length;
   // Throttled entries go to the back of this run's queue (dropped if the hour runs out); failed ones wait for the next run.
   const stillInHour = !!runStarted && now.getTime() - Date.parse(runStarted) < (RUN_EVERY_MIN - 5) * 60_000;
   const rest = [...pending.slice(BATCH), ...(stillInHour || opts.force ? res.throttled : [])];
@@ -269,11 +277,12 @@ export async function advanceListingWatch(opts: { now?: Date; sp?: SpApiClient |
 
 /* ---------- reading it back ---------- */
 
-export interface ListingAlert { id: string; asin: string; title: string | null; kind: AlertKind; sellerId: string | null; price: number | null; fba: boolean | null; detail: string; createdAt: string; resolvedAt: string | null; dismissedAt: string | null; emailed: boolean }
+export interface ListingAlert { id: string; asin: string; title: string | null; kind: AlertKind; sellerId: string | null; sellerName: string | null; price: number | null; fba: boolean | null; detail: string; createdAt: string; resolvedAt: string | null; dismissedAt: string | null; emailed: boolean }
 type AlertRow = { id: string; asin: string; kind: AlertKind; seller_id: string | null; price: number | null; fba: boolean | null; detail: string; created_at: string; resolved_at: string | null; dismissed_at: string | null; emailed: boolean };
-const toAlert = (r: AlertRow, title: string | null): ListingAlert => ({
-  id: r.id, asin: r.asin, title, kind: r.kind, sellerId: r.seller_id, price: r.price == null ? null : Number(r.price), fba: r.fba,
-  detail: r.detail, createdAt: r.created_at, resolvedAt: r.resolved_at, dismissedAt: r.dismissed_at, emailed: !!r.emailed,
+const toAlert = (r: AlertRow, title: string | null, sellers: Map<string, string | null>): ListingAlert => ({
+  id: r.id, asin: r.asin, title, kind: r.kind, sellerId: r.seller_id, sellerName: r.seller_id ? sellers.get(r.seller_id) ?? null : null,
+  price: r.price == null ? null : Number(r.price), fba: r.fba,
+  detail: namedDetail(r.detail, r.seller_id, r.seller_id ? sellers.get(r.seller_id) : null), createdAt: r.created_at, resolvedAt: r.resolved_at, dismissedAt: r.dismissed_at, emailed: !!r.emailed,
 });
 
 /** Open alerts, not dismissed: Today's next steps. */
@@ -281,8 +290,8 @@ export async function openListingAlerts(): Promise<ListingAlert[]> {
   const r = await db().from("listing_alerts").select("*").is("resolved_at", null).is("dismissed_at", null).order("created_at", { ascending: false });
   if (r.error) return []; // before the migration
   const rows = r.data as AlertRow[];
-  const t = await titles([...new Set(rows.map((x) => x.asin))]);
-  return rows.map((x) => toAlert(x, t.get(x.asin) ?? null));
+  const [t, sellers] = await Promise.all([titles([...new Set(rows.map((x) => x.asin))]), cachedSellerNames(rows.map((x) => x.seller_id))]);
+  return rows.map((x) => toAlert(x, t.get(x.asin) ?? null, sellers));
 }
 
 export async function dismissListingAlert(id: string) {
@@ -296,6 +305,8 @@ export interface ListingWatch {
   /** Wholesale: the price to match the Buy Box and the profit a unit there (read-only: nothing is repriced). */
   economics: MatchEconomics | null;
   sellers: SellerHistory[]; alerts: ListingAlert[];
+  /** Seller names known for the sellers shown (from Keepa, cached); null: "Seller name unknown". */
+  sellerNames: Record<string, string | null>;
   run: { lastFinishedAt: string | null; lastError: string | null; configured: boolean; reason?: string };
   checklist: string[]; brandRegistryUrl: string;
 }
@@ -316,13 +327,17 @@ export async function listingWatch(asin: string, now = new Date()): Promise<List
     latest = !last.error && last.data?.[0] ? toSnap(last.data[0] as SnapRow) : null;
   }
   const sp = getSpApi();
+  const sellerRows = (sellers.error ? [] : sellers.data) as { seller_id: string; first_seen: string; last_seen: string; present: boolean; gone_at: string | null; fba: boolean | null; price: number | null }[];
+  const alertRows = (alerts.error ? [] : alerts.data) as AlertRow[];
+  const known = await cachedSellerNames([...(latest?.offers ?? []).filter((o) => !o.me).map((o) => o.sellerId), ...sellerRows.map((r) => r.seller_id), ...alertRows.map((r) => r.seller_id)]);
   return {
     asin, settings: settings.get(asin)!, active: active.includes(asin), latest, share7: buyBoxShare(snapRows.map(toSnap)),
     share24: buyBoxShare(snapRows.filter((r) => now.getTime() - Date.parse(r.checked_at) < DAY).map(toSnap)),
     economics: latest ? (await matchEconomics([latest], now)).get(asin) ?? null : null,
-    sellers: ((sellers.error ? [] : sellers.data) as { seller_id: string; first_seen: string; last_seen: string; present: boolean; gone_at: string | null; fba: boolean | null; price: number | null }[])
+    sellers: sellerRows
       .map((r) => ({ sellerId: r.seller_id, firstSeen: r.first_seen, lastSeen: r.last_seen, present: r.present, goneAt: r.gone_at, fba: r.fba, price: r.price == null ? null : Number(r.price) })),
-    alerts: ((alerts.error ? [] : alerts.data) as AlertRow[]).map((r) => toAlert(r, names.get(asin) ?? null)),
+    alerts: alertRows.map((r) => toAlert(r, names.get(asin) ?? null, known)),
+    sellerNames: Object.fromEntries(known),
     run: {
       lastFinishedAt: s?.last_finished_at ?? null, lastError: s?.last_error ?? null, configured: !!sp?.config.sellerId,
       reason: !sp ? "SP-API isn't set up" : !sp.config.sellerId ? "SPAPI_SELLER_ID isn't set" : !s ? "the migration isn't applied" : undefined,
@@ -401,7 +416,7 @@ export async function matchEconomics(snaps: Snapshot[], now = new Date()): Promi
 
 export interface ListingRow {
   asin: string; title: string | null; type: ProductType; myPrice: number | null; lowestPrice: number | null;
-  buyBox: { owner: "me" | "other" | "none" | null; sellerId: string | null; price: number | null };
+  buyBox: { owner: "me" | "other" | "none" | null; sellerId: string | null; sellerName: string | null; price: number | null };
   share24: { share: number | null; checks: number }; share7: { share: number | null; checks: number };
   offers: number | null; fbaStock: number; lastCheck: string | null; lastGuardCheck: string | null;
   openAlerts: number; alertKinds: AlertKind[]; needsAttention: boolean; reasons: string[];
@@ -430,6 +445,7 @@ export async function listingsOverview(now = new Date()): Promise<{ rows: Listin
   }
   const econ = await matchEconomics([...latest.values()].filter((x) => settings.get(x.asin)?.type === "wholesale"), now);
   const open = (alerts.error ? [] : alerts.data ?? []) as { asin: string; kind: AlertKind }[];
+  const bbNames = await cachedSellerNames([...latest.values()].map((l) => l.offers.find((o) => o.buyBox && !o.me)?.sellerId));
   const guardAt = new Map<string, string>();
   for (const g of ((guard.error ? [] : guard.data ?? []) as { asin: string; checked_at: string }[])) if (!guardAt.has(g.asin) || g.checked_at > guardAt.get(g.asin)!) guardAt.set(g.asin, g.checked_at);
   const rows = asins.map((asin): ListingRow => {
@@ -449,7 +465,7 @@ export async function listingsOverview(now = new Date()): Promise<{ rows: Listin
     ];
     return {
       asin, title: names.get(asin) ?? null, type: s.type, myPrice: l?.myPrice ?? null, lowestPrice: l?.lowestOtherPrice ?? null,
-      buyBox: { owner: !l ? null : l.noBuyBox || !w ? "none" : w.me ? "me" : "other", sellerId: w && !w.me ? w.sellerId : null, price: l?.buyBoxPrice ?? null },
+      buyBox: { owner: !l ? null : l.noBuyBox || !w ? "none" : w.me ? "me" : "other", sellerId: w && !w.me ? w.sellerId : null, sellerName: w && !w.me ? bbNames.get(w.sellerId) ?? null : null, price: l?.buyBoxPrice ?? null },
       share24, share7, offers: l?.offerCount ?? null,
       fbaStock: inv.filter((i) => i.asin === asin).reduce((t, i) => t + (Number(i.fulfillable) || 0), 0),
       lastCheck: l?.checkedAt ?? null, lastGuardCheck: guardAt.get(asin) ?? null,

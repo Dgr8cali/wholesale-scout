@@ -142,7 +142,9 @@ describe("alerts", () => {
     p.ratingNow = 4.5; p.reviewsNow = 30;
     await advanceReviewTracker({ now: NOW, keepa: keepa([p]).client });
     expect(mail.sent).toHaveLength(1);
-    expect(mail.sent[0].text).toMatch(/Pill organiser \(B0TEST0001\): Star rating fell from 4.7 to 4.5/);
+    expect(mail.sent[0].subject).toMatch(/Star rating down: Pill organiser \(B0TEST0001\)/);
+    expect(mail.sent[0].text).toContain("Product: Pill organiser\nASIN: B0TEST0001\nView on Amazon: https://www.amazon.co.uk/dp/B0TEST0001\nSee all offers: https://www.amazon.co.uk/gp/offer-listing/B0TEST0001");
+    expect(mail.sent[0].text).toMatch(/Star rating down: Star rating fell from 4.7 to 4.5/);
     expect(db.tables.review_alerts[0].emailed_at).toBeTruthy();
     await advanceReviewTracker({ now: NOW, keepa: keepa([p]).client, force: true });
     expect(mail.sent).toHaveLength(1);

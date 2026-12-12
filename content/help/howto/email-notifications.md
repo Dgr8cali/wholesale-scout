@@ -23,6 +23,8 @@ Each kind has its own switch in **Settings → Notifications**. All are on until
 
 ## Daily digest
 
+Every alert email has the product's short name and ASIN in the subject, and starts with the full title, the ASIN, **View on Amazon** and **See all offers**. Where a seller is involved it shows their name (from Keepa; "Seller name unknown" when Keepa has none), seller ID, storefront link, FBA or FBM, and price. It ends with the link to the product in the app.
+
 Switch on **Daily digest** to get one email at 18:00 UK time with everything from the day, instead of one email each. Switching it off sends anything waiting straight away. With the digest on, each kind has a **Send straight away, not in the digest** switch; it's on for Hijacker / Buy Box and Listing alerts until you change it.
 
 ## Send test email

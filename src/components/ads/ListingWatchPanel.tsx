@@ -1,7 +1,7 @@
 "use client";
 
 import { ChevronRightIcon, ExternalLinkIcon, RefreshCwIcon, XIcon } from "lucide-react";
-import { useCallback, useEffect, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useState } from "react";
 import { toast } from "sonner";
 import { ErrorState } from "@/components/States";
 import { Button } from "@/components/ui/button";
@@ -35,8 +35,17 @@ export function MatchLine({ e }: { e: NonNullable<ListingWatch["economics"]> }) 
 }
 const TONE: Record<string, Tone> = { hijacker: "bad", buybox_lost: "bad", undercut: "warn", no_buy_box: "warn", hijacker_gone: "good", buybox_regained: "good" };
 
+/** Seller names for the panel (Keepa, cached on the server); unknown ones show "Seller name unknown". */
+const SellerNames = createContext<Record<string, string | null>>({});
+
 function Seller({ id }: { id: string }) {
-  return <a className="link num inline-flex items-center gap-1" href={storefront(id)} target="_blank" rel="noreferrer">{id}<ExternalLinkIcon className="size-3" aria-hidden /><span className="sr-only">(storefront, opens in a new tab)</span></a>;
+  const name = useContext(SellerNames)[id] ?? null;
+  return (
+    <span className="inline-flex flex-col">
+      <a className="link inline-flex items-center gap-1" href={storefront(id)} target="_blank" rel="noreferrer">{name ?? "Seller name unknown"}<ExternalLinkIcon className="size-3" aria-hidden /><span className="sr-only">(storefront, opens in a new tab)</span></a>
+      <span className="num text-xs text-muted-foreground">{id}</span>
+    </span>
+  );
 }
 
 const OFFER_COLS: DataColumn<Offer>[] = [
@@ -159,6 +168,7 @@ export function ListingWatchPanel({ asin, withSettings = false }: { asin: string
   const shown = all ? w?.alerts ?? [] : (w?.alerts ?? []).slice(0, 8);
 
   return (
+    <SellerNames.Provider value={w?.sellerNames ?? {}}>
     <div>
       <TextButton aria-expanded={open} className="text-meta font-medium" onClick={() => setOpen((v) => !v)}>
         <ChevronRightIcon className={cn("size-3.5 transition-transform", open && "rotate-90")} /> Listing watch
@@ -213,5 +223,6 @@ export function ListingWatchPanel({ asin, withSettings = false }: { asin: string
         </div>
       )}
     </div>
+    </SellerNames.Provider>
   );
 }
