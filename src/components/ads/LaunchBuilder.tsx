@@ -10,6 +10,7 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import type { LaunchCampaign, PlanStep } from "@/lib/ads/launch";
 import { api } from "@/lib/ui/client";
+import { LaunchInAmazonButton } from "./LaunchInAmazon";
 
 /**
  * The Ads launch builder: a product's four launch campaigns as one bulk Create sheet, with the 60-day
@@ -28,7 +29,7 @@ const toForm = (d: Defaults): Form => ({
   dailyBudget: String(d.dailyBudget), targetAcos: String(Math.round(d.targetAcos * 100)), steadyTargetAcos: d.steadyTargetAcos != null ? String(Math.round(d.steadyTargetAcos * 100)) : "",
   startingBid: d.startingBid.toFixed(2), startDate: d.startDate, negatives: (d.negatives ?? []).join("\n"),
 });
-const toInput = (f: Form) => ({
+export const toInput = (f: Form) => ({
   asin: f.asin.trim().toUpperCase(), sku: f.sku.trim(), price: Number(f.price), headTerms: f.headTerms.split(/\n|,/), competitorAsins: f.competitorAsins.split(/[\s,]+/),
   dailyBudget: Number(f.dailyBudget), targetAcos: Number(f.targetAcos) / 100, steadyTargetAcos: f.steadyTargetAcos ? Number(f.steadyTargetAcos) / 100 : null,
   startingBid: Number(f.startingBid), startDate: f.startDate, negatives: f.negatives.split(/\n|,/),
@@ -66,6 +67,8 @@ export function useLaunchBuilder(candidateId: string, urlAsin: string | null) {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [made, setMade] = useState<{ id: string; label: string } | null>(null);
+  /** Bumped after a launch through the API, so the Launches list reloads. */
+  const [launched, setLaunched] = useState(0);
 
   const loadDefaults = useCallback((q: string) => api<Picker>(`/api/ads/launch${q}`).then((r) => { setPick(r); setForm(toForm(r.defaults)); setPreview(null); setMade(null); }).catch((e: Error) => setError(e.message)), []);
   useEffect(() => {
@@ -96,7 +99,8 @@ export function useLaunchBuilder(candidateId: string, urlAsin: string | null) {
       setBusy(false);
     }
   };
-  return { pick, form, setForm, preview, error, busy, made, create };
+  const onLaunched = useCallback(() => setLaunched((n) => n + 1), []);
+  return { pick, form, setForm, preview, error, busy, made, create, launched, onLaunched };
 }
 export type LaunchBuilderState = ReturnType<typeof useLaunchBuilder>;
 
@@ -145,17 +149,18 @@ export function LaunchPlan({ b }: { b: LaunchBuilderState }) {
   );
 }
 
-/** Create the bulk sheet (saved under Bulk exports; the product goes into its launch phase) and download it. */
+/** Create the bulk sheet (saved under Bulk exports; the product goes into its launch phase) and download it, or launch the same campaigns through the API. */
 export function LaunchExport({ b }: { b: LaunchBuilderState }) {
   if (!b.preview) return null;
   return (
     <div className="space-y-2">
       <div className="flex flex-wrap items-center gap-3">
         <Button onClick={b.create} loading={b.busy}><RocketIcon /> Create launch sheet ({b.preview.rows} rows)</Button>
+        <LaunchInAmazonButton input={b.form ? toInput(b.form) : null} onLaunched={b.onLaunched} />
         {b.made && <Button variant="secondary" asChild><a href={`/api/ads/exports/${b.made.id}`}><DownloadIcon /> Download {b.made.label}</a></Button>}
         {b.made && <Link href="/ads/proposals?tab=exports" className="link text-sm">All bulk exports →</Link>}
       </div>
-      <p className="text-xs text-muted-foreground">Creating it saves the sheet under Bulk exports and puts the product in its launch phase.</p>
+      <p className="text-xs text-muted-foreground">Creating the sheet saves it under Bulk exports and puts the product in its launch phase (the fallback: upload it in Amazon Ads). Launch in Amazon creates the same campaigns through the Ads API, paused by default, after a preview.</p>
     </div>
   );
 }

@@ -7,7 +7,7 @@
  */
 import { ADS_HOST, AdsApiError, type AdsEnv } from "./client";
 
-export type SpEntity = "keywords" | "targets" | "campaigns" | "adGroups" | "negativeKeywords" | "campaignNegativeKeywords" | "negativeTargets" | "campaignNegativeTargets";
+export type SpEntity = "keywords" | "targets" | "campaigns" | "adGroups" | "productAds" | "negativeKeywords" | "campaignNegativeKeywords" | "negativeTargets" | "campaignNegativeTargets";
 
 /**
  * Each entity's path, media type (content and accept), body key, ID field on the entity, the ID
@@ -21,6 +21,7 @@ export const SP: Record<SpEntity, { path: string; media: string; key: string; id
   targets: { path: "/sp/targets", media: "application/vnd.spTargetingClause.v3+json", key: "targetingClauses", id: "targetId", successId: "targetId", filter: "targetIdFilter" },
   campaigns: { path: "/sp/campaigns", media: "application/vnd.spCampaign.v3+json", key: "campaigns", id: "campaignId", successId: "campaignId", filter: "campaignIdFilter" },
   adGroups: { path: "/sp/adGroups", media: "application/vnd.spAdGroup.v3+json", key: "adGroups", id: "adGroupId", successId: "adGroupId", filter: "adGroupIdFilter" },
+  productAds: { path: "/sp/productAds", media: "application/vnd.spProductAd.v3+json", key: "productAds", id: "adId", successId: "adId", filter: "adIdFilter" },
   negativeKeywords: { path: "/sp/negativeKeywords", media: "application/vnd.spNegativeKeyword.v3+json", key: "negativeKeywords", id: "keywordId", successId: "negativeKeywordId", filter: "negativeKeywordIdFilter" },
   campaignNegativeKeywords: { path: "/sp/campaignNegativeKeywords", media: "application/vnd.spCampaignNegativeKeyword.v3+json", key: "campaignNegativeKeywords", id: "keywordId", successId: "campaignNegativeKeywordId", filter: "campaignNegativeKeywordIdFilter" },
   negativeTargets: { path: "/sp/negativeTargets", media: "application/vnd.spNegativeTargetingClause.v3+json", key: "negativeTargetingClauses", id: "targetId", successId: "targetId", filter: "negativeTargetIdFilter" },
@@ -179,6 +180,24 @@ export async function spList(ctx: SpContext, entity: SpEntity, ids: string[]): P
       nextToken = (j.nextToken as string | undefined) || undefined;
       if (!nextToken) break;
     }
+  }
+  return out;
+}
+
+/**
+ * Entities matching a list filter of Amazon's own (nameFilter, campaignIdFilter, adGroupIdFilter…), every page:
+ * the launcher's look-ups (a campaign by its exact name, an ad group's keywords). Read-only.
+ */
+export async function spQuery(ctx: SpContext, entity: SpEntity, filter: Record<string, unknown>): Promise<Record<string, unknown>[]> {
+  const s = SP[entity];
+  const out: Record<string, unknown>[] = [];
+  let nextToken: string | undefined;
+  for (let page = 0; page < 20; page++) {
+    const r = await call(ctx, "POST", `${s.path}/list`, s.media, { ...filter, maxResults: CHUNK, ...(nextToken ? { nextToken } : {}) });
+    const j = (r.json ?? {}) as Record<string, unknown>;
+    out.push(...((j[s.key] ?? []) as Record<string, unknown>[]));
+    nextToken = (j.nextToken as string | undefined) || undefined;
+    if (!nextToken) break;
   }
   return out;
 }

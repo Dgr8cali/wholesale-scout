@@ -454,6 +454,7 @@ export async function undoChange(id: string, opts: Opts = {}): Promise<{ status:
   const row = must(await d.from("ads_change_log").select("*").eq("id", id).maybeSingle(), "change") as ChangeLogRow | null;
   if (!row) throw new Error("No such change");
   if (row.rule === "dayparting_restore") return { status: "blocked", message: "A dayparting restore puts the base bid back and can't be undone: change the bid in Amazon Ads, or let dayparting's next window run", row: null };
+  if (row.source === "launch") return { status: "blocked", message: "Part of a launch: archive the launch from Ads → Launch → Launches instead", row: null };
   if (!(await applySettings()).enabled) return { status: "blocked", message: "Applying is switched off (Rules → Ad settings → Apply): turn it on to undo", row: null };
   // A direct edit is undone through the edit path (ad groups, strategies, dayparting's base); a negative it added is deleted as usual.
   if (row.source === "manual" && row.field !== "create") return (await import("./adsEdit")).undoManual(row, opts);

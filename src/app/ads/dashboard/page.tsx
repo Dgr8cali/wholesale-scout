@@ -191,7 +191,7 @@ function Dashboard({ d, load }: { d: Dash; load: () => void }) {
           <KeywordBankPanel asin={a.asin} />
           <CampaignTable rows={d.campaigns.filter((c) => c.asin === a.asin)} onSaved={load} />
           <KeywordTable rows={d.keywords.filter((k) => k.asin === a.asin)} onSaved={load} />
-          <RecentEdits asin={a.asin} refresh={d} />
+          <RecentEdits asin={a.asin} refresh={d} onChanged={load} />
           <p className="text-sm"><Link className="link font-medium" href={`/ads/search-terms?tab=all&asin=${a.asin}`}>Search terms (<span className="num">{d.terms.filter((t) => t.asin === a.asin).length}</span>) →</Link> <span className="text-muted-foreground">with their status, the n-grams and the keyword bank</span></p>
         </ProductSection>
       ))}

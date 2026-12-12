@@ -18,7 +18,7 @@ interface LogRow {
   api_status: "applied" | "error"; api_error: string | null; source: string; undo_of: string | null; undone_by: string | null;
 }
 
-const ENTITY: Record<string, string> = { keywords: "Keyword", targets: "Target", campaigns: "Campaign", negativeKeywords: "Negative keyword", campaignNegativeKeywords: "Campaign negative", negativeTargets: "Negative ASIN", campaignNegativeTargets: "Campaign negative ASIN" };
+const ENTITY: Record<string, string> = { keywords: "Keyword", targets: "Target", campaigns: "Campaign", adGroups: "Ad group", productAds: "Product ad", negativeKeywords: "Negative keyword", campaignNegativeKeywords: "Campaign negative", negativeTargets: "Negative ASIN", campaignNegativeTargets: "Campaign negative ASIN" };
 const fieldName = (f: string) => (f.startsWith("placement:") ? `${f.slice(20).replace(/_/g, " ").toLowerCase()} placement` : f);
 function value(field: string, v: string | null): string {
   if (v == null) return "—";
@@ -66,7 +66,7 @@ export function ChangeLogTab() {
       cell: (r) => (
         <div className="min-w-0">
           <div className="font-medium">{r.undo_of ? "Undo: " : ""}{ENTITY[r.entity_type] ?? r.entity_type} {r.field === "create" ? "created" : fieldName(r.field)}</div>
-          <div className="text-meta text-muted-foreground">{r.product_asin && <span className="num">{r.product_asin}</span>} · {r.rule.replace(/_/g, " ")}{r.source === "auto" && " · auto"}{r.entity_id && <> · <span className="num">{r.entity_id}</span></>}</div>
+          <div className="text-meta text-muted-foreground">{r.product_asin && <span className="num">{r.product_asin}</span>} · {r.rule.replace(/_/g, " ")}{r.source === "auto" && " · auto"}{r.source === "launch" && " · launch"}{r.entity_id && <> · <span className="num">{r.entity_id}</span></>}</div>
         </div>
       ),
     },
@@ -79,7 +79,7 @@ export function ChangeLogTab() {
     },
     {
       id: "act", header: <span className="sr-only">Undo</span>, mobile: 3, className: "text-right whitespace-nowrap",
-      cell: (r) => r.api_status !== "applied" || r.undone_by || r.undo_of ? null : confirm === r.id ? (
+      cell: (r) => r.api_status !== "applied" || r.undone_by || r.undo_of || r.source === "launch" ? null : confirm === r.id ? (
         <span className="inline-flex gap-1">
           <Button size="sm" variant="destructive" loading={busy === r.id} disabled={!!busy && busy !== r.id} onClick={() => undo(r.id)}>Send old value back</Button>
           <Button size="sm" variant="ghost" disabled={!!busy} onClick={() => setConfirm(null)}>Cancel</Button>

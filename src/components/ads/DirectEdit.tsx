@@ -448,7 +448,8 @@ export function KeywordTextEditButton({ asin, text, onDone }: { asin: string; te
 interface RecentEdit { id: string; applied_at: string; what: string; api_status: string; api_error: string | null; undo_of: string | null; undone_by: string | null; field: string; new_value: string | null }
 
 /** The product page's Recent edits, with Undo. */
-export function RecentEdits({ asin, refresh }: { asin: string; refresh?: unknown }) {
+/** `onChanged`: the page reloads its data after an undo, so its tables show Amazon's state again. */
+export function RecentEdits({ asin, refresh, onChanged }: { asin: string; refresh?: unknown; onChanged?: () => void }) {
   const [rows, setRows] = useState<RecentEdit[] | null>(null);
   const [msg, setMsg] = useState<string | null>(null);
   const load = useCallback(() => api<{ edits: RecentEdit[] }>(`/api/ads/edit?asin=${asin}`).then((r) => setRows(r.edits), () => setRows([])), [asin]);
@@ -459,6 +460,7 @@ export function RecentEdits({ asin, refresh }: { asin: string; refresh?: unknown
     try {
       const r = await api<{ status: string; message: string | null }>(`/api/ads/change-log/${id}/undo`, { method: "POST" });
       setMsg(r.status === "applied" ? "Undone." : r.message ?? r.status);
+      if (r.status === "applied") onChanged?.();
     } catch (e) { setMsg((e as Error).message); }
     load();
   };

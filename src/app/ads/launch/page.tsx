@@ -4,6 +4,8 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense } from "react";
 import { asinOf } from "@/components/ads/ProductPicker";
 import { LaunchExport, LaunchForm, LaunchPlan, useLaunchBuilder } from "@/components/ads/LaunchBuilder";
+import { Launches } from "@/components/ads/LaunchInAmazon";
+import { SectionTitle } from "@/components/ui/info-tip";
 import { ErrorState } from "@/components/States";
 import { PageHeader } from "@/components/ui/page-header";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
@@ -36,9 +38,10 @@ function AdsLaunch() {
       <PageHeader
         title="Launch"
         crumbs={[{ label: "Ads", href: "/ads/dashboard" }, { label: "Launch" }]}
-        subtitle="Four launch campaigns for a new product, as one bulk sheet to upload in Amazon Ads."
+        subtitle="Four launch campaigns for a new product: launched in Amazon through the Ads API, or as one bulk sheet to upload."
         info={<>
           <p><b>Auto</b> (close match and substitutes on, loose match and complements off), <b>Broad</b> research on the head terms (bid × 0.8), <b>Exact</b> on the head terms (bid × 1.0) and <b>product targeting</b> on competitors (bid × 0.9). Budget split 30 / 20 / 40 / 10; top-of-search adjustment 0% to start.</p>
+          <p><b>Launch in Amazon</b> creates the same campaigns through the Ads API after a preview (every bid against the product&apos;s floor and ceiling, the budget against its cap), paused by default: check them in Amazon, then Enable launch. The 60-day plan starts when it&apos;s enabled. A launch that stops partway can be retried without duplicates, or archived.</p>
           <p>Creating the sheet saves it under Bulk exports, puts the product in its launch phase (weeks 1–2: the rules propose harvests and negatives only) and shows the 60-day plan on the dashboard. A private-label candidate&apos;s Launch tab has the same builder, after its checklist and stock check.</p>
         </>}
       />
@@ -60,6 +63,10 @@ function AdsLaunch() {
           <LaunchExport b={b} />
         </section>
       </div>
+      <section className="space-y-3">
+        <SectionTitle title="Launches">Each launch made through the Ads API, with its items. Enable launch switches a paused one on (and starts its 60-day plan); Archive is permanent at Amazon.</SectionTitle>
+        <Launches refresh={b.launched} />
+      </section>
     </div>
   );
 }

@@ -1,7 +1,7 @@
 # Wholesale Scout: status
 
 Read this first in a new session. Keep it current: every commit that changes a feature updates
-it (what's built, the backlog, the rough edges). Last updated: 26 Dec 2026 (direct edits from WS: bids, states, budgets, placements, strategy, ad groups and negatives through the Ads API, previewed, with the Apply now limits, a manual change log, undo and Recent edits).
+it (what's built, the backlog, the rough edges). Last updated: 27 Dec 2026 (launch in Amazon: the launch sheet's campaigns created through the SP v3 API after a preview, paused by default, idempotent retry, archive, Enable launch starting the 60-day plan; Recent edits' undo refreshes the dashboard).
 
 Wholesale Scout is a single-user Amazon UK seller's workbench: Next.js 16 (App Router, `proxy.ts`
 sign-in gate: passkeys, email links, extension tokens), self-hosted Supabase (Postgres, RLS on, service-role access from the server only),
@@ -677,6 +677,42 @@ Resend), `ALERT_EMAIL_TO`; a test email from Settings → Notifications reached 
 the server: Netcup blocks outbound mail ports (from the host, `mail.dgr8cali.co.uk` timed out on 465 and 587 on 20 Dec), and Resend
 sends over HTTPS. The SMTP path stays in the code and would be preferred again if `SMTP_HOST/USER/PASS` were set.
 
+## Launch in Amazon (27 Dec 2026)
+
+Step 6.9: Ads → Launch has **Launch in Amazon** next to Create launch sheet (kept as the fallback). Migration 20261227000100:
+change-log source 'launch', `ads_launches` (asin, input, paused, status creating/failed/paused/enabled/archived, error,
+enabled_at, archived_at), `ads_launch_items` (launch_id + key PK, kind campaign/adGroup/productAd/keyword/target/autoTarget/
+negativeKeyword, parent key, seq, label, body, final_state, amazon_id, status pending/sending/unknown/created/error/archived, error),
+`ads_launch_plans.launch_id`. `sp.ts` gains `productAds` (/sp/productAds, adId, adIdFilter) and `spQuery` (any list filter, every
+page). `src/lib/ads/launchApi.ts` (pure): `launchItems(buildLaunch(input), paused)` turns the sheet's create_campaign changes into
+items with stable keys (camp:Exact, ag:Exact, ad:Exact, kw:Exact:EXACT:<text>, pt:PT:<asin>, auto:Auto:loose-match,
+neg:Broad:NEGATIVE_PHRASE:<text>) in dependency order (campaigns → ad groups → product ads → keywords/targets → negatives); bodies as
+v3 takes them (targetingType AUTO/MANUAL, DAILY budget, dynamicBidding LEGACY_FOR_SALES + placementBidding, startDate; ASIN_SAME_AS
+targets; the four auto groups QUERY_HIGH_REL_MATCHES / QUERY_BROAD_REL_MATCHES / ASIN_SUBSTITUTE_RELATED / ASIN_ACCESSORY_RELATED;
+NEGATIVE_PHRASE ad-group negatives). Paused: everything PAUSED but negatives (they can't be paused). `checkLaunch`: every bid inside
+the product's floor/ceiling (refused), the product's enabled budget now + the launch's total within its cap (refused) or the noCap
+tick, start date not in the past, duplicates (enabled campaigns with the same names, at Amazon by nameFilter EXACT_MATCH and in WS's
+records; the product's enabled keywords with the same text and match type) as warnings. `src/lib/server/adsLaunch.ts`:
+`previewApiLaunch` (sends nothing), `launchInAmazon` (kill switch, checks again, one creating launch per ASIN at a time, then `run`),
+`run` (a step at a time: parents' IDs filled in; an item 'sending'/'unknown' from a lost answer is looked up at Amazon first; the
+auto groups Amazon makes with the ad group are found by listing the ad group's targets and PUT to their state and bid, POSTed only if
+missing; a failure stops the launch after its step with 'failed' and what failed), `retryLaunch` (failed or stuck 10+ min; claims the
+row; only what isn't created is sent: never a duplicate), `enableLaunch` (paused only; the cap again against Amazon; PUT ENABLED for
+items whose final state is enabled, product ads → keywords → targets → ad groups → campaigns last, so nothing serves half-made;
+loose-match and complements stay paused), `archiveLaunch` (archive tick; deletes (archives) the campaigns it created, items and WS's
+rows marked archived, the launch's plan removed), `launches()`. Every item created, enabled or archived is logged in ads_change_log
+(source 'launch', rule 'launch', run_id = the launch's ID); launch rows have no undo (`undoChange` refuses: archive the launch).
+WS's own tables get the new Amazon IDs as each step lands (ads_campaigns with asin and asin_source product_ad, placements, ad groups,
+product ads, keywords, product targets incl. the auto groups by name, negatives), so rules, proposals, dayparting and direct edits
+see them at once. **The 60-day plan starts on enable**: `ads_launch_plans` (start_date = the enable day, the plan rebuilt from it,
+launch_id) and the product's launch phase are written only when the launch goes live (at once if created enabled). Routes:
+`GET/POST /api/ads/launch/amazon` (list; preview | launch {input, paused, noCap}), `GET/POST /api/ads/launch/amazon/[id]` (retry |
+enable | archive). UI `src/components/ads/LaunchInAmazon.tsx`: the dialog (Create paused on by default, counts, budget against the cap,
+floor/ceiling, problems, warnings, the tree with out-of-range bids marked, the no-cap tick), LaunchCard (status, items with their
+outcome, Enable launch, Retry, Archive this launch / Archive everything created by this launch with the archive tick), Launches on
+Ads → Launch. Change log shows "· launch" and the new entities. Also: Recent edits' Undo reloads the dashboard, so the keyword and
+campaign tables show the undone value. Not yet run against the live account: no launch has been made.
+
 ## Direct edits (26 Dec 2026)
 
 Step 6.8: one-off changes from WS (AdPilotPro-style), sent through the Ads API apply path. Migration 20261226000100: change-log
@@ -867,6 +903,7 @@ The HTTP Basic `APP_PASSWORD` gate is gone. `src/proxy.ts` is the one gate on ev
 
 - **Profit, checked against live data (Dec 2026)**: payouts match Amazon's emails; service fees (subscription, storage, inbound, disposal, coupon) and debt recoveries come undated in v0 and are dated to the day read, so one posted near a settlement's boundary can land in the neighbouring settlement (the settlements check would show a pair of equal and opposite differences). Still unverified are whether the fee amounts in the events include the VAT Amazon charges a non-registered seller (read as included; the setting flips it), the marketplace name multi-channel orders carry (anything not "Amazon.co.uk" is "other"), whether MCF fees come as shipment events or service fees, whether events Amazon defers (DD+7) appear only once released and under which posted date (the 14-day re-read may miss a late one), which adjustment types appear (classified by name), and that payouts reconcile with the proceeds. Returned units are assumed unsellable (no FBA returns report is read). Ad spend counts on the ship date's orders (posted date), not the purchase date. Amounts in another currency are added as if GBP (a notice says so).
 - **Ads auto-apply not yet run for real** (written 14 Dec 2026 against mocked responses; every switch is off). "Changed elsewhere" compares Amazon with the app's own rows, which only the bulk import and WS's own applies update: a bid moved elsewhere and then imported again reads as WS's record, so it isn't flagged. The rules refresh only on days a product is due, and only while Auto-apply is on.
+- **Launch in Amazon not yet run against the live account** (written 27 Dec 2026 against a mocked Ads API): unverified are that Amazon makes an auto campaign's four targeting groups with its ad group (assumed; the launcher lists them and sets their state and bid, and creates any that are missing), the productAds body for a seller (sku only), placementBidding with a 0% top-of-search adjustment, nameFilter EXACT_MATCH on campaigns/list, and campaigns/delete archiving a campaign with everything under it (WS marks the children archived itself).
 - **Ads API apply not yet run against the live account** (written 12 Dec 2026 against mocked responses; the kill switch is off): unverified are the exact 207 body (`{<key>: {success:[{index, <id>}], error:[{index, errors}]}}`), the list filters and default state filter (an archived entity missing from a list reads as stale), `dynamicBidding` merge semantics on PUT, the negativeTargets expression casing, Retry-After as seconds, and whether PUT state works on an archived keyword. Created keywords and negatives are not inserted locally; the next bulk import brings them in.
 - **Amazon Ads pulls not yet run against the live account** (written 24 Nov 2026 against mocked responses): the exact column names Amazon accepts per report, the shape of the 425 duplicate message (the report id is read from it), the search-term report's keyword fields, and whether the targeting report has product-target expressions in `targeting` are unverified. Search-term daily API rows replace overlapping older imported ranges whole in the dashboard's newest-range logic (known caveat). The advertised-products report has no ad id, so API product ads get a made-up `api:<adGroup>:<asin>:<sku>` id beside the bulk file's rows.
 - **Amazon Ads `state_mismatch` on the first live connect (24 Nov 2026) is not root-caused**: in a local Chromium the cookie survives a cross-site return (302 and POST→302) and the compare is correct, so the live cause is outside the app code (reverse proxy, a second Connect in another tab, or the 10 minutes). The callback now reports `state_cookie_missing` vs `state_mismatch` to tell them apart.
