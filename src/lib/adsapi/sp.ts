@@ -7,7 +7,7 @@
  */
 import { ADS_HOST, AdsApiError, type AdsEnv } from "./client";
 
-export type SpEntity = "keywords" | "targets" | "campaigns" | "negativeKeywords" | "campaignNegativeKeywords" | "negativeTargets" | "campaignNegativeTargets";
+export type SpEntity = "keywords" | "targets" | "campaigns" | "adGroups" | "negativeKeywords" | "campaignNegativeKeywords" | "negativeTargets" | "campaignNegativeTargets";
 
 /**
  * Each entity's path, media type (content and accept), body key, ID field on the entity, the ID
@@ -20,6 +20,7 @@ export const SP: Record<SpEntity, { path: string; media: string; key: string; id
   keywords: { path: "/sp/keywords", media: "application/vnd.spKeyword.v3+json", key: "keywords", id: "keywordId", successId: "keywordId", filter: "keywordIdFilter" },
   targets: { path: "/sp/targets", media: "application/vnd.spTargetingClause.v3+json", key: "targetingClauses", id: "targetId", successId: "targetId", filter: "targetIdFilter" },
   campaigns: { path: "/sp/campaigns", media: "application/vnd.spCampaign.v3+json", key: "campaigns", id: "campaignId", successId: "campaignId", filter: "campaignIdFilter" },
+  adGroups: { path: "/sp/adGroups", media: "application/vnd.spAdGroup.v3+json", key: "adGroups", id: "adGroupId", successId: "adGroupId", filter: "adGroupIdFilter" },
   negativeKeywords: { path: "/sp/negativeKeywords", media: "application/vnd.spNegativeKeyword.v3+json", key: "negativeKeywords", id: "keywordId", successId: "negativeKeywordId", filter: "negativeKeywordIdFilter" },
   campaignNegativeKeywords: { path: "/sp/campaignNegativeKeywords", media: "application/vnd.spCampaignNegativeKeyword.v3+json", key: "campaignNegativeKeywords", id: "keywordId", successId: "campaignNegativeKeywordId", filter: "campaignNegativeKeywordIdFilter" },
   negativeTargets: { path: "/sp/negativeTargets", media: "application/vnd.spNegativeTargetingClause.v3+json", key: "negativeTargetingClauses", id: "targetId", successId: "targetId", filter: "negativeTargetIdFilter" },

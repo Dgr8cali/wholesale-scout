@@ -22,6 +22,7 @@ export function amazon(over: { token?: () => Response; write?: Handler; list?: H
       ["C2", { campaignId: "C2", state: "ENABLED", budget: { budget: 5, budgetType: "DAILY" }, dynamicBidding: { strategy: "AUTO_FOR_SALES", placementBidding: [] } }],
     ]),
     targets: new Map<string, Record<string, unknown>>(),
+    adGroups: new Map<string, Record<string, unknown>>(),
   };
   const calls: Call[] = [];
   let created = 0;
@@ -33,13 +34,13 @@ export function amazon(over: { token?: () => Response; write?: Handler; list?: H
     const call: Call = { method, path, headers: (init?.headers ?? {}) as Record<string, string>, body: typeof init?.body === "string" ? JSON.parse(init.body) : null };
     calls.push(call);
     const n = calls.filter((c) => c.method === method && c.path === path).length - 1;
-    const list = path.match(/^\/sp\/(keywords|campaigns|targets)\/list$/);
+    if (path.endsWith("/list")) { const r = over.list?.(call, n); if (r) return r; }
+    const list = path.match(/^\/sp\/(keywords|campaigns|targets|adGroups)\/list$/);
     if (list) {
-      const r = over.list?.(call, n);
-      if (r) return r;
-      const kind = list[1] as "keywords" | "campaigns" | "targets";
+      const kind = list[1] as "keywords" | "campaigns" | "targets" | "adGroups";
       const key = kind === "targets" ? "targetingClauses" : kind;
-      const byCampaign = (call.body?.campaignIdFilter as { include: string[] } | undefined)?.include;
+      // Dayparting's reads: a campaign's enabled keywords or targets (a state filter); a campaign list by ID has none.
+      const byCampaign = call.body?.stateFilter ? (call.body?.campaignIdFilter as { include: string[] } | undefined)?.include : undefined;
       if (byCampaign) return json({ [key]: [...account[kind].values()].filter((x) => byCampaign.includes(String(x.campaignId)) && x.state === "ENABLED") });
       const ids = (Object.values(call.body ?? {})[0] as { include: string[] }).include;
       return json({ [key]: ids.map((id) => account[kind].get(id)).filter(Boolean) });

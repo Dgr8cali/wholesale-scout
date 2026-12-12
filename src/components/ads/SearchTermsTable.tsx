@@ -8,6 +8,7 @@ import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select"
 import { StatusChip, type Tone } from "@/components/ui/status-chip";
 import { TERM_STATUS_LABEL, type Ratios, type TermStatus, type Totals } from "@/lib/ads/metrics";
 import { cn } from "@/lib/utils";
+import { AddNegativeButton } from "./DirectEdit";
 
 interface Matched { text: string; matchType: string | null; clicks: number; cost: number; orders: number }
 export interface TermRow { campaign: string; campaignName: string; term: string; asin: string | null; totals: Totals; ratios: Ratios; status: TermStatus; why: string; from: string; to: string; breakEvenAcos: number | null; targetAcos: number; matched: Matched[] }
@@ -48,6 +49,7 @@ export function SearchTermsTable({ rows, campaigns }: { rows: TermRow[]; campaig
     { id: "acos", header: "ACoS", numeric: true, sortValue: (t) => t.ratios.acos, cell: (t) => <span className={cn(acosTone(t.ratios.acos, t.targetAcos, t.breakEvenAcos))}>{pct(t.ratios.acos)}</span> },
     { id: "breakEven", header: "Break-even", numeric: true, sortValue: (t) => t.breakEvenAcos, cell: (t) => <span className="text-muted-foreground">{pct(t.breakEvenAcos)}</span> },
     { id: "status", header: "Status", mobile: 3, sortValue: (t) => TERM_STATUS_LABEL[t.status], cell: (t) => <StatusChip tone={TONE[t.status]} title={t.why}>{TERM_STATUS_LABEL[t.status]}</StatusChip> },
+    { id: "negate", header: <span className="sr-only">Add negative</span>, pinEnd: true, className: "whitespace-nowrap", cell: (t) => <AddNegativeButton campaign={t.campaign} text={t.term} label="Negative" /> },
   ];
   return (
     <div className="space-y-4">

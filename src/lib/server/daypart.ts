@@ -523,6 +523,18 @@ export async function advanceDayparting(opts: { now?: Date; f?: typeof fetch; sl
   }
 }
 
+/**
+ * The run's lease, for a hand edit of a moved bid: while it's held no restore runs, so the restore can't take the
+ * edit's window bid for a change made outside WS. False when a run holds it now.
+ */
+export async function holdDaypartLease(now = new Date()): Promise<boolean> {
+  const st = await state();
+  if (st.lease_until && Date.parse(st.lease_until) > now.getTime()) return false;
+  await patchState({ lease_until: iso(new Date(now.getTime() + LEASE_MS)) });
+  return true;
+}
+export async function releaseDaypartLease(): Promise<void> { await patchState({ lease_until: null }); }
+
 /** Once a day: read the bids of every campaign with a schedule, so other tools' changes are seen (read-only). */
 async function observeScheduled(now: Date, opts: { f?: typeof fetch; sleep?: (ms: number) => Promise<void> }): Promise<number> {
   const scheds = ((await db().from("ads_daypart_schedules").select("campaign_id, enough_data")).data ?? []) as { campaign_id: string; enough_data: boolean }[];

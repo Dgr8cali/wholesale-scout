@@ -8,6 +8,7 @@ import { ProductPicker, useAdsProduct } from "@/components/ads/ProductPicker";
 import { EmptyState, ErrorState } from "@/components/States";
 import { Button } from "@/components/ui/button";
 import { ChipToggle } from "@/components/ui/chip-toggle";
+import { KeywordTextEditButton } from "@/components/ads/DirectEdit";
 import { DataTable, type DataColumn } from "@/components/ui/data-table";
 import { InfoTip } from "@/components/ui/info-tip";
 import { Input } from "@/components/ui/input";
@@ -206,6 +207,7 @@ function FinderTable({ asin, status }: { asin: string; status: Status }) {
         <span className="inline-flex gap-1">
           <Button size="sm" variant="ghost" disabled={!!busy || (r.mark === "targeted" && r.matchTypes.includes("exact"))} aria-label={`Add ${r.keyword} as exact`} title="Add as exact: an approved harvest proposal on Ads → Proposals" onClick={() => act("exact", [r.keyword])}><PlusIcon /> Exact</Button>
           <Button size="sm" variant="ghost" disabled={!!busy || onListing.has(r.norm)} aria-label={`Add ${r.keyword} to the listing keywords`} title="Add to listing keywords" onClick={() => act("listing", [r.keyword])}><ListPlusIcon /> Listing</Button>
+          {r.mark === "targeted" && <KeywordTextEditButton asin={asin} text={r.keyword} onDone={load} />}
         </span>
       ),
     },

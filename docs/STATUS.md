@@ -1,7 +1,7 @@
 # Wholesale Scout: status
 
 Read this first in a new session. Keep it current: every commit that changes a feature updates
-it (what's built, the backlog, the rough edges). Last updated: 25 Dec 2026 (dayparting engine: heatmap, the Dayparting rule, WS's hourly job moving and always restoring bids; everything off).
+it (what's built, the backlog, the rough edges). Last updated: 26 Dec 2026 (direct edits from WS: bids, states, budgets, placements, strategy, ad groups and negatives through the Ads API, previewed, with the Apply now limits, a manual change log, undo and Recent edits).
 
 Wholesale Scout is a single-user Amazon UK seller's workbench: Next.js 16 (App Router, `proxy.ts`
 sign-in gate: passkeys, email links, extension tokens), self-hosted Supabase (Postgres, RLS on, service-role access from the server only),
@@ -676,6 +676,31 @@ adsApply `emailRun`, reviewTracker `emailAlerts` (marks `emailed_at` when sent o
 Resend), `ALERT_EMAIL_TO`; a test email from Settings → Notifications reached the Gmail inbox. The `SMTP_*` settings were removed from
 the server: Netcup blocks outbound mail ports (from the host, `mail.dgr8cali.co.uk` timed out on 465 and 587 on 20 Dec), and Resend
 sends over HTTPS. The SMTP path stays in the code and would be preferred again if `SMTP_HOST/USER/PASS` were set.
+
+## Direct edits (26 Dec 2026)
+
+Step 6.8: one-off changes from WS (AdPilotPro-style), sent through the Ads API apply path. Migration 20261226000100: change-log
+source 'manual' (and an index for Recent edits). `src/lib/adsapi/sp.ts` gains `adGroups` (/sp/adGroups, adGroupIdFilter).
+`src/lib/ads/edit.ts` (pure): `EditInput` {entity keywords/targets/campaigns/adGroups/negativeKeywords/campaignNegativeKeywords/
+negativeTargets/campaignNegativeTargets, id, field bid/state/budget/strategy/defaultBid/placement:…/create/archive, expected (the
+value the form showed), value or pct}; `planEdits`: stale check against Amazon's live value (refused with Amazon's value), bids
+inside the product's floor/ceiling (refused, never clamped), no 25% limit but over 50% needs `bigMove`, budgets within the product's
+cap across its enabled campaigns (enabling a campaign counts its budget), no cap → `noCap` tick every time, archiving → `archive`
+tick; an undo skips limits and ticks. `editItems`: one PUT per entity (fields merged; strategy and placements as dynamicBidding with
+the rest kept), POST per new negative (keyword exact/phrase or ASIN_SAME_AS, ad-group or campaign level), delete per archived negative.
+`src/lib/server/adsEdit.ts`: `previewEdits` / `applyEdits` (kill switch for sending; context from WS's own records for the product;
+live read with spList incl. the product's campaigns for the cap; dayparting's temporary bid read as its base), logged as source and
+rule 'manual' with an undo, WS's records followed (`followLocally` + ad groups, strategy, archived negatives). Dayparting: a moved
+bid's edit becomes the new base in `ads_daypart_active`, Amazon gets `daypartBid(newBase)` (or the base and the row dropped when the
+cut would go under the floor), under the dayparting lease (`holdDaypartLease`) so a restore can't run meanwhile. Cool-off: manual
+rows count in `coolingSet` (7 days). Undo: `undoChange` routes manual non-create rows to `undoManual` (stale check only; archived
+can't be undone; creates are deleted as before, logged as manual). Routes: `POST /api/ads/edit` {action preview|apply, edits,
+confirm}, `GET /api/ads/edit?asin=` (Recent edits), `GET /api/ads/edit/campaign?id=` (detail), `GET /api/ads/edit/keywords?asin&text`.
+UI `src/components/ads/DirectEdit.tsx`: EditDialog (form → preview old → new with statuses and ticks → Send), BidStateForm,
+CampaignForm, NegativeForm, BulkBidBar (£ or ±%, pause, enable), CampaignDetail (campaign, ad groups, keywords/targets with ticks,
+negatives), AddNegativeButton, KeywordTextEditButton, RecentEdits. On Ads → Dashboard (campaign pencil → detail; keyword pencil, ticks
+and bulk bar; Recent edits per product), Search terms (Negative per term), Keywords (pencil on keywords you run). Help: "Ads: direct
+edits". No live edit has been made.
 
 ## Dayparting engine (25 Dec 2026)
 

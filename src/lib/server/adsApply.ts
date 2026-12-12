@@ -455,6 +455,8 @@ export async function undoChange(id: string, opts: Opts = {}): Promise<{ status:
   if (!row) throw new Error("No such change");
   if (row.rule === "dayparting_restore") return { status: "blocked", message: "A dayparting restore puts the base bid back and can't be undone: change the bid in Amazon Ads, or let dayparting's next window run", row: null };
   if (!(await applySettings()).enabled) return { status: "blocked", message: "Applying is switched off (Rules → Ad settings → Apply): turn it on to undo", row: null };
+  // A direct edit is undone through the edit path (ad groups, strategies, dayparting's base); a negative it added is deleted as usual.
+  if (row.source === "manual" && row.field !== "create") return (await import("./adsEdit")).undoManual(row, opts);
   let ctx: SpContext;
   try {
     const s = await adsSession(opts.f);
@@ -473,7 +475,7 @@ export async function undoChange(id: string, opts: Opts = {}): Promise<{ status:
       applied_at: new Date().toISOString(), run_id: null, proposal_id: row.proposal_id, product_asin: row.product_asin, rule: row.rule,
       entity_type: row.entity_type, entity_id: newId ?? row.entity_id, field: row.field,
       old_value: row.new_value, new_value: row.field === "create" ? "deleted" : row.old_value,
-      api_status: status, api_error: error?.slice(0, 1000) ?? null, source: "approved", change: null, undo_of: row.id,
+      api_status: status, api_error: error?.slice(0, 1000) ?? null, source: row.source === "manual" ? "manual" : "approved", change: null, undo_of: row.id,
     }).select("*").single(), "log undo") as ChangeLogRow;
     if (status === "applied") must(await d.from("ads_change_log").update({ undone_by: ins.id }).eq("id", row.id), "mark undone");
     return ins;

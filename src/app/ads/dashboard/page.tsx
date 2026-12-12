@@ -36,6 +36,7 @@ import { ListButton } from "@/components/ui/list-button";
 import { KpiSkeleton, PanelSkeleton, TableSkeleton } from "@/components/ui/skeletons";
 import dynamic from "next/dynamic";
 import { ExplainPanel, TargetsPanel } from "@/components/ads/AiPanels";
+import { BidStateForm, BulkBidBar, CampaignDetailButton, EditButton, RecentEdits } from "@/components/ads/DirectEdit";
 
 // The Import sheet and the imports history load when they're opened (the AI panels are on the
 // first screen, so they load with the page: lazily, their request would wait for their code).
@@ -189,7 +190,8 @@ function Dashboard({ d, load }: { d: Dash; load: () => void }) {
           <ListingKeywordsPanel asin={a.asin} />
           <KeywordBankPanel asin={a.asin} />
           <CampaignTable rows={d.campaigns.filter((c) => c.asin === a.asin)} onSaved={load} />
-          <KeywordTable rows={d.keywords.filter((k) => k.asin === a.asin)} />
+          <KeywordTable rows={d.keywords.filter((k) => k.asin === a.asin)} onSaved={load} />
+          <RecentEdits asin={a.asin} refresh={d} />
           <p className="text-sm"><Link className="link font-medium" href={`/ads/search-terms?tab=all&asin=${a.asin}`}>Search terms (<span className="num">{d.terms.filter((t) => t.asin === a.asin).length}</span>) →</Link> <span className="text-muted-foreground">with their status, the n-grams and the keyword bank</span></p>
         </ProductSection>
       ))}
@@ -625,6 +627,7 @@ function CampaignTable({ rows, onSaved }: { rows: CampaignRow[]; onSaved: () => 
     { id: "breakEven", header: "Break-even", numeric: true, sortValue: (c) => c.breakEvenAcos, cell: (c) => <span className="text-muted-foreground">{pct(c.breakEvenAcos)}</span> },
     { id: "perOrder", header: "Per order", numeric: true, sortValue: (c) => c.ratios?.costPerOrder, cell: (c) => gbp(c.ratios?.costPerOrder) },
     { id: "profit", header: "Profit after ads", numeric: true, mobile: 3, sortValue: (c) => c.profitAfterAds, cell: (c) => <span className={profitTone(c.profitAfterAds)}>{gbp(c.profitAfterAds)}</span> },
+    { id: "edit", header: <span className="sr-only">Edit</span>, pinEnd: true, cell: (c) => (c.campaign_id ? <CampaignDetailButton campaign={c.campaign_id} name={c.name} onDone={onSaved} /> : null) },
   ];
   const placements: PlacementRow[] = rows.flatMap((c) => c.placements.map((p) => ({ ...p, c })));
   const placementColumns: DataColumn<PlacementRow>[] = [
@@ -646,7 +649,7 @@ function CampaignTable({ rows, onSaved }: { rows: CampaignRow[]; onSaved: () => 
   return (
     <section className="space-y-2">
       <SectionTitle title={<>Campaigns <span className="num">({rows.length})</span></>}>
-        ACoS is green at or under the target, amber up to break-even, red past it. Click a campaign&apos;s ASIN to change the product it counts towards.
+        ACoS is green at or under the target, amber up to break-even, red past it. Click a campaign&apos;s ASIN to change the product it counts towards. The pencil opens the campaign: its budget, state, strategy and placements, ad groups, keywords, targets and negatives, edited at Amazon directly (previewed first).
       </SectionTitle>
       <DataTable rows={rows} columns={columns} getRowId={(c) => c.id} pageSize={25} storageKey="ads.campaigns" caption="Campaigns"
         empty={{ icon: <MegaphoneIcon />, title: "No campaigns for this product", description: "Import a bulk export that includes its campaigns." }} />
@@ -675,11 +678,19 @@ function RankCell({ ranks }: { ranks: KeywordRow["ranks"] }) {
   );
 }
 
-function KeywordTable({ rows }: { rows: KeywordRow[] }) {
+function KeywordTable({ rows, onSaved }: { rows: KeywordRow[]; onSaved: () => void }) {
   const [all, setAll] = useState(false);
+  const [sel, setSel] = useState<Set<string>>(new Set());
   if (!rows.length) return null;
   const shown = rows.filter((r) => all || r.clicks > 0 || r.ranks.length > 0);
+  const editable = shown.filter((k) => !/archived/i.test(k.state ?? ""));
+  const allTicked = editable.length > 0 && editable.every((k) => sel.has(k.keywordId));
+  const toggle = (id: string) => setSel((s) => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n; });
   const columns: DataColumn<KeywordRow>[] = [
+    {
+      id: "select", header: <input type="checkbox" aria-label="Tick all keywords" checked={allTicked} onChange={() => setSel(allTicked ? new Set() : new Set(editable.map((k) => k.keywordId)))} />, className: "w-8", mobileHidden: true,
+      cell: (k) => (/archived/i.test(k.state ?? "") ? null : <input type="checkbox" aria-label={`Tick ${k.text}`} checked={sel.has(k.keywordId)} onChange={() => toggle(k.keywordId)} />),
+    },
     {
       id: "keyword", header: "Keyword", mobile: "title", sortValue: (k) => k.text,
       cell: (k) => <span className={cn(/paused|archived/i.test(k.state ?? "") && "text-muted-foreground")}>{k.text} <span className="text-xs text-muted-foreground">{k.matchType.toLowerCase()}{k.state && k.state !== "enabled" ? ` · ${k.state}` : ""}</span></span>,
@@ -693,6 +704,11 @@ function KeywordTable({ rows }: { rows: KeywordRow[] }) {
     { id: "acos", header: "ACoS", numeric: true, mobile: 2, sortValue: (k) => (k.sales ? k.cost / k.sales : k.cost ? 1e9 : null), cell: (k) => (k.sales ? pct(k.cost / k.sales) : k.cost ? "no sales" : "—") },
     // The latest check's position; not in the top 48, or never checked, last.
     { id: "rank", header: "Organic rank", mobile: 3, sortValue: (k) => k.ranks.at(-1)?.position ?? null, cell: (k) => <RankCell ranks={k.ranks} /> },
+    {
+      id: "edit", header: <span className="sr-only">Edit</span>, pinEnd: true,
+      cell: (k) => (/archived/i.test(k.state ?? "") ? null : <EditButton label={`Edit ${k.text}`} title={`Keyword: ${k.text} (${k.matchType.toLowerCase()})`} description={k.campaignName} onDone={onSaved}
+        form={(submit) => <BidStateForm entity="keywords" id={k.keywordId} bid={k.bid} state={k.state} submit={submit} />} />),
+    },
   ];
   return (
     <section className="space-y-2">
@@ -702,6 +718,7 @@ function KeywordTable({ rows }: { rows: KeywordRow[] }) {
         </SectionTitle>
         <label className="flex cursor-pointer items-center gap-2 text-sm"><input type="checkbox" checked={all} onChange={(e) => setAll(e.target.checked)} /> Include keywords with no clicks</label>
       </div>
+      <BulkBidBar rows={rows.filter((k) => sel.has(k.keywordId)).map((k) => ({ entity: "keywords" as const, id: k.keywordId, bid: k.bid, state: k.state }))} onClear={() => setSel(new Set())} onDone={onSaved} />
       <DataTable rows={shown} columns={columns} getRowId={(k) => k.keywordId} pageSize={25} storageKey="ads.keywords" caption="Keywords"
         empty={{ icon: <KeyRoundIcon />, title: "No keyword has clicks yet", description: "Include the ones with no clicks to see them all.", action: <Button variant="secondary" onClick={() => setAll(true)}>Include keywords with no clicks</Button> }} />
     </section>
