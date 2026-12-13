@@ -54,8 +54,8 @@ export interface ReimbStats {
   stored?: Record<string, number>;
   claims?: { claims: number; waiting: number; expired: number; settled: number };
   computedAt?: string;
-  /** Amazon throttled createReport: no new request before this time. */
-  throttledUntil?: string;
+  /** Amazon throttled createReport for a report kind: no new request of that kind before this time. */
+  throttled?: Partial<Record<ReportKind, string>>;
 }
 const EMPTY: ReimbSync = { backfilled_at: null, last_daily_on: null, pass: null, pass_started_at: null, last_pass_finished_at: null, last_error: null, unavailable: {}, stats: {}, last_weekly_on: null, lease_until: null };
 
@@ -149,9 +149,11 @@ async function stepQueue(sp: SpApiClient, s: ReimbSync, now: Date): Promise<{ re
   }
   // A few requests a tick: the watchdog runs every 5 minutes and Amazon allows about one a minute (burst 15), shared with the other report pulls.
   let tries = 0;
-  const backingOff = !!s.stats.throttledUntil && Date.parse(s.stats.throttledUntil) > now.getTime();
-  for (const next of backingOff ? [] : open.filter((x) => x.status === "queued")) {
+  // Amazon's quota can be per report type: a throttled kind waits, the others carry on.
+  const waiting = (k: ReportKind) => { const t = s.stats.throttled?.[k]; return !!t && Date.parse(t) > now.getTime(); };
+  for (const next of open.filter((x) => x.status === "queued")) {
     if (tries >= REQUESTS_PER_TICK) break;
+    if (waiting(next.kind)) continue;
     if (s.unavailable[next.kind]) {
       must(await d.from("reimb_reports").update({ status: "failed", error: s.unavailable[next.kind], done_at: iso(now) }).eq("id", next.id), "report queue");
       continue;
@@ -161,7 +163,12 @@ async function stepQueue(sp: SpApiClient, s: ReimbSync, now: Date): Promise<{ re
       const id = await sp.createReport(REPORT[next.kind].type, new Date(next.window_start), new Date(next.window_end), undefined, { failFast429: true });
       must(await d.from("reimb_reports").update({ status: "requested", report_id: id, requested_at: iso(now) }).eq("id", next.id), "report queue");
       requested++;
-      if (s.stats.throttledUntil) { s.stats = { ...s.stats, throttledUntil: undefined }; await patch({ stats: s.stats, last_error: null }); }
+      if (s.stats.throttled?.[next.kind]) {
+        const throttled = { ...s.stats.throttled };
+        delete throttled[next.kind];
+        s.stats = { ...s.stats, throttled };
+        await patch({ stats: s.stats, ...(Object.keys(throttled).length ? {} : { last_error: null }) });
+      }
     } catch (e) {
       if (isSpTokenRejected(e)) throw e;
       if (isForbidden(e)) {
@@ -172,9 +179,8 @@ async function stepQueue(sp: SpApiClient, s: ReimbSync, now: Date): Promise<{ re
       } else if (e instanceof SpApiError && e.status === 429) {
         // Throttled (Amazon's report quota is shared with the other report pulls): back off, then carry on.
         const until = new Date(now.getTime() + THROTTLE_BACKOFF_MS);
-        s.stats = { ...s.stats, throttledUntil: iso(until) };
+        s.stats = { ...s.stats, throttled: { ...s.stats.throttled, [next.kind]: iso(until) } };
         await patch({ stats: s.stats, last_error: `Amazon throttled the report request for ${REPORT[next.kind].type} (${msg(e).slice(0, 160)}); trying again after ${until.toISOString().slice(11, 16)} UTC` });
-        break;
       } else {
         must(await d.from("reimb_reports").update({ status: "failed", error: msg(e), done_at: iso(now) }).eq("id", next.id), "report queue");
       }

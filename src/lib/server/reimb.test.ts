@@ -137,25 +137,27 @@ describe("the pull", () => {
     expect(o.claims.some((c) => c.type === "lost_damaged")).toBe(true);
   });
 
-  it("a throttled request (429) backs off 30 minutes with Amazon's message, without retrying in the tick, then carries on", async () => {
+  it("a throttled request (429) backs off that report type 30 minutes with Amazon's message, no retry in the tick; the other types carry on", async () => {
     let throttled = true;
     const sp = fakeSp();
     const ok = vi.mocked(sp.createReport).getMockImplementation()!;
     vi.mocked(sp.createReport).mockImplementation(async (type: string, start: Date, end: Date, options?: Record<string, string>, call?: { failFast429?: boolean }) => {
       expect(call?.failFast429).toBe(true);
-      if (throttled) throw new SpApiError("SP-API createReport 429: You exceeded your quota for the requested resource.", 429);
+      if (throttled && type === "GET_LEDGER_DETAIL_VIEW_DATA") throw new SpApiError("SP-API createReport 429: You exceeded your quota for the requested resource.", 429);
       return ok(type, start, end, options, call);
     });
+    const types = () => vi.mocked(sp.createReport).mock.calls.map(([t]) => t);
     await advanceReimbursements({ now: NOW, sp });
-    expect(sp.createReport).toHaveBeenCalledTimes(1);
-    const s = db.tables.reimb_sync[0] as { last_error: string; stats: { throttledUntil: string } };
-    expect(s.last_error).toMatch(/throttled.*exceeded your quota.*06:30 UTC/);
-    expect(s.stats.throttledUntil).toBe("2026-12-15T06:30:00.000Z");
-    throttled = false;
+    // The ledger is refused once; reimbursements and returns go ahead in the same tick.
+    expect(types()).toEqual(["GET_LEDGER_DETAIL_VIEW_DATA", "GET_FBA_REIMBURSEMENTS_DATA", "GET_FBA_FULFILLMENT_CUSTOMER_RETURNS_DATA"]);
+    const s = db.tables.reimb_sync[0] as { last_error: string; stats: { throttled: Record<string, string> } };
+    expect(s.last_error).toMatch(/throttled.*LEDGER.*exceeded your quota.*06:30 UTC/);
+    expect(s.stats.throttled).toEqual({ ledger: "2026-12-15T06:30:00.000Z" });
     await advanceReimbursements({ now: new Date("2026-12-15T06:20:00Z"), sp });
-    expect(sp.createReport).toHaveBeenCalledTimes(1);
+    expect(types().filter((t) => t === "GET_LEDGER_DETAIL_VIEW_DATA")).toHaveLength(1);
+    throttled = false;
     await advanceReimbursements({ now: new Date("2026-12-15T06:31:00Z"), sp });
-    expect(sp.createReport).toHaveBeenCalledTimes(4);
+    expect(types().filter((t) => t === "GET_LEDGER_DETAIL_VIEW_DATA").length).toBeGreaterThan(1);
     expect(db.tables.reimb_sync[0]).toMatchObject({ last_error: null });
     const { last } = await runPass(sp, new Date("2026-12-15T06:36:00Z"));
     expect(last.state).toBe("finished");
