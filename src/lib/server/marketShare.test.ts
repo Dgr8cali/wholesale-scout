@@ -119,6 +119,29 @@ describe("every tick's outcome is stored (Step 7.9a)", () => {
     expect(job()).toMatchObject({ outcome: "waiting", message: "Amazon: PROCESSING" });
     expect(db.tables.ads_share_reports[0]).toMatchObject({ last_outcome: "waiting", amazon_status: "PROCESSING" });
   });
+
+  it("a finished file: the job row says how many rows it held; rows WS can't read fail the week instead of storing nothing", async () => {
+    db.tables.ads_connection[0].ads_account_id = "acc";
+    const run = async (file: unknown[]) => {
+      db.tables.ads_share_reports = []; db.tables.ads_search_term_share = [];
+      const answers = [
+        new Response(JSON.stringify({ success: [{ report: { reportId: "r9", status: "PENDING" } }] }), { status: 200 }),
+        new Response(JSON.stringify({ success: [{ report: { status: "COMPLETED", completedReportParts: [{ url: "https://s3.example/p1" }] } }] }), { status: 200 }),
+        new Response(JSON.stringify(file), { status: 200 }),
+      ];
+      const f = (async () => answers.shift()!) as unknown as typeof fetch;
+      await advanceImpressionShare({ f, now: NOW });
+      await advanceImpressionShare({ f, now: new Date(NOW.getTime() + 61_000) });
+    };
+    await run([{ dateRange: { value: "2026-12-06/2026-12-12" }, adProduct: { value: "SP" }, searchTerm: { value: "pill box" }, metric: { impressionShare: 0.12, impressionShareRank: 3 } }]);
+    expect(job()).toMatchObject({ outcome: "done", message: expect.stringContaining("1 search terms stored from 1 row in Amazon's file") });
+    expect(db.tables.ads_search_term_share).toHaveLength(1);
+    await run([]);
+    expect(job()).toMatchObject({ outcome: "done", message: "0 search terms stored from 0 rows in Amazon's file (scale: unknown)" });
+    await run([{ dateRange: { value: "x" }, queryText: "pill box", share: 0.1 }]);
+    expect(db.tables.ads_share_reports[0]).toMatchObject({ status: "failed" });
+    expect(job()).toMatchObject({ outcome: "failed", message: "1 row in Amazon's file, but none could be read (fields: dateRange.value, queryText, share)" });
+  });
 });
 
 describe("market share view", () => {

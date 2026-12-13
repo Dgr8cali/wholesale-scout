@@ -708,6 +708,11 @@ and `ads_search_term_share` (week, normalised term, share in %, rank, the raw va
   1, 2, 4 … minutes (max 1 hour, `retryDelayS`), and the tick in between records "waiting to retry" without calling
   Amazon. The SP-API client's own retries are reported through `onRetry` and counted on the Brand Analytics row.
   The status line (`jobLine` in `src/lib/jobStatus.ts`) is on Market share and Keyword finder.
+  First live run (13 Dec 2026): Amazon accepted the report and finished it in about 5 minutes, but 0 rows were stored
+  and nothing said why. The done tick now logs the file's row count and field names (names only). A file whose rows
+  WS can't read fails the week (asked for again) instead of holding it as done. `adProduct` "SP" is accepted as well
+  as "SPONSORED_PRODUCTS", and flat names (`searchTerm`, `impressionShare`) are read too. Migration
+  `20270113000200_share_empty_weeks.sql` asks for the 0-row weeks again.
 - **View** (`marketShare()` in `src/lib/keywords/marketShare.ts`, pure; product page → Keywords → Market share;
   `/api/products/market-share`): terms are the product's SQP terms with impressions in the latest week, its ad search
   terms of the last 4 weeks and its live keywords, merged by `normTerm`. Paid share is 0 for a stored week without the

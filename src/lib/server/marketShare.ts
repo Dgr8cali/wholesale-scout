@@ -101,12 +101,15 @@ async function poll(r: ShareReport, f: Fetch, now: Date): Promise<string> {
       return "waiting";
     }
     const parsed = parseImpressionShare(await downloadV1Parts(st.urls, f));
+    const file = `${parsed.fileRows} row${parsed.fileRows === 1 ? "" : "s"} in Amazon's file${parsed.otherProduct ? ` (${parsed.otherProduct} for another ad product)` : ""}`;
+    // Rows WS couldn't read are a failure, not an empty week: the week is asked for again and the field names are logged.
+    if (parsed.fileRows > parsed.otherProduct && !parsed.rows.length) return await fail(`${file}, but none could be read (fields: ${parsed.fields.join(", ")})`);
     const week = day(r.week_start);
     must(await db().from("ads_search_term_share").delete().eq("week_start", week), "clear week");
     const rows = parsed.rows.map((x) => ({ week_start: week, search_term: x.term, impression_share: x.share, impression_rank: x.rank, raw_share: x.rawShare, report_id: r.report_id, fetched_at: iso(now) }));
     for (const c of chunks(rows, 500)) if (c.length) must(await db().from("ads_search_term_share").upsert(c, { onConflict: "week_start,search_term" }), "save impression share");
     await patch({ status: "done", amazon_status: "COMPLETED", rows: rows.length, scale: parsed.scale, done_at: iso(now), error: null, last_outcome: "done", http_status: 200, amazon_code: null, retries: 0 });
-    await recordTick(JOB, { outcome: "done", httpStatus: 200, message: `${rows.length} search terms stored (scale: ${parsed.scale})`, detail }, now);
+    await recordTick(JOB, { outcome: "done", httpStatus: 200, message: `${rows.length} search terms stored from ${file} (scale: ${parsed.scale})`, detail }, now);
     return "done";
   } catch (e) {
     const info = { ...errorInfo(e), message: message(e) }; // message(): no token seen this run in it
