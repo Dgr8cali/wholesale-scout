@@ -63,6 +63,12 @@ describe("LWA token exchange", () => {
 });
 
 describe("request retries", () => {
+  it("createReport with failFast429: one call, the 429 thrown with Amazon's message", async () => {
+    const { fn, calls } = mockFetch([(url) => (url.includes("/reports/2021-06-30/reports") ? json({ errors: [{ message: "You exceeded your quota" }] }, 429) : undefined)]);
+    const c = new SpApiClient(CFG, fn, noSleep);
+    await expect(c.createReport("GET_LEDGER_DETAIL_VIEW_DATA", new Date(0), new Date(1), undefined, { failFast429: true })).rejects.toMatchObject({ status: 429, message: expect.stringMatching(/exceeded your quota/) });
+    expect(calls.filter((x) => x.url.includes("/reports/"))).toHaveLength(1);
+  });
   it("retries 429 then succeeds, sending the access token header", async () => {
     let n = 0;
     const { fn, calls } = mockFetch([

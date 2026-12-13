@@ -28,6 +28,8 @@ export const WEEKLY_AT = 8 * 60;
 const LEASE_MS = 5 * 60_000;
 /** createReport calls a tick (the watchdog ticks every 5 minutes). */
 export const REQUESTS_PER_TICK = 3;
+/** After Amazon throttles a report request (429), no new request for this long (polling carries on). */
+export const THROTTLE_BACKOFF_MS = 30 * 60_000;
 /** A report Amazon hasn't finished in this long is given up (the next pass asks again). */
 const REPORT_TIMEOUT_MS = 3 * 3_600_000;
 const iso = (d: Date) => d.toISOString();
@@ -52,6 +54,8 @@ export interface ReimbStats {
   stored?: Record<string, number>;
   claims?: { claims: number; waiting: number; expired: number; settled: number };
   computedAt?: string;
+  /** Amazon throttled createReport: no new request before this time. */
+  throttledUntil?: string;
 }
 const EMPTY: ReimbSync = { backfilled_at: null, last_daily_on: null, pass: null, pass_started_at: null, last_pass_finished_at: null, last_error: null, unavailable: {}, stats: {}, last_weekly_on: null, lease_until: null };
 
@@ -145,7 +149,8 @@ async function stepQueue(sp: SpApiClient, s: ReimbSync, now: Date): Promise<{ re
   }
   // A few requests a tick: the watchdog runs every 5 minutes and Amazon allows about one a minute (burst 15), shared with the other report pulls.
   let tries = 0;
-  for (const next of open.filter((x) => x.status === "queued")) {
+  const backingOff = !!s.stats.throttledUntil && Date.parse(s.stats.throttledUntil) > now.getTime();
+  for (const next of backingOff ? [] : open.filter((x) => x.status === "queued")) {
     if (tries >= REQUESTS_PER_TICK) break;
     if (s.unavailable[next.kind]) {
       must(await d.from("reimb_reports").update({ status: "failed", error: s.unavailable[next.kind], done_at: iso(now) }).eq("id", next.id), "report queue");
@@ -153,9 +158,10 @@ async function stepQueue(sp: SpApiClient, s: ReimbSync, now: Date): Promise<{ re
     }
     tries++;
     try {
-      const id = await sp.createReport(REPORT[next.kind].type, new Date(next.window_start), new Date(next.window_end));
+      const id = await sp.createReport(REPORT[next.kind].type, new Date(next.window_start), new Date(next.window_end), undefined, { failFast429: true });
       must(await d.from("reimb_reports").update({ status: "requested", report_id: id, requested_at: iso(now) }).eq("id", next.id), "report queue");
       requested++;
+      if (s.stats.throttledUntil) { s.stats = { ...s.stats, throttledUntil: undefined }; await patch({ stats: s.stats, last_error: null }); }
     } catch (e) {
       if (isSpTokenRejected(e)) throw e;
       if (isForbidden(e)) {
@@ -164,7 +170,11 @@ async function stepQueue(sp: SpApiClient, s: ReimbSync, now: Date): Promise<{ re
         s.unavailable[next.kind] = why;
         must(await d.from("reimb_reports").update({ status: "failed", error: why, done_at: iso(now) }).eq("id", next.id), "report queue");
       } else if (e instanceof SpApiError && e.status === 429) {
-        break; // Throttled (the other report pulls share the limit): the rest next tick.
+        // Throttled (Amazon's report quota is shared with the other report pulls): back off, then carry on.
+        const until = new Date(now.getTime() + THROTTLE_BACKOFF_MS);
+        s.stats = { ...s.stats, throttledUntil: iso(until) };
+        await patch({ stats: s.stats, last_error: `Amazon throttled the report request for ${REPORT[next.kind].type} (${msg(e).slice(0, 160)}); trying again after ${until.toISOString().slice(11, 16)} UTC` });
+        break;
       } else {
         must(await d.from("reimb_reports").update({ status: "failed", error: msg(e), done_at: iso(now) }).eq("id", next.id), "report queue");
       }

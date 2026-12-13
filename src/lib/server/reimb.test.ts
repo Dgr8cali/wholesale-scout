@@ -137,6 +137,30 @@ describe("the pull", () => {
     expect(o.claims.some((c) => c.type === "lost_damaged")).toBe(true);
   });
 
+  it("a throttled request (429) backs off 30 minutes with Amazon's message, without retrying in the tick, then carries on", async () => {
+    let throttled = true;
+    const sp = fakeSp();
+    const ok = vi.mocked(sp.createReport).getMockImplementation()!;
+    vi.mocked(sp.createReport).mockImplementation(async (type: string, start: Date, end: Date, options?: Record<string, string>, call?: { failFast429?: boolean }) => {
+      expect(call?.failFast429).toBe(true);
+      if (throttled) throw new SpApiError("SP-API createReport 429: You exceeded your quota for the requested resource.", 429);
+      return ok(type, start, end, options, call);
+    });
+    await advanceReimbursements({ now: NOW, sp });
+    expect(sp.createReport).toHaveBeenCalledTimes(1);
+    const s = db.tables.reimb_sync[0] as { last_error: string; stats: { throttledUntil: string } };
+    expect(s.last_error).toMatch(/throttled.*exceeded your quota.*06:30 UTC/);
+    expect(s.stats.throttledUntil).toBe("2026-12-15T06:30:00.000Z");
+    throttled = false;
+    await advanceReimbursements({ now: new Date("2026-12-15T06:20:00Z"), sp });
+    expect(sp.createReport).toHaveBeenCalledTimes(1);
+    await advanceReimbursements({ now: new Date("2026-12-15T06:31:00Z"), sp });
+    expect(sp.createReport).toHaveBeenCalledTimes(4);
+    expect(db.tables.reimb_sync[0]).toMatchObject({ last_error: null });
+    const { last } = await runPass(sp, new Date("2026-12-15T06:36:00Z"));
+    expect(last.state).toBe("finished");
+  });
+
   it("CANCELLED (no data) counts as 0 rows; a report Amazon never finishes is given up after 3 hours", async () => {
     const sp = fakeSp({ getReport: vi.fn(async () => ({ status: "IN_PROGRESS", documentId: null })) });
     await advanceReimbursements({ now: NOW, sp });

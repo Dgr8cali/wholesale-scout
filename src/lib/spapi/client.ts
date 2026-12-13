@@ -177,7 +177,7 @@ export class SpApiClient {
   }
 
   /** Signed request with retries on 429 and 5xx (exponential backoff, 4 attempts). */
-  async request<T>(op: string, method: "GET" | "POST", path: string, opts: { query?: Record<string, string>; body?: unknown } = {}): Promise<T> {
+  async request<T>(op: string, method: "GET" | "POST", path: string, opts: { query?: Record<string, string>; body?: unknown; /** No retry on a 429 (the caller backs off itself). */ failFast429?: boolean } = {}): Promise<T> {
     const url = new URL(path, this.config.endpoint);
     for (const [k, v] of Object.entries(opts.query ?? {})) url.searchParams.set(k, v);
 
@@ -198,7 +198,7 @@ export class SpApiClient {
       const retryable = res.status === 429 || res.status >= 500;
       if (res.status === 429) this.drain(op);
       if (res.status === 401 || res.status === 403) this.token = null;
-      if (!retryable || attempt >= 3) {
+      if (!retryable || attempt >= 3 || (res.status === 429 && opts.failFast429)) {
         const body = await res.json().catch(() => undefined);
         const msg = (body as { errors?: { message?: string }[] } | undefined)?.errors?.[0]?.message;
         throw new SpApiError(`SP-API ${op} ${res.status}${msg ? `: ${msg}` : ""}`, res.status, body);
@@ -266,8 +266,9 @@ export class SpApiClient {
   }
 
   /** Ask Amazon for a report over [start, end]; it's generated in the background (see getReport). */
-  async createReport(reportType: string, start: Date, end: Date, options?: Record<string, string>): Promise<string> {
+  async createReport(reportType: string, start: Date, end: Date, options?: Record<string, string>, call: { failFast429?: boolean } = {}): Promise<string> {
     const r = await this.request<{ reportId: string }>("createReport", "POST", "/reports/2021-06-30/reports", {
+      failFast429: call.failFast429,
       body: { reportType, marketplaceIds: [this.config.marketplaceId], dataStartTime: start.toISOString(), dataEndTime: end.toISOString(), ...(options ? { reportOptions: options } : {}) },
     });
     return r.reportId;
