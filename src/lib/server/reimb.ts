@@ -12,7 +12,7 @@ import "server-only";
  * watchdog ticks every 5 minutes; Amazon allows about one a minute, shared with the other report pulls).
  */
 import { ukDate, ukMinutes } from "../adsapi/reports";
-import { CLAIM_LABEL, CLAIM_TYPES, caseText, mergeReimbSettings, reconcile, runChecks, type Candidate, type ClaimRow, type ClaimStatus, type ClaimType, type Evidence, type InboundShipment, type ReimbSettings } from "../reimb/checks";
+import { CLAIM_LABEL, CLAIM_TYPES, caseText, isTrid, mergeReimbSettings, needsTrid, reconcile, runChecks, type Candidate, type ClaimRow, type ClaimStatus, type ClaimType, type Evidence, type InboundShipment, type ReimbSettings } from "../reimb/checks";
 import { parseLedger, parseReimbursements, parseReturns, type LedgerRow, type ReimbRow, type ReturnRow } from "../reimb/parse";
 import { getSpApi, isSpTokenRejected, SpApiError, type SpApiClient } from "../spapi/client";
 import { chunks, db, must, selectAll } from "./db";
@@ -302,12 +302,12 @@ export async function recomputeClaims(now = new Date()): Promise<{ counts: { cla
   const at = iso(now);
   const data = (c: Candidate) => ({
     claim_key: c.key, type: c.type, asin: c.asin, fnsku: c.fnsku, sku: c.sku, units: c.units, value: c.value, unit_price: c.unitPrice, unit_cost: c.unitCost,
-    event_date: c.eventDate, claim_from: c.claimFrom, deadline: c.deadline, evidence: { ...c.evidence, netted: c.netted, state: c.state }, last_seen_at: at, updated_at: at,
+    event_date: c.eventDate, claim_from: c.claimFrom, deadline: c.deadline, evidence: { ...c.evidence, netted: c.netted, state: c.state, review: c.review ?? null }, last_seen_at: at, updated_at: at,
   });
   const d = db();
   // New claims are written as Open; existing ones keep their status unless it changes below.
   const known = new Set(existing.map((e) => e.claim_key));
-  const fresh = rec.upserts.filter((u) => !known.has(u.candidate.key)).map((u) => ({ ...data(u.candidate), status: "open" }));
+  const fresh = rec.upserts.filter((u) => !known.has(u.candidate.key)).map((u) => ({ ...data(u.candidate), status: u.candidate.review ? "review" : "open", status_reason: u.candidate.review ?? null }));
   const kept = rec.upserts.filter((u) => known.has(u.candidate.key)).map((u) => data(u.candidate));
   for (const c of chunks(fresh, 300)) must(await d.from("reimb_claims").upsert(c, { onConflict: "claim_key" }), "save claims");
   for (const c of chunks(kept, 300)) must(await d.from("reimb_claims").upsert(c, { onConflict: "claim_key" }), "save claims");
@@ -318,7 +318,7 @@ export async function recomputeClaims(now = new Date()): Promise<{ counts: { cla
       ...(u.status === "dismissed" ? { dismissed_at: at } : {}),
     }).eq("claim_key", u.candidate.key), "claim status");
   }
-  for (const c of chunks(rec.deletes, 200)) if (c.length) must(await d.from("reimb_claims").delete().in("id", c).eq("status", "open"), "remove claims");
+  for (const c of chunks(rec.deletes, 200)) if (c.length) must(await d.from("reimb_claims").delete().in("id", c).in("status", ["open", "review"]), "remove claims");
   return { counts: rec.counts, written: rec.upserts.length, removed: rec.deletes.length };
 }
 
@@ -462,10 +462,14 @@ export async function startReimbPassNow(now = new Date()): Promise<{ started: bo
 export interface ClaimView {
   id: string; type: ClaimType; typeLabel: string; asin: string | null; fnsku: string | null; sku: string | null; units: number; value: number;
   unitPrice: number | null; unitCost: number | null; eventDate: string; claimFrom: string | null; deadline: string | null; daysLeft: number | null;
-  evidence: Evidence & { state?: Candidate["state"]; netted?: Candidate["netted"] }; status: ClaimStatus; statusReason: string | null; caseId: string | null;
+  evidence: Evidence & { state?: Candidate["state"]; netted?: Candidate["netted"]; review?: string | null }; status: ClaimStatus; statusReason: string | null; caseId: string | null;
+  /** The portal's transaction item ID, entered by you (no API gives it); in the case text. */
+  trid: string | null;
+  /** The case form will want a TRID this claim doesn't have yet. */
+  needsTrid: boolean;
   filedAt: string | null; reimbursedAt: string | null; reimbursementId: string | null; dismissedAt: string | null; updatedAt: string;
 }
-type ClaimDb = { id: string; type: ClaimType; asin: string | null; fnsku: string | null; sku: string | null; units: number; value: number; unit_price: number | null; unit_cost: number | null; event_date: string; claim_from: string | null; deadline: string | null; evidence: ClaimView["evidence"]; status: ClaimStatus; status_reason: string | null; case_id: string | null; filed_at: string | null; reimbursed_at: string | null; reimbursement_id: string | null; dismissed_at: string | null; updated_at: string };
+type ClaimDb = { id: string; type: ClaimType; asin: string | null; fnsku: string | null; sku: string | null; units: number; value: number; unit_price: number | null; unit_cost: number | null; event_date: string; claim_from: string | null; deadline: string | null; evidence: ClaimView["evidence"]; status: ClaimStatus; status_reason: string | null; case_id: string | null; trid: string | null; filed_at: string | null; reimbursed_at: string | null; reimbursement_id: string | null; dismissed_at: string | null; updated_at: string };
 
 const daysBetween = (a: string, b: string) => Math.round((Date.parse(`${b}T12:00:00Z`) - Date.parse(`${a}T12:00:00Z`)) / DAY);
 const view = (r: ClaimDb, today: string): ClaimView => ({
@@ -473,7 +477,7 @@ const view = (r: ClaimDb, today: string): ClaimView => ({
   unitPrice: r.unit_price == null ? null : Number(r.unit_price), unitCost: r.unit_cost == null ? null : Number(r.unit_cost),
   eventDate: String(r.event_date).slice(0, 10), claimFrom: r.claim_from ? String(r.claim_from).slice(0, 10) : null, deadline: r.deadline ? String(r.deadline).slice(0, 10) : null,
   daysLeft: r.deadline ? daysBetween(today, String(r.deadline).slice(0, 10)) : null,
-  evidence: r.evidence ?? { summary: "", facts: [] }, status: r.status, statusReason: r.status_reason, caseId: r.case_id, filedAt: r.filed_at,
+  evidence: r.evidence ?? { summary: "", facts: [] }, status: r.status, statusReason: r.status_reason, caseId: r.case_id, trid: r.trid ?? null, needsTrid: needsTrid({ type: r.type, trid: r.trid }), filedAt: r.filed_at,
   reimbursedAt: r.reimbursed_at, reimbursementId: r.reimbursement_id, dismissedAt: r.dismissed_at, updatedAt: r.updated_at,
 });
 /** Value, then the nearest deadline. */
@@ -482,7 +486,8 @@ export const byValue = (a: ClaimView, b: ClaimView) => b.value - a.value || (a.d
 export interface ReimbOverview {
   configured: boolean;
   sync: { pass: string | null; backfilledAt: string | null; lastFinishedAt: string | null; lastError: string | null; unavailable: Record<string, string>; stats: ReimbStats; queue: { queued: number; requested: number; failed: number } };
-  totals: { open: number; openValue: number; filed: number; filedValue: number; reimbursed90: number; reimbursed90Count: number; dueIn7: number };
+  /** review: "For review" claims, not in openValue. */
+  totals: { open: number; openValue: number; review: number; reviewValue: number; filed: number; filedValue: number; reimbursed90: number; reimbursed90Count: number; dueIn7: number };
   byType: { type: ClaimType; label: string; open: number; value: number }[];
   claims: ClaimView[];
   settings: ReimbSettings;
@@ -492,19 +497,19 @@ export async function reimbOverview(now = new Date()): Promise<ReimbOverview> {
   const today = ukDate(now);
   const s = await state().catch(() => null);
   const settings = await reimbSettings().catch(() => mergeReimbSettings(null));
-  if (!s) return { configured: false, sync: { pass: null, backfilledAt: null, lastFinishedAt: null, lastError: null, unavailable: {}, stats: {}, queue: { queued: 0, requested: 0, failed: 0 } }, totals: { open: 0, openValue: 0, filed: 0, filedValue: 0, reimbursed90: 0, reimbursed90Count: 0, dueIn7: 0 }, byType: [], claims: [], settings };
+  if (!s) return { configured: false, sync: { pass: null, backfilledAt: null, lastFinishedAt: null, lastError: null, unavailable: {}, stats: {}, queue: { queued: 0, requested: 0, failed: 0 } }, totals: { open: 0, openValue: 0, review: 0, reviewValue: 0, filed: 0, filedValue: 0, reimbursed90: 0, reimbursed90Count: 0, dueIn7: 0 }, byType: [], claims: [], settings };
   const rows = await selectAll<ClaimDb>("reimb_claims", "*", ["claim_key"]);
   const claims = rows.map((r) => view(r, today)).sort(byValue);
   const since90 = iso(new Date(now.getTime() - 90 * DAY));
   const reimb90 = must(await db().from("reimb_reimbursements").select("amount_total, reimbursement_id").gte("approval_date", since90), "reimbursements") as { amount_total: number | null; reimbursement_id: string }[];
   const queue = must(await db().from("reimb_reports").select("status").gte("created_at", s.pass_started_at ?? iso(new Date(now.getTime() - DAY))), "report queue") as { status: string }[];
-  const open = claims.filter((c) => c.status === "open"), filed = claims.filter((c) => c.status === "filed");
+  const open = claims.filter((c) => c.status === "open"), filed = claims.filter((c) => c.status === "filed"), review = claims.filter((c) => c.status === "review");
   const sum = (xs: ClaimView[]) => Math.round(xs.reduce((a, c) => a + c.value, 0) * 100) / 100;
   return {
     configured: !!getSpApi(),
     sync: { pass: s.pass, backfilledAt: s.backfilled_at, lastFinishedAt: s.last_pass_finished_at, lastError: s.last_error, unavailable: s.unavailable, stats: s.stats, queue: { queued: queue.filter((q) => q.status === "queued").length, requested: queue.filter((q) => q.status === "requested").length, failed: queue.filter((q) => q.status === "failed").length } },
     totals: {
-      open: open.length, openValue: sum(open), filed: filed.length, filedValue: sum(filed),
+      open: open.length, openValue: sum(open), review: review.length, reviewValue: sum(review), filed: filed.length, filedValue: sum(filed),
       reimbursed90: Math.round(reimb90.reduce((a, r) => a + Number(r.amount_total ?? 0), 0) * 100) / 100, reimbursed90Count: new Set(reimb90.map((r) => r.reimbursement_id)).size,
       dueIn7: open.filter((c) => c.daysLeft != null && c.daysLeft >= 0 && c.daysLeft <= 7).length,
     },
@@ -521,12 +526,14 @@ async function claim(id: string): Promise<ClaimDb> {
 const bad = (m: string) => Object.assign(new Error(m), { status: 400 });
 
 /** Mark a claim Filed (you filed the case in Seller Central), with its case ID if you have it. */
-export async function fileClaim(id: string, caseId?: string | null): Promise<ClaimView> {
+export async function fileClaim(id: string, caseId?: string | null, trid?: string | null): Promise<ClaimView> {
   const c = await claim(id);
   if (c.status === "reimbursed") throw bad("This claim is already reimbursed.");
   const cid = (caseId ?? "").trim().slice(0, 40) || null;
   if (cid && !/^[A-Za-z0-9-]+$/.test(cid)) throw bad("A case ID is letters, digits and dashes.");
-  must(await db().from("reimb_claims").update({ status: "filed", case_id: cid ?? c.case_id, filed_at: iso(new Date()), status_reason: null, dismissed_at: null, updated_at: iso(new Date()) }).eq("id", id), "claim");
+  const t = (trid ?? "").trim() || null;
+  if (t && !isTrid(t)) throw bad("A TRID is the transaction item ID from Amazon's portal: digits only.");
+  must(await db().from("reimb_claims").update({ status: "filed", case_id: cid ?? c.case_id, trid: t ?? c.trid, filed_at: iso(new Date()), status_reason: null, dismissed_at: null, updated_at: iso(new Date()) }).eq("id", id), "claim");
   return view(await claim(id), ukDate(new Date()));
 }
 
@@ -540,18 +547,29 @@ export async function dismissClaim(id: string, reason: string): Promise<ClaimVie
   return view(await claim(id), ukDate(new Date()));
 }
 
-/** Back to Open (a dismissal or a filing undone). */
+/** The portal's transaction item ID for a claim (Amazon's case form asks for it on warehouse damage); empty clears it. */
+export async function setClaimTrid(id: string, trid: string): Promise<ClaimView> {
+  const t = (trid ?? "").trim();
+  if (t && !isTrid(t)) throw bad("A TRID is the transaction item ID from Amazon's Inventory Defect and Reimbursement portal: digits only.");
+  await claim(id);
+  must(await db().from("reimb_claims").update({ trid: t || null, updated_at: iso(new Date()) }).eq("id", id), "claim");
+  return view(await claim(id), ukDate(new Date()));
+}
+
+/** Back to Open, or For review when the checks put it there (a dismissal or a filing undone). */
 export async function reopenClaim(id: string): Promise<ClaimView> {
   const c = await claim(id);
   if (c.status === "reimbursed") throw bad("This claim is already reimbursed.");
-  must(await db().from("reimb_claims").update({ status: "open", status_reason: null, dismissed_at: null, filed_at: null, updated_at: iso(new Date()) }).eq("id", id), "claim");
+  const review = c.evidence?.review ?? null;
+  must(await db().from("reimb_claims").update({ status: review ? "review" : "open", status_reason: review, dismissed_at: null, filed_at: null, updated_at: iso(new Date()) }).eq("id", id), "claim");
   return view(await claim(id), ukDate(new Date()));
 }
 
 /** The Seller Central case message for a claim (you file it yourself). */
-export async function claimCaseText(id: string): Promise<string> {
+export async function claimCaseText(id: string): Promise<{ text: string; needsTrid: boolean }> {
   const c = await claim(id);
-  return caseText({ type: c.type, asin: c.asin, fnsku: c.fnsku, sku: c.sku, units: c.units, event_date: String(c.event_date).slice(0, 10), evidence: c.evidence });
+  const input = { type: c.type, asin: c.asin, fnsku: c.fnsku, sku: c.sku, units: c.units, event_date: String(c.event_date).slice(0, 10), evidence: c.evidence, trid: c.trid };
+  return { text: caseText(input), needsTrid: needsTrid(input) };
 }
 
 /** For Today: open claims, their value and the nearest deadline (cheap: open rows only). */

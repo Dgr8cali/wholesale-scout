@@ -31,9 +31,10 @@ beforeEach(() => {
     { sku: "SKU-B", asin: B, fulfillable: 0, reserved: 0, inbound: 0, updated_at: "2026-12-14T06:00:00Z" },
   ];
   t.amazon_sales = [
-    { asin: A, day: day(3), channel: "Amazon.co.uk", units: 30 },
-    { asin: A, day: day(10), channel: "Amazon.co.uk", units: 26 },
-    { asin: A, day: day(45), channel: "Amazon.co.uk", units: 999 }, // older than 30 days
+    { asin: A, day: day(3), channel: "Amazon", units: 30 },
+    { asin: A, day: day(10), channel: "Amazon", units: 26 },
+    { asin: A, day: day(5), channel: "Merchant", units: 6 }, // self-ship: total rate, not FBA's
+    { asin: A, day: day(45), channel: "Amazon", units: 999 }, // older than 30 days
   ];
 });
 
@@ -41,10 +42,12 @@ describe("stock per ASIN (MCP product tools)", () => {
   it("FBA sellable, reserved and inbound summed over SKUs; home from Stock's ledger (archived left out); total and days of cover", async () => {
     const s = (await stockForAsins([A, B, C])).get(A)!;
     expect(s).toMatchObject({ fbaSellable: 60, fbaReserved: 5, fbaInbound: 20, home: 42, tiktokFbt: 0, total: 127, inStock: true, fbaSyncedAt: "2026-12-14T06:30:00Z" });
-    // Amazon's 56 units over 30 days once (not once per item), plus 4 home sales.
-    expect(s.perDay).toBe(2);
-    expect(s.daysOfCover).toBe(63.5);
-    expect(s.fbaDaysOfCover).toBe(32.1); // 60 ÷ (56/30)
+    // Amazon's 62 units over 30 days once (not once per item), plus 4 home sales.
+    expect(s.perDay).toBe(2.2);
+    expect(s.daysOfCover).toBe(57.7); // total cover: 127 ÷ 2.2
+    // FBA cover: 60 sellable ÷ the faster FBA rate: 56 in the last 14 days (4 a day) beats 56/30.
+    expect(s.fbaPerDay).toBe(4);
+    expect(s.fbaDaysOfCover).toBe(15);
   });
 
   it("nothing anywhere: zero stock, 0 days; no sales: cover unknown; nothing written", async () => {

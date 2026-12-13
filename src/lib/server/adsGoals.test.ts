@@ -70,6 +70,12 @@ describe("resolving goals", () => {
     expect((await resolveGoals([{ asin: A, breakEvenAcos: 0.4 }]))[A].resolved).toMatchObject({ preset: "profit", pauseAll: true });
     m.stockForAsins.mockResolvedValue(new Map([[A, { fbaSellable: 50, total: 80, daysOfCover: null }]]));
     expect((await resolveGoals([{ asin: A, breakEvenAcos: 0.4 }]))[A].resolved.preset).toBe("clear_stock");
+    // Total cover, not FBA cover: 721 days in total (home stock) with 47 at FBA is still overstock.
+    m.stockForAsins.mockResolvedValue(new Map([[A, { fbaSellable: 85, total: 985, daysOfCover: 721, fbaDaysOfCover: 47 }]]));
+    expect((await resolveGoals([{ asin: A, breakEvenAcos: 0.4 }]))[A].resolved).toMatchObject({ preset: "clear_stock", pauseAll: false });
+    // …and 30 days in total with 300 at FBA is not.
+    m.stockForAsins.mockResolvedValue(new Map([[A, { fbaSellable: 300, total: 300, daysOfCover: 30, fbaDaysOfCover: 300 }]]));
+    expect((await resolveGoals([{ asin: A, breakEvenAcos: 0.4 }]))[A].resolved.preset).toBe("profit");
     // All Custom: no stock read at all.
     m.stockForAsins.mockClear();
     db.tables.ads_products = [{ asin: A }];

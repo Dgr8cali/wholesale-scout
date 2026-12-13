@@ -17,11 +17,22 @@ export const CLAIM_LABEL: Record<ClaimType, string> = {
   inbound_shortfall: "Inbound shortfall",
   fee_change: "FBA fee changed (flag)",
 };
-export const CLAIM_STATUSES = ["open", "filed", "reimbursed", "dismissed"] as const;
+/** review: shown "For review", not counted as owed (Amazon usually rules it ineligible; check its portal). */
+export const CLAIM_STATUSES = ["open", "review", "filed", "reimbursed", "dismissed"] as const;
 export type ClaimStatus = (typeof CLAIM_STATUSES)[number];
 
 /** Amazon's current FBA inventory reimbursement policy (UK). Check it: the windows below are yours to keep in step. */
 export const POLICY_URL = "https://sellercentral.amazon.co.uk/help/hub/reference/external/G200213130";
+/**
+ * Amazon's Inventory Defect and Reimbursement portal: its verdict on each unit (reconciled, eligible or not)
+ * and the transaction item ID (TRID) a warehouse lost/damaged case needs. No SP-API report or endpoint
+ * exposes it, so every claim links here.
+ */
+export const PORTAL_URL = "https://sellercentral.amazon.co.uk/inventory-reimbursement/overview";
+/** Types whose case form asks for a TRID. */
+export const TRID_TYPES: readonly ClaimType[] = ["lost_damaged", "return_damage"];
+/** A TRID as the portal shows it: digits (14 in the examples seen). */
+export const isTrid = (s: string) => /^\d{10,20}$/.test(s.trim());
 
 /**
  * Waiting periods (days after the event before a claim makes sense: Amazon reconciles or reimburses
@@ -41,7 +52,8 @@ export interface ReimbSettings {
 export const DEFAULT_REIMB_SETTINGS: ReimbSettings = {
   lostWaitDays: 30, lostWindowDays: 60,
   refundWaitDays: 45, refundWindowDays: 105,
-  returnWaitDays: 0, returnWindowDays: 60,
+  // Amazon reconciles most returns itself within days: nothing is shown before 10.
+  returnWaitDays: 10, returnWindowDays: 60,
   inboundWaitDays: 15, inboundWindowDays: 75,
   feeChangePct: 5, feeMinUnits: 3,
 };
@@ -118,6 +130,8 @@ export interface Candidate {
   /** Units × your average sale price (the fee check: the extra fee × units). */
   value: number;
   evidence: Evidence;
+  /** Set: shown "For review" (not counted as owed), with why. */
+  review?: string;
 }
 
 /* ===================== helpers ===================== */
@@ -256,7 +270,8 @@ function lostDamaged(x: CheckInputs, cat: ReturnType<typeof catalogue>): Candida
           facts: [
             { label: "Ledger date", value: l.date },
             ...(l.fcs.size ? [{ label: "Fulfilment centre", value: [...l.fcs].join(", ") }] : []),
-            ...(l.refs.size ? [{ label: "Reference ID", value: [...l.refs].join(", ") }] : []),
+            // The ledger's Reference ID isn't the portal's TRID (the 14 Nov 2026 unit: 20020787920698 in the ledger, 20020787920701 in the portal).
+            ...(l.refs.size ? [{ label: "Ledger reference ID (not the TRID)", value: [...l.refs].join(", ") }] : []),
             ...(l.reimbIds.length ? [{ label: "Reimbursement ID", value: l.reimbIds.join(", ") }] : []),
           ],
         },
@@ -321,7 +336,8 @@ function returnDamage(x: CheckInputs, cat: ReturnType<typeof catalogue>): Candid
   const out: Candidate[] = [];
   for (const r of x.returns) {
     const disp = up(r.disposition), reason = up(r.reason);
-    const amazonSide = AMAZON_SIDE_DISPOSITIONS.includes(disp) || (disp === "CUSTOMER_DAMAGED" && AMAZON_SIDE_REASONS.includes(reason));
+    const customer = disp === "CUSTOMER_DAMAGED";
+    const amazonSide = AMAZON_SIDE_DISPOSITIONS.includes(disp) || (customer && AMAZON_SIDE_REASONS.includes(reason));
     if (!amazonSide) continue;
     const reimbs = x.reimbursements.filter((z) => r.orderId && z.orderId === r.orderId && (z.sku === r.sku || (r.fnsku != null && z.fnsku === r.fnsku)));
     const statusReimbursed = /reimburs/i.test(r.status ?? "");
@@ -337,12 +353,15 @@ function returnDamage(x: CheckInputs, cat: ReturnType<typeof catalogue>): Candid
       eventDate: date, netted: { found: 0, returned: 0, reimbursed, reimbursementIds: [...new Set(reimbs.map((z) => z.reimbursementId))] },
       unitPrice: price, unitCost: cat.unitCost(sku, asin), value: r2(units * (price ?? 0)),
       evidence: {
-        summary: `Return of order ${r.orderId ?? "?"} on ${date}: disposition ${disp || "?"}, reason ${reason || "?"}${r.status ? `, status ${r.status}` : ""}. For review: the disposition suggests carrier or warehouse damage, not the customer.`,
+        summary: customer
+          ? `Return of order ${r.orderId ?? "?"} on ${date}: disposition ${disp}, reason ${reason || "?"}${r.status ? `, status ${r.status}` : ""}. For review: the reason names the warehouse or carrier, but a customer-damaged disposition is usually reconciled by Amazon as ineligible. Check the unit in Amazon's portal before filing.`
+          : `Return of order ${r.orderId ?? "?"} on ${date}: disposition ${disp || "?"}, reason ${reason || "?"}${r.status ? `, status ${r.status}` : ""}. The disposition records carrier or warehouse damage, not the customer.`,
         facts: [
           ...(r.orderId ? [{ label: "Order ID", value: r.orderId }] : []), { label: "Return date", value: date },
           ...(r.lpn ? [{ label: "License plate number", value: r.lpn }] : []), ...(r.fc ? [{ label: "Fulfilment centre", value: r.fc }] : []),
         ],
       },
+      ...(customer ? { review: "Customer-damaged disposition: Amazon usually rules it ineligible. Check the unit in its portal" } : {}),
     });
   }
   return out;
@@ -475,7 +494,7 @@ export interface ClaimRow {
   id: string; claim_key: string; status: ClaimStatus; case_id: string | null; filed_at: string | null; reimbursement_id: string | null;
 }
 export interface Reconciled {
-  /** Rows to write (new ones open), with any status change. */
+  /** Rows to write (new ones open, or review when the candidate is for review), with any status change. */
   upserts: { candidate: Candidate; status?: ClaimStatus; statusReason?: string | null; reimbursementId?: string | null; reimbursedAt?: string | null }[];
   /** Open rows no longer a claim (found, returned, past the deadline, or no longer in the data). */
   deletes: string[];
@@ -500,36 +519,48 @@ export function reconcile(existing: ClaimRow[], candidates: Candidate[], reimbur
     out.counts[c.state === "claim" ? "claims" : c.state]++;
     const caseHit = ex?.status === "filed" && ex.case_id ? byCase.get(ex.case_id) : undefined;
     if (caseHit) { out.upserts.push({ candidate: c, status: "reimbursed", reimbursementId: caseHit.reimbursementId, reimbursedAt: at, statusReason: `Reimbursement ${caseHit.reimbursementId} for case ${ex!.case_id}` }); continue; }
+    const unsent = (st: ClaimStatus | undefined) => st === "open" || st === "review";
     if (c.state === "settled") {
-      if (!ex || (ex.status !== "open" && ex.status !== "filed")) { if (ex) out.upserts.push({ candidate: c }); continue; }
+      if (!ex || (!unsent(ex.status) && ex.status !== "filed")) { if (ex) out.upserts.push({ candidate: c }); continue; }
       const rid = c.netted.reimbursementIds.at(-1);
       if (rid) out.upserts.push({ candidate: c, status: "reimbursed", reimbursementId: rid, reimbursedAt: at, statusReason: `Reimbursement ${rid}` });
-      else if (ex.status === "open") out.deletes.push(ex.id);
+      else if (unsent(ex.status)) out.deletes.push(ex.id);
       else out.upserts.push({ candidate: c, status: "dismissed", statusReason: "Settled without a reimbursement: the units were found or returned (automatic)" });
       continue;
     }
-    if (c.state === "claim") { out.upserts.push({ candidate: c }); continue; }
+    if (c.state === "claim") {
+      // An open claim the checks now put up for review moves to review (and back); yours (filed, dismissed…) stay.
+      const want: ClaimStatus = c.review ? "review" : "open";
+      out.upserts.push(ex && unsent(ex.status) && ex.status !== want ? { candidate: c, status: want, statusReason: c.review ?? null } : { candidate: c });
+      continue;
+    }
     // Waiting or past the deadline: kept only when it's already yours to track.
     if (!ex) continue;
-    if (c.state === "expired" && ex.status === "open") out.deletes.push(ex.id);
+    if (c.state === "expired" && unsent(ex.status)) out.deletes.push(ex.id);
     else out.upserts.push({ candidate: c });
   }
   for (const e of existing) {
     if (seen.has(e.claim_key)) continue;
     if (e.status === "filed" && e.case_id && byCase.get(e.case_id)) continue; // handled when it's seen; out of the data now: left as is
-    if (e.status === "open") out.deletes.push(e.id);
+    if (e.status === "open" || e.status === "review") out.deletes.push(e.id);
   }
   return out;
 }
 
 /* ===================== the case text ===================== */
 
-export interface CaseInput { type: ClaimType; asin: string | null; fnsku: string | null; sku: string | null; units: number; event_date: string; evidence: Evidence }
+export interface CaseInput { type: ClaimType; asin: string | null; fnsku: string | null; sku: string | null; units: number; event_date: string; evidence: Evidence; trid?: string | null }
+
+/** Whether the case form will want a TRID this claim doesn't have yet. */
+export const needsTrid = (c: Pick<CaseInput, "type" | "trid">) => TRID_TYPES.includes(c.type) && !c.trid;
 
 /** A short, factual Seller Central case message with the IDs (you file it yourself). */
 export function caseText(c: CaseInput): string {
   const item = [c.asin && `ASIN ${c.asin}`, c.fnsku && `FNSKU ${c.fnsku}`, c.sku && `SKU ${c.sku}`].filter(Boolean).join(", ");
-  const facts = c.evidence.facts.map((f) => `- ${f.label}: ${f.value}`).join("\n");
+  const tridLine = TRID_TYPES.includes(c.type)
+    ? [c.trid ? `- Transaction item ID (TRID): ${c.trid}` : `- Transaction item ID (TRID): [fetch it from the Inventory Defect and Reimbursement portal before filing: ${PORTAL_URL}]`]
+    : [];
+  const facts = [...tridLine, ...c.evidence.facts.map((f) => `- ${f.label}: ${f.value}`)].join("\n");
   const ask: Record<ClaimType, string> = {
     lost_damaged: `Please investigate and reimburse the ${c.units} unit${c.units === 1 ? "" : "s"} that the inventory ledger shows as lost or damaged in your fulfilment centre and that haven't been found or reimbursed.`,
     refund_not_returned: `The customer was refunded, but the inventory hasn't been returned to my FBA stock and no reimbursement has been issued. Please reimburse the ${c.units} unit${c.units === 1 ? "" : "s"}.`,

@@ -25,7 +25,7 @@ Every product starts on **Custom**, which keeps the target, rules and limits you
 | **Grow** | BE × 1.0 | Harvest, N-gram winner, Bid up and Placement on. Bid down when ACoS is over target × 1.2. |
 | **Profit** | BE × 0.65 | Bid down, Negative, N-gram negative and Pause on. Bid up only for keywords under target × 0.6. Budgets may only be cut. Dayparting may cut bids, but not raise them. |
 | **Defend** | BE × 1.1 for brand keywords, Profit's elsewhere | Exact keywords with your brand name in them, and the top 10 converting search terms, run at the higher target and may be bid up. A product-targeting campaign on your own ASINs is proposed if there isn't one. |
-| **Clear stock** | BE × 1.5 while days of cover are over 120 | Below 120 days it runs as Profit. When FBA stock reaches 0, every campaign is proposed paused. |
+| **Clear stock** | BE × 1.5 while total days of cover (everything you hold, at the last 30 days' sales) are over 120 | Below 120 days it runs as Profit. When FBA stock reaches 0, every campaign is proposed paused. |
 
 If the product has no break-even ACoS yet (no price or fees), the goal's rules apply but its own target stays.
 

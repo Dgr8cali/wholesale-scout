@@ -12,19 +12,20 @@ import { SectionTitle } from "@/components/ui/info-tip";
 import { TableSkeleton } from "@/components/ui/skeletons";
 import { StatusChip, type Tone } from "@/components/ui/status-chip";
 import { ChipToggle } from "@/components/ui/chip-toggle";
-import type { ClaimStatus, ClaimType } from "@/lib/reimb/checks";
+import { PORTAL_URL, type ClaimStatus, type ClaimType } from "@/lib/reimb/checks";
 import { api } from "@/lib/ui/client";
 
 interface Claim {
   id: string; type: ClaimType; typeLabel: string; asin: string | null; fnsku: string | null; sku: string | null; units: number; value: number;
   unitPrice: number | null; unitCost: number | null; eventDate: string; claimFrom: string | null; deadline: string | null; daysLeft: number | null;
   evidence: { summary: string; facts: { label: string; value: string }[] }; status: ClaimStatus; statusReason: string | null; caseId: string | null;
+  trid: string | null; needsTrid: boolean;
   filedAt: string | null; reimbursedAt: string | null; reimbursementId: string | null;
 }
 interface Overview {
   configured: boolean;
   sync: { pass: string | null; backfilledAt: string | null; lastFinishedAt: string | null; lastError: string | null; unavailable: Record<string, string>; stats: { lastPass?: Record<string, number>; stored?: Record<string, number> }; queue: { queued: number; requested: number; failed: number } };
-  totals: { open: number; openValue: number; filed: number; filedValue: number; reimbursed90: number; reimbursed90Count: number; dueIn7: number };
+  totals: { open: number; openValue: number; review: number; reviewValue: number; filed: number; filedValue: number; reimbursed90: number; reimbursed90Count: number; dueIn7: number };
   byType: { type: ClaimType; label: string; open: number; value: number }[];
   claims: Claim[];
 }
@@ -33,10 +34,10 @@ const gbp = (v: number | null | undefined) => (v == null ? "—" : `£${v.toFixe
 const day = (d: string | null) => (d ? new Date(`${d.slice(0, 10)}T12:00:00Z`).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" }) : "—");
 const when = (iso: string | null) => (iso ? new Date(iso).toLocaleString("en-GB", { timeZone: "Europe/London", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) : "—");
 const STATUS: Record<ClaimStatus, { label: string; tone: Tone }> = {
-  open: { label: "Open", tone: "info" }, filed: { label: "Filed", tone: "warn" }, reimbursed: { label: "Reimbursed", tone: "good" }, dismissed: { label: "Dismissed", tone: "neutral" },
+  open: { label: "Open", tone: "info" }, review: { label: "For review", tone: "neutral" }, filed: { label: "Filed", tone: "warn" }, reimbursed: { label: "Reimbursed", tone: "good" }, dismissed: { label: "Dismissed", tone: "neutral" },
 };
 const SOURCE: Record<string, string> = { ledger: "Inventory ledger", reimbursements: "Reimbursements", returns: "Customer returns", inbound: "Inbound shipments (v2024-03-20)", inboundV0: "Inbound shipments (v0)" };
-type Filter = "open" | "filed" | "done" | "all";
+type Filter = "open" | "review" | "filed" | "done" | "all";
 
 function Tile({ icon, label, value, hint }: { icon: React.ReactNode; label: string; value: string; hint?: string }) {
   return (
@@ -67,11 +68,25 @@ export function Reimbursements() {
     try { await api(`/api/reimbursements/claims/${c.id}`, { method: "POST", json: body }); toast.success(done); await load(); }
     catch (e) { toast.error((e as Error).message); } finally { setBusy(null); }
   };
+  /** Ask for the portal's TRID and save it; null when you'd rather not now. */
+  const askTrid = async (c: Claim): Promise<string | null> => {
+    const trid = await dialogs.prompt({
+      title: "Transaction item ID (TRID) first",
+      label: "TRID from Amazon's portal",
+      description: "Amazon's case form asks for the transaction item ID, and no Amazon API gives it. Open Amazon's Inventory Defect and Reimbursement portal (the link on the row), find this unit, check Amazon hasn't already reconciled it, and paste its TRID here. Leave it empty to copy without one.",
+      confirmLabel: "Save and copy",
+    });
+    if (!trid) return null;
+    await api(`/api/reimbursements/claims/${c.id}`, { method: "POST", json: { action: "trid", trid } });
+    return trid;
+  };
   const copy = async (c: Claim) => {
     try {
-      const r = await api<{ text: string }>(`/api/reimbursements/claims/${c.id}`);
+      if (c.needsTrid && (await askTrid(c))) await load();
+      const r = await api<{ text: string; needsTrid: boolean }>(`/api/reimbursements/claims/${c.id}`);
       await navigator.clipboard.writeText(r.text);
-      toast.success("Case text copied: paste it into a Seller Central case, then mark the claim Filed");
+      if (r.needsTrid) toast.warning("Case text copied without a TRID: fetch it from Amazon's portal and add it before filing");
+      else toast.success("Case text copied: paste it into a Seller Central case, then mark the claim Filed");
     } catch (e) { toast.error((e as Error).message); }
   };
   const file = async (c: Claim) => {
@@ -95,8 +110,8 @@ export function Reimbursements() {
   };
 
   const s = data.sync, t = data.totals;
-  const rows = data.claims.filter((c) => filter === "all" || (filter === "open" ? c.status === "open" : filter === "filed" ? c.status === "filed" : c.status === "reimbursed" || c.status === "dismissed"));
-  const counts = { open: t.open, filed: t.filed, done: data.claims.filter((c) => c.status === "reimbursed" || c.status === "dismissed").length, all: data.claims.length };
+  const rows = data.claims.filter((c) => filter === "all" || (filter === "open" ? c.status === "open" : filter === "review" ? c.status === "review" : filter === "filed" ? c.status === "filed" : c.status === "reimbursed" || c.status === "dismissed"));
+  const counts = { open: t.open, review: t.review, filed: t.filed, done: data.claims.filter((c) => c.status === "reimbursed" || c.status === "dismissed").length, all: data.claims.length };
   const cols: DataColumn<Claim>[] = [
     { id: "type", header: "Type", mobile: "title", sortValue: (c) => c.typeLabel, cell: (c) => <span className="whitespace-nowrap">{c.typeLabel}</span> },
     {
@@ -114,6 +129,7 @@ export function Reimbursements() {
         <div className="space-y-1 text-xs">
           <p className="text-sm">{c.evidence.summary}</p>
           {c.evidence.facts.length > 0 && <p className="num text-muted-foreground">{c.evidence.facts.map((f) => `${f.label}: ${f.value}`).join(" · ")}</p>}
+          <p>{c.trid ? <span className="num">TRID {c.trid} · </span> : c.needsTrid ? <span className="text-warn-ink">No TRID yet · </span> : null}<a className="link" href={PORTAL_URL} target="_blank" rel="noreferrer">Check in Amazon&apos;s portal</a></p>
         </div>
       ),
     },
@@ -132,8 +148,8 @@ export function Reimbursements() {
       cell: (c) => (
         <div className="flex flex-wrap justify-end gap-1">
           {c.status !== "reimbursed" && <Button size="sm" variant="secondary" onClick={() => copy(c)}><ClipboardCopyIcon /> Copy case text</Button>}
-          {c.status === "open" && <Button size="sm" variant="ghost" onClick={() => file(c)} loading={busy === c.id}><FileCheck2Icon /> Mark filed</Button>}
-          {(c.status === "open" || c.status === "filed") && <Button size="sm" variant="ghost" onClick={() => dismiss(c)} disabled={busy === c.id}><XIcon /> Dismiss</Button>}
+          {(c.status === "open" || c.status === "review") && <Button size="sm" variant="ghost" onClick={() => file(c)} loading={busy === c.id}><FileCheck2Icon /> Mark filed</Button>}
+          {(c.status === "open" || c.status === "review" || c.status === "filed") && <Button size="sm" variant="ghost" onClick={() => dismiss(c)} disabled={busy === c.id}><XIcon /> Dismiss</Button>}
           {(c.status === "dismissed" || c.status === "filed") && <Button size="sm" variant="ghost" onClick={() => act(c, { action: "reopen" }, "Back to Open")} disabled={busy === c.id}><RotateCcwIcon /> Reopen</Button>}
         </div>
       ),
@@ -155,7 +171,7 @@ export function Reimbursements() {
       </div>
 
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <Tile icon={<ReceiptIcon />} label="Open possible claims" value={String(t.open)} hint={t.filed ? `${t.filed} filed, waiting (${gbp(t.filedValue)})` : undefined} />
+        <Tile icon={<ReceiptIcon />} label="Open possible claims" value={String(t.open)} hint={[t.filed ? `${t.filed} filed, waiting (${gbp(t.filedValue)})` : "", t.review ? `${t.review} for review (${gbp(t.reviewValue)}, not counted)` : ""].filter(Boolean).join(" · ") || undefined} />
         <Tile icon={<PoundSterlingIcon />} label="£ estimated (open)" value={gbp(t.openValue)} hint="Units × your average sale price" />
         <Tile icon={<ClockIcon />} label="Deadline in 7 days" value={String(t.dueIn7)} hint="Open claims" />
         <Tile icon={<FileCheck2Icon />} label="Reimbursed, last 90 days" value={gbp(t.reimbursed90)} hint={`${t.reimbursed90Count} reimbursement${t.reimbursed90Count === 1 ? "" : "s"} from Amazon`} />
@@ -163,11 +179,11 @@ export function Reimbursements() {
 
       <section className="space-y-3">
         <SectionTitle title="Possible claims">
-          Each row is evidence for a case you file yourself in Seller Central (WS never files one): copy the case text, file it, then mark it Filed. WS marks it Reimbursed when a matching reimbursement appears. Deadlines come from the waiting periods and claim windows in <Link className="link" href="/settings?tab=reimbursements">Settings → Amazon → Reimbursements</Link>; check them against Amazon&apos;s current policy. Sorted by value, then deadline.
+          Each row is evidence for a case you file yourself in Seller Central (WS never files one): copy the case text, file it, then mark it Filed. WS marks it Reimbursed when a matching reimbursement appears. Deadlines come from the waiting periods and claim windows in <Link className="link" href="/settings?tab=reimbursements">Settings → Amazon → Reimbursements</Link>; check them against Amazon&apos;s current policy. Sorted by value, then deadline. <b>For review</b>: returns with a customer-damaged disposition, which Amazon usually reconciles as ineligible; they aren&apos;t counted in the £ open. No Amazon API gives its verdict or the transaction item ID (TRID) the case form asks for, so check each unit in <a className="link" href={PORTAL_URL} target="_blank" rel="noreferrer">Amazon&apos;s Inventory Defect and Reimbursement portal</a> first.
         </SectionTitle>
         <div className="flex flex-wrap gap-1.5" role="group" aria-label="Show">
-          {(["open", "filed", "done", "all"] as const).map((f) => (
-            <ChipToggle key={f} pressed={filter === f} onPressedChange={() => setFilter(f)}>{f === "open" ? "Open" : f === "filed" ? "Filed" : f === "done" ? "Reimbursed or dismissed" : "All"} ({counts[f]})</ChipToggle>
+          {(["open", "review", "filed", "done", "all"] as const).map((f) => (
+            <ChipToggle key={f} pressed={filter === f} onPressedChange={() => setFilter(f)}>{f === "open" ? "Open" : f === "review" ? "For review" : f === "filed" ? "Filed" : f === "done" ? "Reimbursed or dismissed" : "All"} ({counts[f]})</ChipToggle>
           ))}
         </div>
         <DataTable rows={rows} columns={cols} getRowId={(c) => c.id} storageKey="reimb.claims" caption="Possible reimbursement claims"

@@ -7,7 +7,7 @@ vi.mock("./notify", () => ({ notify: vi.fn(async () => ({ state: "sent" })) }));
 vi.mock("./email", () => ({ appUrl: () => "https://ws.test", escapeHtml: (s: string) => s }));
 
 import { notify } from "./notify";
-import { advanceReimbursements, dismissClaim, fileClaim, passWindows, recomputeClaims, reimbFacts, reimbOverview, reopenClaim, saveReimbSettings } from "./reimb";
+import { advanceReimbursements, claimCaseText, dismissClaim, fileClaim, passWindows, recomputeClaims, reimbFacts, reimbOverview, reopenClaim, saveReimbSettings, setClaimTrid } from "./reimb";
 
 const tsv = (rows: string[][]) => rows.map((r) => r.join("\t")).join("\n");
 const LEDGER = tsv([
@@ -226,6 +226,32 @@ describe("inbound v0 (the shipments v2024-03-20 doesn't return)", () => {
     expect((await reimbOverview(NOW)).claims.some((x) => x.type === "inbound_shortfall" && x.evidence.summary.includes("FBA15XYZ"))).toBe(true);
     await advanceReimbursements({ now: new Date("2026-12-15T09:05:00Z"), sp });
     expect(sp.inboundV0Shipments).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("Amazon's verdict: For review and the TRID", () => {
+  it("a customer-damaged return is For review (not in the £ open); Reopen puts it back to review", async () => {
+    reportText.GET_FBA_FULFILLMENT_CUSTOMER_RETURNS_DATA = `${RETURNS}\n${tsv([["2026-11-27T23:24:30+00:00", "203-1111111-2222222", "SKU-A", "B0A", "X001", "1", "LBA4", "CUSTOMER_DAMAGED", "DAMAGED_BY_FC", "IMMEDIATE_DONATION", "LPNWE476713372"]])}`;
+    await runPass(fakeSp());
+    const o = await reimbOverview(NOW);
+    const rev = o.claims.find((c) => c.type === "return_damage")!;
+    expect(rev).toMatchObject({ status: "review", needsTrid: true });
+    expect(rev.statusReason).toMatch(/ineligible/);
+    expect(o.totals.review).toBe(1);
+    expect(o.totals.openValue).toBe(o.claims.filter((c) => c.status === "open").reduce((a, c) => a + c.value, 0));
+    await dismissClaim(rev.id, "Amazon: reconciled, ineligible");
+    await reopenClaim(rev.id);
+    expect((await reimbOverview(NOW)).claims.find((c) => c.id === rev.id)!.status).toBe("review");
+  });
+
+  it("the TRID you enter goes into the case text; a bad one is refused", async () => {
+    await runPass(fakeSp());
+    const lost = (await reimbOverview(NOW)).claims.find((c) => c.type === "lost_damaged")!;
+    expect((await claimCaseText(lost.id))).toMatchObject({ needsTrid: true, text: expect.stringMatching(/TRID\): \[fetch it from the Inventory Defect and Reimbursement portal/) });
+    await expect(setClaimTrid(lost.id, "TRID-12")).rejects.toMatchObject({ status: 400 });
+    expect(await setClaimTrid(lost.id, "20020787920701")).toMatchObject({ trid: "20020787920701", needsTrid: false });
+    expect((await claimCaseText(lost.id)).text).toContain("Transaction item ID (TRID): 20020787920701");
+    expect(await fileClaim(lost.id, "C-9", "20020787920702")).toMatchObject({ status: "filed", trid: "20020787920702" });
   });
 });
 

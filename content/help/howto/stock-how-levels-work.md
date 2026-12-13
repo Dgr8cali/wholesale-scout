@@ -43,4 +43,4 @@ For each item:
 
 ## With Ads and Private label
 
-An item with an ASIN is the same product as its **Ads product** and a **private-label candidate**'s listing: setting a candidate's listing ASIN makes the stock item if there isn't one. **Days of cover per product** (All products, the product page, the Ads stock guard and goals) count FBA sellable, reserved and inbound plus every bucket here, over the last 30 days' sales (Amazon's orders and Stock's other sales).
+An item with an ASIN is the same product as its **Ads product** and a **private-label candidate**'s listing: setting a candidate's listing ASIN makes the stock item if there isn't one. **Days of cover per product** come as two figures. **Total** (All products, the product page, Stock, Reorder and the Clear stock goal) counts FBA sellable, reserved and inbound plus every bucket here, over the last 30 days' sales (Amazon's orders and Stock's other sales). **At FBA** (the Ads stock guard) counts FBA sellable only, over Amazon's FBA sales a day, the faster of the last 14 and 30 days.

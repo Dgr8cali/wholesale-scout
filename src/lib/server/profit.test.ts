@@ -160,6 +160,14 @@ describe("the page and CSV", () => {
     expect(p.tiles.thisMonth.landedMissingUnits).toBe(1);
     expect(p.weeks.find((w) => w.product === ASIN && w.adSpend > 0)).toMatchObject({ adSpend: 6, units: 3 });
     expect(p.titles[ASIN]).toBe("Pill organiser");
+    // The picked range: the last 30 days by default (the same figures as the last-30 tile), per product too.
+    expect(p.picked.range.preset).toBe("30d");
+    expect(p.picked.totals).toEqual(p.tiles.last30);
+    expect(p.picked.products.find((x) => x.asin === ASIN)).toMatchObject({ title: "Pill organiser", units: 3 });
+    const day = ago(2).slice(0, 10);
+    const one = await profitPage(NOW, { preset: "custom", from: day, to: day });
+    expect(one.picked.products.map((x) => x.asin)).toEqual(["B0NOCOST01"]);
+    expect(one.picked.totals.landedMissingUnits).toBe(1);
     const orders = await profitCsv("orders", NOW);
     expect(orders.split("\n")[0]).toBe("Date,Order ID,Type,Channel,SKU,ASIN,Units,Sales,Promotions,Amazon fees,Ad cost,Landed cost,Profit");
     expect(orders).toContain("landed cost missing");

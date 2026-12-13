@@ -1,7 +1,7 @@
 # Wholesale Scout: status
 
 Read this first in a new session. Keep it current: every commit that changes a feature updates
-it (what's built, the backlog, the rough edges). Last updated: 1 Jan 2027 (step 7.2b: one days of cover and one profit figure on All products and the product page, a date-range picker, the sidebar fits 1366×700, the target ACoS's source in the product header, and the inbound shortfall check reading Fulfillment Inbound v0 for shipments v2024-03-20 doesn't return; before that, step 7.2: the FBA reimbursement finder, read-only, in Money → Profit → Reimbursements, with get_reimbursements in the MCP server; the Profit goal harvests; Defend only for your own brand, with My brands in Settings → Business; before that, navigation reorganised: daily use first, one home per concept, 15 sidebar links, every old address redirected; before that, Ads goal modes, step 7.1: one goal per product from its break-even ACoS, every product on Custom, previews, launch-plan suggestions, set_product_goal in the MCP server; before that, stock in the MCP product tools; the MCP server: Claude, as a claude.ai custom connector, uses WS at /mcp with OAuth 2.1; 13 read tools and 11 write tools through the UI's own functions, logged as source 'mcp'; Settings → Security → Connected apps).
+it (what's built, the backlog, the rough edges). Last updated: 2 Jan 2027 (step 7.2c: days of cover split into total cover and FBA cover, the stock guard reading FBA cover at the faster of 14 and 30 days; the date-range picker on Profit; Reimbursements respect Amazon's verdict: customer-damaged returns For review, a 10-day wait, a portal link and the TRID; before that, step 7.2b: one days of cover and one profit figure on All products and the product page, a date-range picker, the sidebar fits 1366×700, the target ACoS's source in the product header, and the inbound shortfall check reading Fulfillment Inbound v0 for shipments v2024-03-20 doesn't return; before that, step 7.2: the FBA reimbursement finder, read-only, in Money → Profit → Reimbursements, with get_reimbursements in the MCP server; the Profit goal harvests; Defend only for your own brand, with My brands in Settings → Business; before that, navigation reorganised: daily use first, one home per concept, 15 sidebar links, every old address redirected; before that, Ads goal modes, step 7.1: one goal per product from its break-even ACoS, every product on Custom, previews, launch-plan suggestions, set_product_goal in the MCP server; before that, stock in the MCP product tools; the MCP server: Claude, as a claude.ai custom connector, uses WS at /mcp with OAuth 2.1; 13 read tools and 11 write tools through the UI's own functions, logged as source 'mcp'; Settings → Security → Connected apps).
 
 Wholesale Scout is a single-user Amazon UK seller's workbench: Next.js 16 (App Router, `proxy.ts`
 sign-in gate: passkeys, email links, extension tokens), self-hosted Supabase (Postgres, RLS on, service-role access from the server only),
@@ -677,6 +677,34 @@ Resend), `ALERT_EMAIL_TO`; a test email from Settings → Notifications reached 
 the server: Netcup blocks outbound mail ports (from the host, `mail.dgr8cali.co.uk` timed out on 465 and 587 on 20 Dec), and Resend
 sends over HTTPS. The SMTP path stays in the code and would be preferred again if `SMTP_HOST/USER/PASS` were set.
 
+## Total and FBA cover, Profit's range, Amazon's verdict on claims (2 Jan 2027)
+
+Step 7.2c. Migration 20270102000100.
+- **Two cover figures, one function** (`lib/stock/cover.ts` `cover()`): **total cover** = `COVER_STOCK` ÷ every sale a day over
+  30 days (as 7.2b; All products, the product page, Stock, Reorder, Clear stock's "over 120 days"); **FBA cover** = FBA sellable
+  only (SP-API `fulfillableQuantity`, which already leaves out reserved units: pending customer orders, FC transfers, FC
+  processing) ÷ Amazon's FBA units a day (`amazon_sales.channel = 'Amazon'`), the faster of 14 and 30 days. `stockForAsins`
+  returns `daysOfCover` (total), `fbaDaysOfCover` and `fbaPerDay`; Ads' `Stock` carries `fbaDaysOfCover`/`fbaUnitsPerDay`/`fbaSource`.
+  7.2b had moved the stock guard to total cover (900 units at home kept the ads on): it now reads FBA cover when present (the old
+  `daysOfCover` otherwise, so older fixtures behave as before), and its reason says what was counted. Clear stock's pause-all
+  stays on FBA sellable 0. UI: "721 d total · 47 d at FBA" on All products and the product header chip (tone from FBA cover
+  against the guard's defaults, amber under 10, red under 3, `fbaCoverTone`; else total's), a **Days at FBA** tile on the Stock
+  tab; the MCP stock view adds `fba_units_per_day`. Rule labels say "days of FBA cover".
+- **Profit's range**: `GET /api/profit?range=|from=&to=` (default 30 days); `profitPage` returns `picked` {range, totals,
+  products}. Money → Profit has the same `DateRangePicker` ("Profit over") over a **Per product** table, and the third tile is
+  Net profit over the picked range.
+- **Reimbursements and Amazon's verdict**: no SP-API report or endpoint exposes the Inventory Defect and Reimbursement portal
+  (status, resolution, TRID): the ledger, reimbursements, returns and removal reports were checked. The ledger's Reference ID
+  is not the TRID (Biotene B00IC4XC6K: ledger 20020787920698, portal 20020787920701). So: a new status **review** ("For
+  review", not in the open £, `totals.review`/`reviewValue`) for CUSTOMER_DAMAGED returns; the damaged-return wait defaults to
+  10 days; every row links to the portal (`PORTAL_URL`); `reimb_claims.trid` is entered by hand (`POST …/claims/[id]`
+  action `trid`, or with `file`; 10–20 digits) and the case text for lost/damaged and damaged-return claims includes it, or
+  says to fetch it from the portal first (Copy asks for it). Reopen returns a review claim to review. MCP
+  `get_reimbursements` takes status `review` and returns `trid`.
+- **Tests**: `cover.test.ts` (both figures, the faster rate), `stockForAsins.test.ts` (FBA channel only, 14 vs 30 days),
+  `rules.test.ts` (the guard fires on low FBA cover with 900 at home; the faster rate slows it), `adsGoals.test.ts` (Clear
+  stock on total cover), `profit.test.ts` (picked range), `checks.test.ts` and `reimb.test.ts` (For review, the wait, TRID).
+
 ## Nav polish, one cover and profit figure, Inbound v0 (1 Jan 2027)
 
 Step 7.2b. Migration 20270101000100.
@@ -691,8 +719,7 @@ Step 7.2b. Migration 20270101000100.
   `GET /api/products/[asin]/profit?…` (`lib/dateRange.ts`: presets 7/30/90 days, this month, last month, custom up to 548 days;
   default the last 30 days). The product page used to show "Profit after ads" (ads' own sales over every imported ad day,
   −£47.59) next to All products' settlement profit (−£77.60); both are now labelled with their range.
-  `components/ui/date-range-picker.tsx` on All products and the product page's Profit tab (Profit itself has no range picker:
-  its tiles are this month, last month and the last 30 days).
+  `components/ui/date-range-picker.tsx` on All products and the product page's Profit tab (Profit got it in 7.2c).
 - **Sidebar**: menu items 32px from `md` up (44px on phones, the drawer), group labels 20px, tighter group padding, Settings
   and Help side by side: about 671px at 1366×700, no scroll.
 - **Product page**: History's intro is one line; the header says the target ACoS the rules use today and where it comes from
@@ -1146,6 +1173,7 @@ The HTTP Basic `APP_PASSWORD` gate is gone. `src/proxy.ts` is the one gate on ev
 
 ## Known rough edges
 
+- **FBA cover chip colours use the guard's default thresholds** (10 and 3 days), not values changed in Ads → Rules; the guard itself uses your values. **No IDR portal API**: Amazon's verdict on a defect and its TRID are read by you in the portal, not by WS.
 - **SB video uploads over 60 MB**: Caddy's `ws.dgr8cali.co.uk` block has `request_body max_size 60MB` (`/etc/caddy/Caddyfile`, not in the repo), so a video above 60 MB is refused with 413 before it reaches the app's streaming upload (cut-off 510 MB). Raise it for `/api/ads/sbsd/assets/upload` (sudo) before uploading a large video.
 - **MCP rate limit is per process** (in memory, like the sign-in limit): a restart resets it. The audit table has no pruning yet.
 - **Review tracker**: Amazon's star rating is its own weighted average, not a plain one, and Keepa gives no per-star counts, so a new 1- or 2-star rating is inferred from the rating and count and flagged only when certain from the rounded figures; one that barely moves the average goes unflagged. Keepa's ratings count can lag Amazon's by a day or so, and Keepa noted Amazon stopped showing a separate review count in April 2025 (the count tracked is the ratings count).

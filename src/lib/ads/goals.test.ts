@@ -74,7 +74,7 @@ describe("each goal's values from break-even ACoS", () => {
   it("Clear stock: BE × 1.5 over 120 days of cover, Profit at or under it, pause-all at FBA 0", () => {
     expect(resolveGoal("clear_stock", { breakEvenAcos: 0.4, daysOfCover: 200, fbaStock: 50 })).toMatchObject({ preset: "clear_stock", targetAcos: 0.6, pauseAll: false });
     expect(resolveGoal("clear_stock", { breakEvenAcos: 0.4, daysOfCover: 120, fbaStock: 50 })).toMatchObject({ preset: "profit", targetAcos: 0.26, budget: "cut" });
-    expect(resolveGoal("clear_stock", { breakEvenAcos: 0.4, daysOfCover: 30, fbaStock: 50 }).note).toMatch(/30 days of cover, not over 120: back to Profit/);
+    expect(resolveGoal("clear_stock", { breakEvenAcos: 0.4, daysOfCover: 30, fbaStock: 50 }).note).toMatch(/30 days of total cover, not over 120: back to Profit/);
     expect(resolveGoal("clear_stock", { breakEvenAcos: 0.4, daysOfCover: 300, fbaStock: 0 })).toMatchObject({ pauseAll: true });
     // A threshold of your own.
     const p = mergePresets({ clear_stock: { coverDays: 60 } });

@@ -14,7 +14,7 @@ order: 3
 |---|---|
 | **Product** | Image, title and ASIN; click to open its page. |
 | **Goal** | The product's ads goal (Launch, Grow, Profit, Defend, Clear stock or Custom). See [Ads goals](/help/howto/ads-goals). |
-| **Stock · cover** | Units held (FBA sellable, reserved and inbound, plus your own self-ship and TikTok stock) and days of cover: those units ÷ units sold a day over the last 30 days (Amazon's orders plus Stock's sales). The product page, Stock and the Ads stock guard use the same figure. |
+| **Stock · cover** | Units held (FBA sellable, reserved and inbound, plus your own self-ship and TikTok stock) and two days-of-cover figures, e.g. "721 d total · 47 d at FBA". **Total**: those units ÷ units sold a day over the last 30 days (Amazon's orders plus Stock's sales); Stock, Reorder and the Clear stock goal use it. **At FBA**: FBA sellable alone (not reserved, inbound or your own stock) ÷ Amazon's FBA units a day, the faster of the last 14 and 30 days; the Ads stock guard uses it, so the chip turns amber under 10 days at FBA and red under 3 however much you hold at home. The product page's header chip and Stock tab show both. |
 | **Buy Box · offers** | Who has the Buy Box at the last listing check, and how many sellers are on the listing. |
 | **ACoS · all ad days** | Advertising cost of sales over every imported ad day, against the product's target and break-even. |
 | **Profit · *range*** | Profit after fees, landed cost and ads from Amazon's settlements, over the range in **Profit over** (the last 30 days unless you change it), from [Profit](/help/howto/ads-profit). The product page's Profit tab has the same picker and shows the same figure for the same range. |

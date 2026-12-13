@@ -7,6 +7,7 @@
  */
 import type { GoalInput } from "./goals";
 import type { BulkChange } from "./bulk";
+import { GUARD_PAUSE_DAYS, GUARD_SLOW_DAYS } from "../stock/cover";
 import { harvestDestination, type HarvestDestination } from "./destination";
 import { dailySignals, windowOf, type DailyRow, type DailySignals } from "./daily";
 import { chooseRanges } from "./metrics";
@@ -134,11 +135,11 @@ export const RULES: RuleMeta[] = [
     id: "stock_guard", label: "Stock guard",
     summary: "Low FBA stock slows a product's ads before it runs out: budgets and bids cut, then campaigns paused; once stock is back, the values from before are restored.",
     thresholds: [
-      { key: "slowDays", label: "Slow down under (days of cover)", unit: "days", default: 10 },
+      { key: "slowDays", label: "Slow down under (days of FBA cover)", unit: "days", default: GUARD_SLOW_DAYS },
       { key: "budgetCut", label: "Budget cut", unit: "pct", default: 50 },
       { key: "bidCut", label: "Bid cut", unit: "pct", default: 30 },
-      { key: "pauseDays", label: "Pause under (days of cover)", unit: "days", default: 3 },
-      { key: "restoreDays", label: "Restore over (days of cover)", unit: "days", default: 21 },
+      { key: "pauseDays", label: "Pause under (days of FBA cover)", unit: "days", default: GUARD_PAUSE_DAYS },
+      { key: "restoreDays", label: "Restore over (days of FBA cover)", unit: "days", default: 21 },
     ],
     lookback: null,
   },
@@ -199,7 +200,11 @@ export interface Perf { impressions: number | null; clicks: number; cost: number
 export interface RuleProduct {
   asin: string; price: number | null; /** Fraction (0.3). */ targetAcos: number; sku: string | null;
   /** FBA stock and days of cover (Stock guard); null when unknown. */
-  stock?: { fulfillable: number; unitsPerDay: number | null; daysOfCover: number | null; source: string; total?: number; home?: number; tiktok_fbt?: number } | null;
+  stock?: {
+    fulfillable: number; unitsPerDay: number | null; daysOfCover: number | null; source: string; total?: number; home?: number; tiktok_fbt?: number;
+    /** FBA sellable ÷ the faster FBA rate (14 or 30 days): what the stock guard reads when it's there. */
+    fbaDaysOfCover?: number | null; fbaUnitsPerDay?: number | null; fbaSource?: string;
+  } | null;
   /** The values a stock-guard batch changed, to put back once stock recovers. */
   guard?: { label: string; restores: BulkChange[] } | null;
   /** Launch plan start: weeks 1–2 are harvest only. */
@@ -796,13 +801,23 @@ export function runRules(input: RulesInput, config: RulesConfig = DEFAULT_RULES)
     const t = th("stock_guard");
     for (const p of Object.values(input.products)) {
       const st = p.stock;
-      if (!st || st.daysOfCover == null) continue;
-      const cover = st.daysOfCover;
+      if (!st) continue;
+      // FBA cover when it's known: an ad sells only what's at FBA, so stock at home doesn't keep the ads on.
+      const atFba = st.fbaDaysOfCover != null;
+      const cover = atFba ? st.fbaDaysOfCover! : st.daysOfCover;
+      if (cover == null) continue;
       const camps = input.campaigns.filter((c) => c.asin === p.asin && c.campaignId && notArchived(c.state));
-      const held = st.total != null && st.total !== st.fulfillable
-        ? `${st.total} in stock (FBA ${st.fulfillable}, self-ship ${st.home ?? 0}, TikTok ${st.tiktok_fbt ?? 0})`
-        : `${st.fulfillable} in FBA stock`;
-      const coverTxt = `${held}, selling ${st.unitsPerDay != null ? st.unitsPerDay.toFixed(1) : "0"} a day (${st.source}) = ${Number.isFinite(cover) ? `${cover.toFixed(1)} days` : "no end"} of cover`;
+      const days = (n: number | null | undefined) => (n == null || !Number.isFinite(n) || n >= 9999 ? "no end" : `${n.toFixed(1)} days`);
+      let coverTxt: string;
+      if (atFba) {
+        const besides = (st.total ?? st.fulfillable) - st.fulfillable;
+        coverTxt = `${st.fulfillable} sellable at FBA${besides > 0 ? ` (${besides} more reserved, inbound or at home don't count: an ad can't sell them yet)` : ""}, selling ${(st.fbaUnitsPerDay ?? 0).toFixed(1)} a day at FBA (${st.fbaSource ?? "the faster of the last 14 and 30 days"}) = ${days(cover)} at FBA${st.daysOfCover != null ? `, ${days(st.daysOfCover)} in total` : ""}`;
+      } else {
+        const held = st.total != null && st.total !== st.fulfillable
+          ? `${st.total} in stock (FBA ${st.fulfillable}, self-ship ${st.home ?? 0}, TikTok ${st.tiktok_fbt ?? 0})`
+          : `${st.fulfillable} in FBA stock`;
+        coverTxt = `${held}, selling ${st.unitsPerDay != null ? st.unitsPerDay.toFixed(1) : "0"} a day (${st.source}) = ${days(cover)} of cover`;
+      }
       if (cover < t.pauseDays) {
         for (const c of camps.filter((x) => live(x.state))) out.push({
           ...base("stock_guard", c), key: `stock:${c.id}`,

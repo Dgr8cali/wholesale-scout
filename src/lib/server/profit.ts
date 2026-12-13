@@ -16,6 +16,8 @@ import { computeProfit, DEFAULT_VAT, rangeTotals, type AdDay, type EventIn, type
 import { parseEventGroups, parseFinancialEvents, type AccountEvent, type OrderLine } from "../profit/finances";
 import { getSpApi, isSpTokenRejected, type SpApiClient } from "../spapi/client";
 import { chunks, db, must, selectAll } from "./db";
+import { DEFAULT_PRESET, presetRange, type DateRange } from "../dateRange";
+import { profitByAsin } from "../profit/byAsin";
 import { notifySystem } from "./notify";
 
 const DAY = 86_400_000;
@@ -263,9 +265,16 @@ function adTypesByProduct(spread: { campaign: string; date: string; cost: number
 
 const addDays = (date: string, k: number) => { const d = new Date(`${date}T12:00:00Z`); d.setUTCDate(d.getUTCDate() + k); return d.toISOString().slice(0, 10); };
 
-export async function profitPage(now: Date = new Date()) {
+/** The Profit page; `range` (default the last 30 days, the same picker as All products and the product page) sets the "picked" tile and per-product table. */
+export async function profitPage(now: Date = new Date(), range?: DateRange) {
   const { result, vat, titles, currencies, adTypes } = await profitResult(now);
   const today = ukDate(now);
+  const picked = range ?? presetRange(DEFAULT_PRESET, today);
+  const r2 = (n: number) => Math.round(n * 100) / 100;
+  const products = [...profitByAsin(result, picked.from, picked.to)].map(([asin, p]) => ({
+    asin, title: titles.get(asin) ?? null, units: p.units, sales: r2(p.sales), fees: r2(p.fees), refunds: r2(p.refunds), adSpend: r2(p.adSpend), landed: r2(p.landed),
+    profit: r2(p.profit), missingCostUnits: p.landedMissingUnits,
+  })).sort((a, b) => b.profit - a.profit);
   const monthStart = `${today.slice(0, 7)}-01`;
   const lastMonthEnd = addDays(monthStart, -1);
   const lastMonthStart = `${lastMonthEnd.slice(0, 7)}-01`;
@@ -276,6 +285,7 @@ export async function profitPage(now: Date = new Date()) {
       lastMonth: rangeTotals(result, lastMonthStart, lastMonthEnd),
       last30: rangeTotals(result, addDays(today, -29), today),
     },
+    picked: { range: picked, totals: rangeTotals(result, picked.from, picked.to), products },
     weeks: result.weeks, orders: result.orders, lossDays: result.lossDays, account: result.account,
     weekly: result.weekly, monthly: result.monthly, settlements: result.settlements, missingLanded: result.missingLanded, range: result.range,
     titles: Object.fromEntries(titles), vat, currencies, adTypes,

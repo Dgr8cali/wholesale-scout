@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { caseText, dating, DEFAULT_REIMB_SETTINGS, mergeReimbSettings, reconcile, runChecks, type CheckInputs, type ClaimRow } from "./checks";
+import { caseText, dating, DEFAULT_REIMB_SETTINGS, isTrid, mergeReimbSettings, needsTrid, PORTAL_URL, reconcile, runChecks, type CheckInputs, type ClaimRow } from "./checks";
 import type { LedgerRow, ReimbRow, ReturnRow } from "./parse";
 
 let n = 0;
@@ -53,7 +53,7 @@ describe("1. lost or damaged in a warehouse", () => {
   it("flags lost units with evidence, valued at the average sale price, with unit cost from Stock", () => {
     const [c] = of(base({ ledger: [lost("2025-01-10", 2)], unitCost: { bySku: new Map([["SKU-A", 3.2]]), byAsin: new Map() } }), "lost_damaged");
     expect(c).toMatchObject({ units: 2, state: "claim", unitPrice: 10, value: 20, unitCost: 3.2, fnsku: "X001", sku: "SKU-A", asin: "B0A", deadline: "2025-03-11" });
-    expect(c.evidence.facts).toContainEqual({ label: "Reference ID", value: "REF-2025-01-10" });
+    expect(c.evidence.facts).toContainEqual({ label: "Ledger reference ID (not the TRID)", value: "REF-2025-01-10" });
     expect(c.evidence.facts).toContainEqual({ label: "Fulfilment centre", value: "LBA4" });
   });
   it("damaged codes count; positive adjustments and other codes don't", () => {
@@ -127,8 +127,20 @@ describe("3. returned but not restocked correctly (review)", () => {
     });
     const cs = of(x, "return_damage");
     expect(cs.map((c) => c.evidence.facts.find((f) => f.label === "Order ID")?.value).sort()).toEqual(["203-1", "203-2"]);
-    expect(cs[0].evidence.summary).toMatch(/For review/);
     expect(cs.find((c) => c.evidence.facts.some((f) => f.value === "L1"))).toBeTruthy();
+  });
+  it("customer-damaged (even with reason DAMAGED_BY_FC) is For review, Amazon's usual verdict; carrier damage is a claim", () => {
+    const cs = of(base({ returns: [RET({ disposition: "CUSTOMER_DAMAGED", reason: "DAMAGED_BY_FC", orderId: "203-2", lpn: "LPNWE476713372" }), RET({ disposition: "CARRIER_DAMAGED", orderId: "203-5" })] }), "return_damage");
+    const cust = cs.find((c) => c.evidence.facts.some((f) => f.value === "203-2"))!;
+    expect(cust.review).toMatch(/usually rules it ineligible/);
+    expect(cust.evidence.summary).toMatch(/For review.*ineligible.*portal/);
+    expect(cs.find((c) => c.evidence.facts.some((f) => f.value === "203-5"))!.review).toBeUndefined();
+  });
+  it("nothing before 10 days after the return (Amazon reconciles most itself first)", () => {
+    expect(DEFAULT_REIMB_SETTINGS.returnWaitDays).toBe(10);
+    const at = (d: string) => of(base({ now: new Date(`${d}T12:00:00Z`), returns: [RET({ disposition: "CARRIER_DAMAGED", returnDate: "2025-02-20T10:00:00.000Z" })] }), "return_damage")[0];
+    expect(at("2025-02-27")).toMatchObject({ state: "waiting", claimFrom: "2025-03-02" });
+    expect(at("2025-03-02").state).toBe("claim");
   });
   it("netting: a reimbursement for the order, or a reimbursed status, settles it", () => {
     expect(of(base({ returns: [RET({ disposition: "CARRIER_DAMAGED" })], reimbursements: [R({ orderId: "203-1", reason: "CustomerReturn" })] }), "return_damage")[0].state).toBe("settled");
@@ -221,6 +233,14 @@ describe("reconcile: statuses", () => {
       expect(r.upserts[0].status).toBeUndefined();
     }
   });
+  it("a For review candidate is written as review, an open one moves to review, yours stay; review counts as unsent", () => {
+    const rev = runChecks(base({ now: new Date("2025-02-10T12:00:00Z"), returns: [RET({ disposition: "CUSTOMER_DAMAGED", reason: "DAMAGED_BY_FC" })] })).find((c) => c.type === "return_damage")!;
+    expect(rev.state).toBe("claim");
+    expect(reconcile([row(rev.key)], [rev], [], now).upserts[0]).toMatchObject({ status: "review" });
+    expect(reconcile([row(rev.key, { status: "review" })], [rev], [], now).upserts[0].status).toBeUndefined();
+    expect(reconcile([row(rev.key, { status: "dismissed" })], [rev], [], now).upserts[0].status).toBeUndefined();
+    expect(reconcile([row("gone", { status: "review" })], [], [], now).deletes).toEqual(["id-gone"]);
+  });
   it("a dismissed claim stays dismissed while still a claim; one gone from the data is removed only when open", () => {
     expect(reconcile([row(claim.key, { status: "dismissed" })], [claim], [], now).upserts[0].status).toBeUndefined();
     const r = reconcile([row("gone-open"), row("gone-filed", { status: "filed" })], [], [], now);
@@ -234,8 +254,18 @@ describe("caseText", () => {
     const t = caseText({ type: c.type, asin: c.asin, fnsku: c.fnsku, sku: c.sku, units: c.units, event_date: c.eventDate, evidence: c.evidence });
     expect(t).toMatch(/^Hello,/);
     expect(t).toMatch(/ASIN B0A, FNSKU X001, SKU SKU-A/);
-    expect(t).toMatch(/Reference ID: REF-2025-01-10/);
+    expect(t).toMatch(/Ledger reference ID \(not the TRID\): REF-2025-01-10/);
     expect(t).toMatch(/reimburse the 2 units/);
-    expect(t.length).toBeLessThan(1200);
+    expect(t.length).toBeLessThan(1400);
+  });
+  it("includes the TRID when known; otherwise says to fetch it from the portal first", () => {
+    const [c] = runChecks(base({ ledger: [lost("2025-01-10", 1)] }));
+    const input = { type: c.type, asin: c.asin, fnsku: c.fnsku, sku: c.sku, units: c.units, event_date: c.eventDate, evidence: c.evidence };
+    expect(needsTrid(input)).toBe(true);
+    expect(caseText(input)).toContain(`Transaction item ID (TRID): [fetch it from the Inventory Defect and Reimbursement portal before filing: ${PORTAL_URL}]`);
+    expect(caseText({ ...input, trid: "20020787920701" })).toMatch(/Transaction item ID \(TRID\): 20020787920701\n/);
+    expect(needsTrid({ ...input, trid: "20020787920701" })).toBe(false);
+    expect(needsTrid({ type: "inbound_shortfall", trid: null })).toBe(false);
+    expect([isTrid("20020787920701"), isTrid("TRID-1"), isTrid("")]).toEqual([true, false, false]);
   });
 });

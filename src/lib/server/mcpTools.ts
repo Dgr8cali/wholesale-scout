@@ -122,7 +122,7 @@ const goalView = (g: { goal: Goal; targetAcos: number | null; note: string | nul
 };
 const stockView = (s: AsinStock | undefined) => s ? {
   fba_sellable: s.fbaSellable, fba_reserved: s.fbaReserved, fba_inbound: s.fbaInbound, home: s.home, ...(s.tiktokFbt ? { tiktok_fbt: s.tiktokFbt } : {}),
-  total: s.total, units_per_day: s.perDay, days_of_cover: s.daysOfCover, fba_days_of_cover: s.fbaDaysOfCover, fba_synced_at: s.fbaSyncedAt, in_stock_records: s.inStock,
+  total: s.total, units_per_day: s.perDay, days_of_cover: s.daysOfCover, fba_units_per_day: s.fbaPerDay, fba_days_of_cover: s.fbaDaysOfCover, fba_synced_at: s.fbaSyncedAt, in_stock_records: s.inStock,
 } : null;
 
 const undoable = (r: ChangeLogRow) => r.api_status === "applied" && !r.undone_by && !r.undo_of && r.source !== "launch" && r.rule !== "dayparting_restore" && r.source !== "dayparting";
@@ -280,19 +280,19 @@ const readTools: ToolDef[] = [
   },
   {
     name: "get_reimbursements", title: "FBA reimbursements", write: false, changesAmazon: false,
-    description: `Possible FBA reimbursement claims WS found in Amazon's reports (lost or damaged in a warehouse, refunded but not returned, returns marked damaged for review, inbound shortfalls, FBA fee rises): totals, and the claims by value then deadline, with type, ASIN/FNSKU/SKU, units, £ estimate (units × average sale price), unit cost, deadline, status (open, filed, reimbursed, dismissed) and evidence. WS never files a case: the seller does, in Seller Central. Amazon's text in the evidence is wrapped as untrusted_text; order IDs are left out. ${READ}`,
-    input: { status: z.enum(["open", "filed", "reimbursed", "dismissed", "all"]).default("open"), type: z.enum(CLAIM_TYPES).optional(), limit: limitArg(25, 100), offset: offsetArg },
+    description: `Possible FBA reimbursement claims WS found in Amazon's reports (lost or damaged in a warehouse, refunded but not returned, returns marked damaged for review, inbound shortfalls, FBA fee rises): totals, and the claims by value then deadline, with type, ASIN/FNSKU/SKU, units, £ estimate (units × average sale price), unit cost, deadline, status (open; review: a customer-damaged return Amazon usually rules ineligible, not counted as owed; filed, reimbursed, dismissed), the TRID if the seller entered it (no API gives it: Amazon's Inventory Defect and Reimbursement portal does) and evidence. WS never files a case: the seller does, in Seller Central. Amazon's text in the evidence is wrapped as untrusted_text; order IDs are left out. ${READ}`,
+    input: { status: z.enum(["open", "review", "filed", "reimbursed", "dismissed", "all"]).default("open"), type: z.enum(CLAIM_TYPES).optional(), limit: limitArg(25, 100), offset: offsetArg },
     run: async (a, ctx) => {
       const o = await reimbOverview(ctx.now ?? new Date());
       const noOrder = (t: string) => t.replace(/\b\d{3}-\d{7}-\d{7}\b/g, "[order]");
       const list = o.claims.filter((c) => (a.status === "all" || c.status === a.status) && (!a.type || c.type === a.type)).map((c) => ({
         id: c.id, type: c.type, type_label: c.typeLabel, asin: c.asin, fnsku: c.fnsku, sku: c.sku, units: c.units, value_gbp: c.value,
         unit_price_gbp: c.unitPrice, unit_cost_gbp: c.unitCost, event_date: c.eventDate, claim_from: c.claimFrom, deadline: c.deadline, days_left: c.daysLeft,
-        status: c.status, reason: c.statusReason, case_id: c.caseId, reimbursement_id: c.reimbursementId,
+        status: c.status, reason: c.statusReason, case_id: c.caseId, trid: c.trid, reimbursement_id: c.reimbursementId,
         detail: [noOrder(c.evidence.summary), ...c.evidence.facts.filter((f) => !/order/i.test(f.label)).map((f) => `${f.label}: ${f.value}`)],
       }));
       return {
-        totals: { open: o.totals.open, open_value_gbp: o.totals.openValue, filed: o.totals.filed, deadline_within_7_days: o.totals.dueIn7, reimbursed_last_90_days_gbp: o.totals.reimbursed90 },
+        totals: { open: o.totals.open, open_value_gbp: o.totals.openValue, for_review: o.totals.review, for_review_value_gbp: o.totals.reviewValue, filed: o.totals.filed, deadline_within_7_days: o.totals.dueIn7, reimbursed_last_90_days_gbp: o.totals.reimbursed90 },
         by_type: o.byType.map((b) => ({ type: b.type, open: b.open, value_gbp: b.value })),
         sync: { pass: o.sync.pass, last_read: o.sync.lastFinishedAt, unavailable: Object.keys(o.sync.unavailable), stored: o.sync.stats.stored ?? null },
         ...page(list, a.limit as number, a.offset as number),

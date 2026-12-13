@@ -31,7 +31,7 @@ import { KpiSkeleton, PanelSkeleton, TableSkeleton } from "@/components/ui/skele
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { rangeDates, rangeLabel, rangeQuery, ukToday, type DateRange } from "@/lib/dateRange";
 import type { MyProductRow, ProductProfit } from "@/lib/server/myProducts";
-import { COVER_DAYS } from "@/lib/stock/cover";
+import { COVER_DAYS, FBA_FAST_DAYS, fbaCoverTone } from "@/lib/stock/cover";
 import type { TodayView } from "@/lib/server/nextSteps";
 import { api } from "@/lib/ui/client";
 import { useTab } from "@/lib/ui/useTab";
@@ -188,6 +188,9 @@ function ProductSteps({ asin }: { asin: string }) {
   );
 }
 
+const days = (c: number | null) => (c == null || c >= 9999 ? "—" : c < 10 ? c.toFixed(1) : String(Math.round(c)));
+const fbaCoverClass = (c: number | null) => ({ bad: "text-danger", warn: "text-warn-ink", none: undefined })[fbaCoverTone(c == null || c >= 9999 ? null : c) ?? "none"];
+
 function StockTab({ asin, d, row, onFetched }: { asin: string; d: Dash | null; row: MyProductRow | undefined; onFetched: () => void }) {
   const s = d?.stock[asin];
   if (!d) return <KpiSkeleton />;
@@ -199,13 +202,14 @@ function StockTab({ asin, d, row, onFetched }: { asin: string; d: Dash | null; r
         <Link className="link text-sm" href="/stock/reorder">Reorder →</Link>
       </div>
       {!s && !row?.stock ? <p className="panel p-4 text-sm text-muted-foreground">No FBA inventory for this ASIN in the last sync, and no stock recorded for it in Stock.</p> : (
-        <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 sm:gap-3 lg:grid-cols-6">
+        <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 sm:gap-3 lg:grid-cols-7">
           <Metric label="In stock" value={n0(s?.total ?? row?.stock?.total)} sub="FBA sellable, reserved and inbound + your own" />
           <Metric label="FBA sellable" value={n0(s?.fulfillable ?? row?.stock?.fbaSellable)} sub={s?.updatedAt ? `as of ${new Date(s.updatedAt).toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}` : undefined} />
           <Metric label="Inbound" value={n0(s?.inbound ?? row?.stock?.inbound)} />
           <Metric label="Self-ship and TikTok" value={n0((s?.home ?? 0) + (s?.tiktok_fbt ?? 0))} sub="from Stock's records" />
           <Metric label="Units a day" value={s?.unitsPerDay != null ? s.unitsPerDay.toFixed(2) : row?.stock ? row.stock.perDay.toFixed(2) : "—"} sub="last 30 days" />
-          <Metric label="Days of cover" value={(() => { const c = s?.daysOfCover ?? row?.stock?.daysOfCover ?? null; return c == null || c >= 9999 ? "—" : c < 10 ? c.toFixed(1) : String(Math.round(c)); })()} sub={`in stock ÷ units a day, last ${COVER_DAYS} days`} />
+          <Metric label="Days of cover" value={days(s?.daysOfCover ?? row?.stock?.daysOfCover ?? null)} sub={`total: in stock ÷ units a day, last ${COVER_DAYS} days`} />
+          <Metric label="Days at FBA" value={days(s?.fbaDaysOfCover ?? row?.stock?.fbaDaysOfCover ?? null)} sub={`FBA sellable ÷ FBA units a day, the faster of ${FBA_FAST_DAYS} and ${COVER_DAYS} days: the stock guard reads this`} cls={fbaCoverClass(s?.fbaDaysOfCover ?? row?.stock?.fbaDaysOfCover ?? null)} />
         </div>
       )}
     </>

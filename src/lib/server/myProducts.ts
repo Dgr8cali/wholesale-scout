@@ -16,7 +16,7 @@ export interface MyProductRow {
   asin: string; title: string | null; image: string | null;
   type: ListingRow["type"] | null; goal: Goal;
   /** Stock (lib/stock/cover: FBA sellable + reserved + inbound + home + TikTok FBT) and days of cover at the last 30 days' rate. */
-  stock: { total: number; fbaSellable: number; reserved: number; inbound: number; home: number; tiktokFbt: number; perDay: number; daysOfCover: number | null } | null;
+  stock: { total: number; fbaSellable: number; reserved: number; inbound: number; home: number; tiktokFbt: number; perDay: number; daysOfCover: number | null; fbaPerDay: number; fbaDaysOfCover: number | null } | null;
   buyBox: ListingRow["buyBox"] | null; offers: number | null; myPrice: number | null; lowestPrice: number | null;
   /** Ads over everything imported or pulled (adFrom – adTo). ACoS is a fraction. */
   ads: { campaigns: number; spend: number; sales: number; acos: number | null; targetAcos: number; breakEvenAcos: number | null; from: string | null; to: string | null; phase: "launch" | "steady" } | null;
@@ -64,7 +64,7 @@ export async function myProducts(now = new Date(), range: DateRange = presetRang
     return {
       asin, title: d.looks[asin]?.title ?? a?.title ?? l?.title ?? null, image: d.looks[asin]?.image ?? null,
       type: l?.type ?? null, goal: a?.goal?.goal ?? l?.goal ?? "custom",
-      stock: s ? { total: s.total, fbaSellable: s.fbaSellable, reserved: s.fbaReserved, inbound: s.fbaInbound, home: s.home, tiktokFbt: s.tiktokFbt, perDay: s.perDay, daysOfCover: s.daysOfCover } : null,
+      stock: s ? { total: s.total, fbaSellable: s.fbaSellable, reserved: s.fbaReserved, inbound: s.fbaInbound, home: s.home, tiktokFbt: s.tiktokFbt, perDay: s.perDay, daysOfCover: s.daysOfCover, fbaPerDay: s.fbaPerDay, fbaDaysOfCover: s.fbaDaysOfCover } : null,
       buyBox: l?.buyBox ?? null, offers: l?.offers ?? null, myPrice: l?.myPrice ?? null, lowestPrice: l?.lowestPrice ?? null,
       ads: a ? {
         campaigns: a.campaigns, spend: r2(a.totals.cost), sales: r2(a.totals.sales), acos: a.ratios.acos, targetAcos: a.targetAcos,

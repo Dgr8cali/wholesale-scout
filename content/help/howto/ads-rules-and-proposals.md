@@ -30,7 +30,7 @@ Each product's **target ACoS** is its own (launch or steady, on its product page
 8. **Revive.** An exact keyword with 3+ lifetime orders whose running campaign had no impressions in the last 14 days (daily Campaign report), or which had none in a short bulk export, gets +10% bid.
 9. **N-gram negative.** A word or word pair with 20+ clicks (or the product's price spent) and no order, in 3+ distinct search terms and in none with an order, becomes a negative phrase in every ad group where it has served for that product. See [N-grams](#n-grams).
 10. **N-gram winner.** A word or word pair with 5+ orders at or under the target across 3+ terms puts its top 5 terms forward for harvest (as Rule 1 would), even when each term alone is under the harvest threshold.
-11. **Stock guard.** Under 10 days of FBA cover, the product's campaigns get budget −50% and bids −30%; under 3 days they're paused; back over 21 days, the values from before the guard are restored. See [Stock guard](#stock-guard).
+11. **Stock guard.** Under 10 days of FBA cover (FBA sellable ÷ the faster of the last 14 and 30 days' FBA sales), the product's campaigns get budget −50% and bids −30%; under 3 days they're paused; back over 21 days, the values from before the guard are restored. See [Stock guard](#stock-guard).
 12. **Ranked — ease off.** A keyword whose organic position was 8 or better on the last 3 rank checks gets bid −20% (−25% in TACoS mode): the ad pays for a slot the listing already holds. See [Ads: rank checks](/help/howto/ads-rank-checks).
 13. **Slipping.** A keyword whose organic position fell 10+ places between the last two rank checks, while its ads sell under the target ACoS, gets bid +10%.
 
@@ -58,7 +58,7 @@ On **Advertising → Automation**, each rule has its thresholds, an on/off switc
 
 ## Stock guard
 
-The app reads FBA stock from Amazon (SP-API, getInventorySummaries) with the nightly orders sync, and on demand with **Fetch stock** on its product page. **Days of cover** = FBA sellable, reserved and inbound units plus your own self-ship and TikTok stock, ÷ units sold a day over the last 30 days (Amazon's orders plus the sales recorded in Stock): the same figure All products shows. When the orders sync is more than two days old the chip's tooltip says so. The product tile shows it in colour: red under 3 days, amber under 10, plain to 21, green above.
+The app reads FBA stock from Amazon (SP-API, getInventorySummaries) with the nightly orders sync, and on demand with **Fetch stock** on its product page. The guard reads **FBA cover**: FBA sellable units only (Amazon's fulfillable count, so units reserved for customer orders, FC transfers and FC processing are left out, as are inbound units and your own stock) ÷ Amazon's FBA units a day, the faster of the last 14 and 30 days. An ad can only sell what's at FBA, so 900 units at home don't keep the ads on when FBA is nearly empty, and a recent rise in sales brings the guard in sooner. All products and the product page show it next to **total cover** (everything you hold ÷ the last 30 days' sales), e.g. "721 d total · 47 d at FBA". When the orders sync is more than two days old the chip's tooltip says so. The product page's header chip is amber under 10 days at FBA and red under 3; otherwise it follows total cover.
 
 When a guard batch is exported, the budgets, bids and states it changes are saved. After you mark it uploaded and stock is back over 21 days, the guard proposes putting exactly those values back.
 

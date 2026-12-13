@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { coverDays, coverStock } from "./cover";
+import { cover, coverDays, coverPair, coverStock } from "./cover";
 
 describe("days of cover", () => {
   it("counts FBA sellable, reserved and inbound plus your own stock; a negative own balance counts as none", () => {
@@ -10,5 +10,23 @@ describe("days of cover", () => {
     expect(coverDays(985, 41 / 30)).toBe(720.7);
     expect(coverDays(0, 2)).toBe(0);
     expect(coverDays(10, 0)).toBeNull();
+  });
+});
+
+describe("cover: total and FBA", () => {
+  const parts = { fbaSellable: 85, fbaReserved: 0, fbaInbound: 0, home: 900, tiktokFbt: 0 };
+  it("total counts every stock at the 30-day rate; FBA counts FBA sellable at the faster of 14 and 30 days", () => {
+    const c = cover(parts, { perDay: 41 / 30, fba14: 25 / 14, fba30: 41 / 30 });
+    expect(c.totalCoverDays).toBe(720.7);
+    expect(c.fbaCoverDays).toBe(47.6);
+    expect(c.fbaPerDay).toBe(1.79);
+    // A slower recent fortnight doesn't stretch FBA cover: the 30-day rate wins.
+    expect(cover(parts, { perDay: 1, fba14: 0.5, fba30: 1 }).fbaCoverDays).toBe(85);
+    expect(cover({ ...parts, fbaSellable: 0 }, { perDay: 1, fba14: 1, fba30: 1 }).fbaCoverDays).toBe(0);
+    expect(cover(parts, { perDay: 0, fba14: 0, fba30: 0 })).toMatchObject({ totalCoverDays: null, fbaCoverDays: null });
+  });
+  it("coverPair", () => {
+    expect(coverPair(720.7, 47.6)).toBe("721 d total · 48 d at FBA");
+    expect(coverPair(null, null)).toBe("∞ total · ∞ at FBA");
   });
 });

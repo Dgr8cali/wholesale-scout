@@ -154,8 +154,8 @@ export function resolveGoal(goal: Goal, ctx: GoalContext, presets: GoalPresets =
     const x = presets.clear_stock.coverDays;
     const cover = ctx.daysOfCover;
     if (cover == null) { preset = "profit"; note = `Days of cover unknown: runs as Profit until stock is known (Clear stock's higher target needs more than ${x} days of cover)`; }
-    else if (cover <= x) { preset = "profit"; note = `${Math.round(cover)} days of cover, not over ${x}: back to Profit`; }
-    else note = `${Number.isFinite(cover) ? Math.round(cover) : "∞"} days of cover, over ${x}: the higher target`;
+    else if (cover <= x) { preset = "profit"; note = `${Math.round(cover)} days of total cover, not over ${x}: back to Profit`; }
+    else note = `${Number.isFinite(cover) ? Math.round(cover) : "∞"} days of total cover (every stock you hold), over ${x}: the higher target`;
     if (ctx.fbaStock != null && ctx.fbaStock <= 0) { pauseAll = true; note = "FBA stock is 0: every campaign is proposed paused"; }
   }
   const p: GoalPreset = presets[preset];

@@ -8,7 +8,7 @@ import { planItemsCsv, planStockPilotRaw, type AsinBySku, type ImportPlan } from
 import { allRows, chunks, db, must, selectAll } from "./db";
 import { getKeepa } from "../keepa/client";
 import { getSpApi } from "../spapi/client";
-import { COVER_DAYS, coverDays, coverStock } from "../stock/cover";
+import { COVER_DAYS, FBA_FAST_DAYS, cover, coverStock } from "../stock/cover";
 
 const DAY = 86_400_000;
 const today = () => new Date().toLocaleDateString("en-CA", { timeZone: "Europe/London" });
@@ -148,8 +148,10 @@ export interface AsinStock {
   perDay: number;
   /** total ÷ perDay; null with no sales in 30 days (0 when there's nothing). */
   daysOfCover: number | null;
-  /** FBA sellable alone ÷ Amazon's units a day. */
+  /** FBA sellable alone ÷ Amazon's FBA units a day, the faster of 14 and 30 days (the Ads stock guard). */
   fbaDaysOfCover: number | null;
+  /** That faster FBA rate. */
+  fbaPerDay: number;
   fbaSyncedAt: string | null;
   /** Whether Stock has an item for the ASIN (else home is 0 because nothing's recorded). */
   inStock: boolean;
@@ -164,10 +166,11 @@ export async function stockForAsins(asins: string[]): Promise<Map<string, AsinSt
   const out = new Map<string, AsinStock>();
   const list = [...new Set(asins.filter(Boolean))];
   if (!list.length) return out;
-  const since = new Date(Date.now() - COVER_DAYS * DAY).toLocaleDateString("en-CA", { timeZone: "Europe/London" });
+  const ukDay = (days: number) => new Date(Date.now() - days * DAY).toLocaleDateString("en-CA", { timeZone: "Europe/London" });
+  const since = ukDay(COVER_DAYS), fastSince = ukDay(FBA_FAST_DAYS);
   const [inv, sales, levels] = await Promise.all([
     selectAll<{ asin: string; fulfillable: number | null; reserved: number | null; inbound: number | null; updated_at: string }>("amazon_inventory", "asin, fulfillable, reserved, inbound, updated_at", ["sku"], (q) => q.in("asin", list)).catch(() => []),
-    selectAll<{ asin: string; units: number }>("amazon_sales", "asin, units", ["asin", "day", "channel"], (q) => q.in("asin", list).gte("day", since)).catch(() => []),
+    selectAll<{ asin: string; day: string; channel: string; units: number }>("amazon_sales", "asin, day, channel, units", ["asin", "day", "channel"], (q) => q.in("asin", list).gte("day", since)).catch(() => []),
     stockLevels(),
   ]);
   for (const asin of list) {
@@ -175,14 +178,21 @@ export async function stockForAsins(asins: string[]): Promise<Map<string, AsinSt
     const sum = (k: "fulfillable" | "reserved" | "inbound") => rows.reduce((a, r) => a + Number(r[k] ?? 0), 0);
     const items = levels.items.filter((i) => i.item.asin === asin);
     const home = items.reduce((a, i) => a + i.levels.home, 0), tiktokFbt = items.reduce((a, i) => a + i.levels.tiktok_fbt, 0);
-    const amazonPerDay = sales.filter((s) => s.asin === asin).reduce((a, s) => a + Number(s.units), 0) / COVER_DAYS;
+    const mine = sales.filter((s) => s.asin === asin);
+    const units = (rows: typeof mine) => rows.reduce((a, s) => a + Number(s.units), 0);
+    const amazonPerDay = units(mine) / COVER_DAYS;
+    // FBA units only (channel "Amazon"; "Merchant" orders ship from your own stock).
+    const fba = mine.filter((s) => s.channel === "Amazon");
+    const fba30 = units(fba) / COVER_DAYS, fba14 = units(fba.filter((s) => s.day >= fastSince)) / FBA_FAST_DAYS;
     // Amazon's orders once (not once per item sharing the ASIN), plus Stock's own sales.
     const perDay = amazonPerDay + items.reduce((a, i) => a + i.demand.home + i.demand.tiktok_fbt, 0);
     const fbaSellable = sum("fulfillable"), fbaReserved = sum("reserved"), fbaInbound = sum("inbound");
-    const total = coverStock({ fbaSellable, fbaReserved, fbaInbound, home, tiktokFbt });
+    const parts = { fbaSellable, fbaReserved, fbaInbound, home, tiktokFbt };
+    const total = coverStock(parts);
+    const c = cover(parts, { perDay, fba14, fba30 });
     out.set(asin, {
       fbaSellable, fbaReserved, fbaInbound, home, tiktokFbt, total, perDay: Math.round(perDay * 100) / 100,
-      daysOfCover: coverDays(total, perDay), fbaDaysOfCover: coverDays(fbaSellable, amazonPerDay),
+      daysOfCover: c.totalCoverDays, fbaDaysOfCover: c.fbaCoverDays, fbaPerDay: c.fbaPerDay,
       fbaSyncedAt: rows.map((r) => r.updated_at).sort().at(-1) ?? null, inStock: items.length > 0,
     });
   }

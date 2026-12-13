@@ -21,7 +21,7 @@ The first read covers the last 18 months, a few reports every 5 minutes in the b
 
 1. **Lost or damaged in a warehouse**: units the ledger marks lost or damaged, less units found later and warehouse reimbursements for the same FNSKU (the oldest loss first; a partial reimbursement leaves the rest).
 2. **Refunded, not returned**: an order refunded with no return received and no reimbursement, once the waiting period is over.
-3. **Return marked damaged (review)**: returns whose disposition or reason points to the carrier or the warehouse, not the customer. These are for you to look at, not certain claims.
+3. **Return marked damaged (review)**: returns whose disposition or reason points to the carrier or the warehouse, 10 days after the return (the default waiting period, so Amazon has time to rule on it first). A return Amazon marked **customer-damaged** shows as **For review**, not Open, and isn't counted in the open £: Amazon usually rules those ineligible. Check the unit in Amazon's portal before filing.
 4. **Inbound shortfall**: a closed shipment with fewer units received than shipped, less inbound reimbursements. Amazon's reimbursements report has no shipment ID, so reimbursements are matched by FNSKU (oldest shortfall first); the row says "matched by FNSKU".
 5. **FBA fee changed (flag)**: a SKU's FBA fee per unit rising between months. It has no deadline: check Fee Preview in Seller Central for the size Amazon measured. Amazon's yearly fee changes raise it too.
 
@@ -31,11 +31,17 @@ The **£ estimate** is units × your average sale price for the SKU (the fee che
 
 Amazon changes its waiting periods and claim windows, so WS doesn't hardcode them: they're in **Settings → Amazon → Reimbursements**, with a link to Amazon's current policy. Check them there before relying on a deadline. The **Deadline** of each row is the event date plus its claim window; a claim shows once its waiting period is over. An open claim past its deadline is removed; a filed one stays.
 
+## Amazon's verdict and the TRID
+
+Amazon decides many defects itself in the **Inventory Defect and Reimbursement** portal (Seller Central → Inventory → Inventory Defect and Reimbursement): reconciled, reimbursed or ineligible, each with a **transaction item ID (TRID)**. No SP-API report or endpoint gives the portal's status or the TRID, so WS can't read Amazon's verdict. Every claim row has a **Check in Amazon's portal** link: look there first, and dismiss the claim if Amazon has already resolved it.
+
+The ledger's Reference ID looks like a TRID (14 digits) but isn't one: for a damaged Biotene unit the ledger said 20020787920698 and the portal 20020787920701. For lost or damaged and damaged-return claims, **Copy case text** asks for the TRID from the portal and saves it with the claim; the case text then includes it. Without one, the text says to fetch it from the portal before filing.
+
 ## Filing and statuses
 
 - **Copy case text** copies a short, factual message with the IDs (reference, order, shipment, reimbursement). Paste it into a Seller Central case.
 - **Mark filed** keeps the case ID if you have one. WS marks the claim **Reimbursed** by itself when a reimbursement with that case ID appears, or one that settles its units.
-- **Dismiss** needs a reason; the claim stays dismissed. **Reopen** puts it back to Open.
+- **Dismiss** needs a reason; the claim stays dismissed. **Reopen** puts it back to Open (For review, for a customer-damaged return).
 - A filed claim whose units turn up (found or returned) without a reimbursement is dismissed automatically, with the reason.
 
 ## Today and email

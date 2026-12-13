@@ -20,11 +20,15 @@ import { StatusChip } from "@/components/ui/status-chip";
 import { Switch } from "@/components/ui/switch";
 import type { AccountRow, OrderRow, PeriodRow, SettlementRow, WeekRow } from "@/lib/profit/calc";
 import { api } from "@/lib/ui/client";
+import { DateRangePicker, defaultRange } from "@/components/ui/date-range-picker";
+import { rangeLabel, rangeQuery, type DateRange } from "@/lib/dateRange";
 
 interface Totals { net: number; productProfit: number; accountCosts: number; sales: number; payouts: number; landedMissingUnits: number }
+interface PickedRow { asin: string; title: string | null; units: number; sales: number; fees: number; refunds: number; adSpend: number; landed: number; profit: number; missingCostUnits: number }
 interface Vat { vatRegistered: boolean; vatFrom: string; feesIncludeVat: boolean }
 interface Data {
   tiles: { thisMonth: Totals; lastMonth: Totals; last30: Totals };
+  picked: { range: DateRange; totals: Totals; products: PickedRow[] };
   weeks: WeekRow[]; orders: OrderRow[]; lossDays: { asin: string; date: string; adSpend: number }[]; account: AccountRow[];
   weekly: PeriodRow[]; monthly: PeriodRow[]; settlements: SettlementRow[];
   missingLanded: { sku: string | null; asin: string | null; units: number }[];
@@ -125,7 +129,11 @@ function ProfitMain() {
   const [busy, setBusy] = useState<string | null>(null);
   const [pick, setPick] = useState<WeekRow | null>(null);
   const [vat, setVat] = useState<Vat | null>(null);
-  const load = useCallback(() => api<Data>("/api/profit").then((d) => { setData(d); setVat(d.vat); }).catch((e: Error) => setError(e.message)), []);
+  const [range, setRange] = useState<DateRange>(defaultRange);
+  const [loadingRange, setLoadingRange] = useState(false);
+  const load = useCallback(() => {
+    return api<Data>(`/api/profit?${rangeQuery(range)}`).then((d) => { setData(d); setVat(d.vat); }).catch((e: Error) => setError(e.message)).finally(() => setLoadingRange(false));
+  }, [range]);
   useEffect(() => { load(); }, [load]);
 
   const title = useCallback((asin: string | null, fallback: string) => (asin ? `${asin}${data?.titles[asin] ? ` · ${data.titles[asin]}` : ""}` : fallback), [data]);
@@ -170,6 +178,16 @@ function ProfitMain() {
     { id: "ppu", header: "Profit / unit", numeric: true, sortValue: (r) => r.profitPerUnit, cell: (r) => (r.landedMissingUnits ? "—" : <Money v={r.profitPerUnit} />) },
     { id: "tacos", header: "TACoS", numeric: true, sortValue: (r) => r.tacos, cell: (r) => pct(r.tacos) },
     { id: "be", header: "Break-even ACoS", numeric: true, sortValue: (r) => r.breakEvenAcos, cell: (r) => (r.landedMissingUnits ? "—" : pct(r.breakEvenAcos)) },
+  ];
+  const pickedCols: DataColumn<PickedRow>[] = [
+    { id: "product", header: "Product", mobile: "title", className: "max-w-[18rem]", sortValue: (r) => r.title ?? r.asin, cell: (r) => <Link className="link block truncate" href={`/products/${r.asin}`} title={title(r.asin, r.asin)}>{title(r.asin, r.asin)}</Link> },
+    { id: "units", header: "Units", numeric: true, sortValue: (r) => r.units, cell: (r) => r.units },
+    { id: "sales", header: "Sales", numeric: true, mobile: 2, sortValue: (r) => r.sales, cell: (r) => gbp(r.sales) },
+    { id: "fees", header: "Amazon fees", numeric: true, sortValue: (r) => r.fees, cell: (r) => gbp(r.fees) },
+    { id: "refunds", header: "Refunds", numeric: true, sortValue: (r) => r.refunds, cell: (r) => gbp(r.refunds) },
+    { id: "ad", header: "Ad spend", numeric: true, sortValue: (r) => r.adSpend, cell: (r) => gbp(r.adSpend) },
+    { id: "landed", header: "Landed cost", numeric: true, sortValue: (r) => r.landed, cell: (r) => (r.missingCostUnits ? <span className="text-warn-ink">missing ({r.missingCostUnits})</span> : gbp(r.landed)) },
+    { id: "profit", header: "Profit", numeric: true, mobile: 1, sortValue: (r) => r.profit, cell: (r) => <b title={r.missingCostUnits ? `Leaves out the landed cost of ${r.missingCostUnits} unit${r.missingCostUnits === 1 ? "" : "s"}` : undefined}><Money v={r.profit} />{r.missingCostUnits ? "*" : ""}</b> },
   ];
   const orderCols: DataColumn<OrderRow>[] = [
     { id: "date", header: "Date", sortValue: (r) => r.date, cell: (r) => <span className="num whitespace-nowrap">{day(r.date)}</span> },
@@ -234,7 +252,7 @@ function ProfitMain() {
       <section aria-label="Totals" className="grid grid-cols-[repeat(auto-fit,minmax(11rem,1fr))] gap-3">
         <Tile icon={PoundSterlingIcon} label="Net profit this month" value={gbp(t.thisMonth.net)} hint={missingHint(t.thisMonth)} bad={t.thisMonth.net < 0} />
         <Tile icon={CalendarIcon} label="Net profit last month" value={gbp(t.lastMonth.net)} hint={missingHint(t.lastMonth)} bad={t.lastMonth.net < 0} />
-        <Tile icon={BanknoteIcon} label="Net profit, last 30 days" value={gbp(t.last30.net)} hint={missingHint(t.last30)} bad={t.last30.net < 0} />
+        <Tile icon={BanknoteIcon} label={`Net profit · ${rangeLabel(data.picked.range)}`} value={gbp(data.picked.totals.net)} hint={missingHint(data.picked.totals)} bad={data.picked.totals.net < 0} />
         <Tile icon={WalletIcon} label="Payouts this month" value={gbp(t.thisMonth.payouts)} hint="Paid to your bank by Amazon" />
       </section>
 
@@ -245,6 +263,15 @@ function ProfitMain() {
       )}
       {data.unparsed.length > 0 && <p className="rounded-lg bg-warn-soft px-3 py-2 text-sm text-warn-ink">Amazon events not counted (not recognised yet): {data.unparsed.join("; ")}.</p>}
       {data.currencies.some((c) => c !== "GBP") && <p className="text-sm text-warn-ink">Some amounts aren&apos;t in GBP ({data.currencies.join(", ")}): they&apos;re added as if they were.</p>}
+
+      <section className="space-y-3">
+        <SectionTitle title={`Per product · ${rangeLabel(data.picked.range)}`}>Amazon.co.uk orders over the range picked, after fees, refunds, ad spend and landed cost: the same figures as All products and the product page&apos;s Profit tab for the same range. The range also sets the third tile above.</SectionTitle>
+        <DateRangePicker value={range} onChange={(r) => { setLoadingRange(true); setRange(r); }} label="Profit over" />
+        <div aria-busy={loadingRange} className={loadingRange ? "opacity-60" : undefined}>
+          <DataTable rows={data.picked.products} columns={pickedCols} getRowId={(r) => r.asin} caption={`Profit per product, ${rangeLabel(data.picked.range)}`}
+            empty={{ title: "No Amazon.co.uk orders in this range" }} />
+        </div>
+      </section>
 
       <section className="space-y-3">
         <SectionTitle title="Per product per week">Amazon.co.uk orders. Click a row for its orders. Amazon fees include promotions; refunds are net of reimbursements. Break-even ACoS = profit before ads ÷ sales.</SectionTitle>

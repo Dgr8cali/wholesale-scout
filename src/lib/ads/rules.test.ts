@@ -172,6 +172,20 @@ describe("rules on made-up data", () => {
     expect(both.proposals.map((p) => p.rule)).toEqual(["stock_guard"]);
   });
 
+  it("Rule 11 reads FBA cover: fires on low FBA stock however much is at home, at the faster rate", () => {
+    const prods = (stock: NonNullable<RulesInput["products"][string]["stock"]>) => ({ B000000001: { asin: "B000000001", price: 20, targetAcos: 0.3, sku: "SKU1", stock, guard: null } });
+    const guard = (stock: NonNullable<RulesInput["products"][string]["stock"]>) => runRules(input({ products: prods(stock) })).proposals.find((p) => p.rule === "stock_guard");
+    // 900 at home and 721 days in total, but 85 at FBA selling 25 in 14 days (1.8 a day) beats 41 in 30: 47 days at FBA, no action.
+    const pill = { fulfillable: 85, total: 985, home: 900, tiktok_fbt: 0, unitsPerDay: 1.37, daysOfCover: 721, source: "30 days", fbaUnitsPerDay: 1.79, fbaDaysOfCover: 47.5, fbaSource: "14/30 days" };
+    expect(guard(pill)).toBeUndefined();
+    // FBA down to 4 (2.2 days): paused, though the total still says 660 days.
+    const low = guard({ ...pill, fulfillable: 4, total: 904, daysOfCover: 660, fbaDaysOfCover: 2.2 })!;
+    expect(low).toMatchObject({ proposed: "paused", changes: [{ kind: "campaign_state", campaignId: "111", state: "paused" }] });
+    expect(low.reason).toMatch(/^4 sellable at FBA \(900 more reserved, inbound or at home don't count: an ad can't sell them yet\), selling 1\.8 a day at FBA \(14\/30 days\) = 2\.2 days at FBA, 660\.0 days in total: under 3 days/);
+    // The faster rate: 15 days at the 30-day rate would be safe, 8 at the 14-day rate slows the ads.
+    expect(guard({ ...pill, fulfillable: 16, fbaUnitsPerDay: 2, fbaDaysOfCover: 8 })).toMatchObject({ rule: "stock_guard", proposed: expect.stringMatching(/^budget −/) });
+  });
+
   it("Rules 12 and 13: ranked eases off, slipping raises; one bid change per keyword", () => {
     const ranks = (ps: (number | null)[]) => ({ B000000001: { kw: ps.map((position, i) => ({ position, checkedAt: `2026-09-2${i}` })) } });
     const ranked = runRules(input({ keywords: [kw({ clicks: 5, cost: 1, orders: 1, sales: 20 })], ranks: ranks([5, 3, 8]) })).proposals;

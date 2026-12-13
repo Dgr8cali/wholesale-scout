@@ -8,7 +8,7 @@ import { priorConversion } from "../ads/smooth";
 import { adsDashboard, adsSettings, saveAdsProduct } from "./ads";
 import { keywordBank, listsByAsin } from "./adsKeywords";
 import { stockForAsins } from "./stock";
-import { COVER_DAYS } from "../stock/cover";
+import { COVER_DAYS, FBA_FAST_DAYS } from "../stock/cover";
 import { syncStock } from "./amazonSync";
 import { chunks, db, must, selectAll } from "./db";
 
@@ -138,7 +138,10 @@ export interface Stock {
   home: number; tiktok_fbt: number;
   /** What days of cover counts: COVER_STOCK (FBA sellable, reserved and inbound, self-ship and TikTok). */
   total: number;
+  /** Total cover: `total` ÷ every sale a day over 30 days. */
   unitsPerDay: number | null; daysOfCover: number | null; source: string; updatedAt: string | null;
+  /** FBA cover, for the stock guard: FBA sellable ÷ Amazon's FBA units a day, the faster of 14 and 30 days. */
+  fbaUnitsPerDay: number; fbaDaysOfCover: number; fbaSource: string;
 }
 /** "No end": stock and no sales. */
 export const NO_END = 9999;
@@ -163,6 +166,7 @@ export async function stockByAsin(asins: string[]): Promise<Record<string, Stock
     out[asin] = {
       fulfillable: s.fbaSellable, reserved: s.fbaReserved, inbound: s.fbaInbound, home: s.home, tiktok_fbt: s.tiktokFbt, total: s.total,
       unitsPerDay: s.perDay, daysOfCover: s.daysOfCover ?? NO_END,
+      fbaUnitsPerDay: s.fbaPerDay, fbaDaysOfCover: s.fbaDaysOfCover ?? NO_END, fbaSource: `Amazon's FBA orders, the faster of the last ${FBA_FAST_DAYS} and ${COVER_DAYS} days${stale ? ", last synced over two days ago" : ""}`,
       source: `Amazon orders and Stock's sales, last ${COVER_DAYS} days${stale ? " (Amazon's orders last synced over two days ago)" : ""}`,
       updatedAt: s.fbaSyncedAt,
     };
