@@ -13,7 +13,7 @@ import type { ItemLevels } from "@/lib/server/stock";
 import { BUCKET_LABEL, BUCKETS, KIND_LABEL, type Bucket, type MovementKind } from "@/lib/stock/levels";
 import { api } from "@/lib/ui/client";
 import { cn } from "@/lib/utils";
-import { ReceiveDialog } from "@/components/tracker/StockPurchase";
+import { ReceiveDialog, type ReceiveBucket } from "@/components/tracker/StockPurchase";
 import { OrderDeleteButton, OrderEditButton, type OrderLike } from "@/components/tracker/OrderDetails";
 import { ACTION_LABEL, ActionDialog, type Listing, type StockAction } from "./actions";
 import { OrderLink, SupplierPicker } from "./orderBits";
@@ -78,7 +78,7 @@ export function ItemDrawer({ row, onClose, onChanged }: { row: ItemLevels | null
     }
   };
   /** An order arrived: Received, into a bucket (its units become a receipt carrying the order). */
-  const receiveOrder = async (o: OrderRow, bucket: "home" | "tiktok_fbt" | null) => {
+  const receiveOrder = async (o: OrderRow, bucket: ReceiveBucket | null) => {
     try {
       const r = await api<{ stock: { created: boolean } | null }>(`/api/purchases/${o.id}`, { method: "PATCH", json: { status: "received", ...(bucket ? { bucket } : {}) } });
       toast.success(r.stock?.created ? `${o.units} received into ${BUCKET_LABEL[bucket!]}` : "Marked received");
@@ -216,7 +216,7 @@ export function ItemDrawer({ row, onClose, onChanged }: { row: ItemLevels | null
           </div>
         </SheetContent>
       </Sheet>
-      {receiving && <ReceiveDialog open units={receiving.units} onOpenChange={(o) => { if (!o) setReceiving(null); }} onReceive={(bucket) => { const o = receiving; setReceiving(null); receiveOrder(o, bucket); }} />}
+      {receiving && <ReceiveDialog open units={receiving.units} purchaseId={receiving.id} onOpenChange={(o) => { if (!o) setReceiving(null); }} onReceive={(bucket) => { const o = receiving; setReceiving(null); receiveOrder(o, bucket); }} />}
       {action && <ActionDialog action={action} item={row} onClose={() => setAction(null)} onDone={() => { load(); onChanged(); }} />}
     </>
   );

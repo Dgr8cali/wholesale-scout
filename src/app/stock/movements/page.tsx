@@ -20,6 +20,9 @@ import { trackingText } from "@/lib/stock/orders";
 import { api } from "@/lib/ui/client";
 import { cn } from "@/lib/utils";
 import { TableSkeleton } from "@/components/ui/skeletons";
+import { StatusChip } from "@/components/ui/status-chip";
+import { DuplicateReceiptsBanner, duplicateWhy, removeManualCopy } from "@/components/stock/DuplicateReceipts";
+import type { DuplicateReceipt } from "@/lib/server/stockDuplicates";
 
 interface Row {
   id: string; item_id: string; bucket: Bucket; quantity: number; kind: MovementKind; date: string; reason: string | null; unit_cost: number | null; note: string | null; created_at: string;
@@ -43,12 +46,15 @@ export default function StockMovementsPage() {
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [editing, setEditing] = useState<Row | null>(null);
   const { confirm } = useDialogs();
+  const [dups, setDups] = useState<DuplicateReceipt[]>([]);
   const query = useMemo(() => new URLSearchParams(Object.entries(f).filter(([, v]) => v)).toString(), [f]);
   useEffect(() => { api<{ items: { item: { id: string; sku: string; name: string } }[] }>("/api/stock/levels").then((r) => setItems(r.items.map((i) => i.item))).catch(() => {}); }, []);
   const load = useCallback(() => {
     api<{ movements: Row[] }>(`/api/stock/movements?${query}`).then((r) => { setRows(r.movements); setSelected((sel) => new Set([...sel].filter((id) => r.movements.some((m) => m.id === id)))); }).catch((e: Error) => setError(e.message));
   }, [query]);
   useEffect(() => { load(); }, [load]);
+  // Possible duplicate receipts (a manual copy of a Tracker receipt), reread with the ledger.
+  useEffect(() => { api<{ duplicates: DuplicateReceipt[] }>("/api/stock/duplicates").then((r) => setDups(r.duplicates)).catch(() => setDups([])); }, [rows]);
   useEffect(() => { if (view === "audit") api<{ audit: AuditRow[] }>("/api/stock/audit").then((r) => setAudit(r.audit)).catch((e: Error) => toast.error(e.message)); }, [view, rows]);
   if (error) return <ErrorState title="Couldn't load the movements" message={error} />;
   const set = (p: Partial<typeof f>) => setF((x) => ({ ...x, ...p }));
@@ -97,7 +103,18 @@ export default function StockMovementsPage() {
     { id: "unitCost", header: "Unit cost", numeric: true, sortValue: (r) => r.unit_cost, cell: (r) => <>{r.unit_cost != null ? `£${Number(r.unit_cost).toFixed(2)}` : "—"}{r.currency && r.unit_cost_ccy != null && <span className="block text-xs text-muted-foreground">{r.currency} {Number(r.unit_cost_ccy).toFixed(2)}</span>}</> },
     { id: "order", header: "Order", sortValue: (r) => r.order_id ?? (r.order_url ? "order" : null), cell: (r) => <span className="text-meta"><OrderLink id={r.order_id} url={r.order_url} />{trackingText(r.tracking_carrier, r.tracking_number) && <span className="block text-xs text-muted-foreground">{trackingText(r.tracking_carrier, r.tracking_number)}</span>}</span> },
     { id: "supplier", header: "Supplier", sortValue: (r) => r.supplier?.name ?? null, cell: (r) => (r.supplier ? <Link className="text-meta hover:underline" href={`/suppliers/${r.supplier.id}`}>{r.supplier.name}</Link> : "") },
-    { id: "note", header: "Note", sortValue: (r) => r.note, cell: (r) => <span className="text-meta text-muted-foreground">{r.note ?? ""}</span> },
+    {
+      id: "note", header: "Note", sortValue: (r) => r.note,
+      cell: (r) => {
+        const dup = dups.find((d) => d.manualId === r.id || d.trackerId === r.id);
+        return (
+          <span className="text-meta text-muted-foreground">
+            {dup && <StatusChip tone="warn" title={duplicateWhy(dup)}>Possible duplicate{dup.manualId === r.id ? " (manual copy)" : ""}</StatusChip>} {r.note ?? ""}
+            {dup?.manualId === r.id && <Button size="sm" variant="ghost" className="ml-1" onClick={() => removeManualCopy(dup.manualId, dup.sku, load)}>Remove the manual copy</Button>}
+          </span>
+        );
+      },
+    },
     {
       id: "actions", header: "", className: "text-right",
       cell: (r) => (
@@ -122,7 +139,7 @@ export default function StockMovementsPage() {
         crumbs={[{ label: "Stock", href: "/stock/levels" }, { label: "Movements" }]}
         subtitle="Every receipt, sale, return, adjustment and transfer; the levels are their sums."
         info={<>
-          <p>Each movement is signed into or out of its bucket, and the levels are their sums. Amazon FBA follows SP-API, so FBA has no movements here.</p>
+          <p>Each movement is signed into or out of its bucket, and the levels are their sums. Amazon FBA follows SP-API: an FBA receipt or a send to FBA is recorded here as inbound, and SP-API&apos;s count stays the FBA level.</p>
           <p>A mistake? Edit or delete the row: the levels follow. Every change is in the Audit log.</p>
         </>}
         actions={view === "ledger" && <Button variant="secondary" asChild><a href={`/api/stock/movements?${query}${query ? "&" : ""}format=csv`}><DownloadIcon /> Export CSV</a></Button>}
@@ -131,6 +148,7 @@ export default function StockMovementsPage() {
         <ToggleGroupItem value="ledger">Ledger</ToggleGroupItem>
         <ToggleGroupItem value="audit">Audit log</ToggleGroupItem>
       </ToggleGroup>
+      {view === "ledger" && <DuplicateReceiptsBanner dups={dups} onChanged={load} />}
       {view === "audit" ? (audit ? <AuditTable rows={audit} /> : <TableSkeleton rows={6} columns={6} />) : <>
       <div className="flex flex-wrap items-end gap-3">
         <label className="space-y-1"><span className="field-label">Item</span>

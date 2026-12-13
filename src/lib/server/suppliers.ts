@@ -19,6 +19,8 @@ export interface SupplierRecord {
   /** Minimum order value, in the supplier's currency. */
   mov: number | null;
   delivery_days: number | null;
+  /** Where its goods arrive (Tracker receipts start here): home, fba or tiktok_fbt; null = FBA for a wholesaler, else home. */
+  receive_into?: "home" | "fba" | "tiktok_fbt" | null;
   importer_of_record: boolean | null;
   labelling: "UK" | "EU" | "mixed" | null;
   invoice_notes: string | null;
@@ -57,7 +59,7 @@ export interface BestProduct {
 }
 
 const EDITABLE = [
-  "kind", "marketplace", "website", "contact", "vat_basis", "vat_rate", "currency", "mov", "delivery_days", "importer_of_record", "labelling",
+  "kind", "marketplace", "website", "contact", "vat_basis", "vat_rate", "currency", "mov", "delivery_days", "receive_into", "importer_of_record", "labelling",
   "invoice_notes", "invoice_name_matches", "invoice_accepted_for_approval", "payment_terms", "rating", "notes",
 ] as const;
 
@@ -229,6 +231,7 @@ export async function updateSupplier(id: string, patch: Record<string, unknown>)
   num("vat_rate", 0, 100);
   num("rating", 1, 5, true);
   if (row.vat_basis != null && !["ex_vat", "inc_vat"].includes(String(row.vat_basis))) throw new Error("VAT basis must be ex_vat or inc_vat");
+  if (row.receive_into != null && !["home", "fba", "tiktok_fbt"].includes(String(row.receive_into))) throw new Error("Goods arrive at: home, fba or tiktok_fbt");
   if (row.labelling != null && !["UK", "EU", "mixed"].includes(String(row.labelling))) throw new Error("labelling must be UK, EU or mixed");
   if (row.currency != null && !/^[A-Z]{3}$/.test(String(row.currency))) throw new Error("currency must be a 3-letter code");
   if (row.website != null) row.website = webUrl(row.website, "Website");

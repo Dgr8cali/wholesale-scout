@@ -108,21 +108,37 @@ export function StockPurchaseDialog({ itemId, qty, supplierId, open, onOpenChang
 }
 
 /** Received: which bucket its units go into (or not into Stock at all). */
-export function ReceiveDialog({ open, units, onOpenChange, onReceive }: { open: boolean; units: number; onOpenChange: (o: boolean) => void; onReceive: (bucket: "home" | "tiktok_fbt" | null) => void }) {
-  const [bucket, setBucket] = useState<"home" | "tiktok_fbt" | "">("home");
+export type ReceiveBucket = "home" | "fba" | "tiktok_fbt";
+
+/** Received: where the goods arrived. Starts on the supplier's setting (Suppliers → Goods arrive at; a wholesaler's default is Amazon FBA). */
+export function ReceiveDialog({ open, units, purchaseId, onOpenChange, onReceive }: { open: boolean; units: number; purchaseId?: string; onOpenChange: (o: boolean) => void; onReceive: (bucket: ReceiveBucket | null) => void }) {
+  const [bucket, setBucket] = useState<ReceiveBucket | "" | null>(purchaseId ? null : "home");
+  const [from, setFrom] = useState<{ supplier: string | null; set: boolean } | null>(null);
+  useEffect(() => {
+    if (!purchaseId) return;
+    let live = true;
+    api<{ bucket: ReceiveBucket; supplier: string | null; set: boolean }>(`/api/purchases/${purchaseId}`)
+      .then((r) => { if (live) { setBucket((b) => b ?? r.bucket); setFrom({ supplier: r.supplier, set: r.set }); } })
+      .catch(() => live && setBucket((b) => b ?? "home"));
+    return () => { live = false; };
+  }, [purchaseId]);
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent>
         <DialogHeader>
           <DialogTitle>Received: into which bucket?</DialogTitle>
-          <DialogDescription>{units} units go into Stock as a receipt at the landed cost. Stock you send to Amazon shows in FBA once SP-API sees it, so receive it here first if it comes to you.</DialogDescription>
+          <DialogDescription>
+            {units} units go into Stock as a receipt at the landed cost. Into Amazon FBA (straight from the supplier or a prep centre) they&apos;re recorded as FBA inbound: SP-API&apos;s count stays the FBA level, so they&apos;re never counted twice.
+            {from?.supplier && <> {from.set ? `${from.supplier}'s goods arrive at the place set on the supplier.` : `${from.supplier}: no place set, so the default for its kind.`}</>}
+          </DialogDescription>
         </DialogHeader>
-        <NativeSelect className="w-full" value={bucket} onChange={(e) => setBucket(e.target.value as "home")}>
-          <NativeSelectOption value="home">Self-ship (at home)</NativeSelectOption>
+        <NativeSelect className="w-full" aria-label="Goods arrived at" value={bucket ?? ""} disabled={bucket === null} onChange={(e) => setBucket(e.target.value as ReceiveBucket | "")}>
+          <NativeSelectOption value="home">Home (self-ship)</NativeSelectOption>
+          <NativeSelectOption value="fba">Amazon FBA (direct or prep centre): FBA inbound</NativeSelectOption>
           <NativeSelectOption value="tiktok_fbt">TikTok FBT</NativeSelectOption>
-          <NativeSelectOption value="">Don&apos;t add to Stock (it went straight to Amazon)</NativeSelectOption>
+          <NativeSelectOption value="">Don&apos;t add to Stock</NativeSelectOption>
         </NativeSelect>
-        <DialogFooter><Button onClick={() => onReceive(bucket || null)}>Mark received</Button></DialogFooter>
+        <DialogFooter><Button disabled={bucket === null} onClick={() => onReceive(bucket || null)}>Mark received</Button></DialogFooter>
       </DialogContent>
     </Dialog>
   );

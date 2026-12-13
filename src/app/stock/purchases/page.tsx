@@ -17,7 +17,7 @@ import { PackageIcon } from "lucide-react";
 import { SyncStatus } from "@/components/product/SyncStatus";
 import { CalibrationPanel } from "@/components/product/CalibrationPanel";
 import { RecordPurchaseDialog } from "@/components/product/RecordPurchaseDialog";
-import { ReceiveDialog, StockPurchaseDialog } from "@/components/tracker/StockPurchase";
+import { ReceiveDialog, StockPurchaseDialog, type ReceiveBucket } from "@/components/tracker/StockPurchase";
 import { OrderDeleteButton, OrderEditButton, OrderEditDialog, OrderLine } from "@/components/tracker/OrderDetails";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import { toast } from "sonner";
@@ -55,7 +55,7 @@ export default function PurchasesPage() {
   // From Today's "Add costs" step: ?edit=<purchase id> opens that purchase's edit dialog, its row marked.
   const [editId, setEditId] = useState<string | null>(() => (typeof window === "undefined" ? null : new URLSearchParams(window.location.search).get("edit")));
   const [receiving, setReceiving] = useState<Row | null>(null);
-  const setStatus = async (p: Row, status: PurchaseStatus, bucket?: "home" | "tiktok_fbt" | null) => {
+  const setStatus = async (p: Row, status: PurchaseStatus, bucket?: ReceiveBucket | null) => {
     if (status === "received" && bucket === undefined) { setReceiving(p); return; }
     try {
       const r = await api<{ stock: { created: boolean } | null }>(`/api/purchases/${p.id}`, { method: "PATCH", json: { status, ...(bucket ? { bucket } : {}) } });
@@ -112,7 +112,7 @@ export default function PurchasesPage() {
             {p.asin && p.product
               ? <Link className="line-clamp-2 text-sm hover:text-link hover:underline" href={`/products/${p.asin}`}>{purchaseTitle(p)}</Link>
               : <Link className="line-clamp-2 text-sm hover:text-link hover:underline" href={p.stock_item_id ? `/stock/levels?item=${p.stock_item_id}` : `/products/${p.asin}`}>{purchaseTitle(p)}</Link>}
-            <p className="num text-xs text-muted-foreground">{p.asin ?? p.stock?.sku ?? "—"} · {p.supplier_name ?? "—"} · {p.ordered_on}{p.received_bucket ? ` · in Stock (${p.received_bucket === "home" ? "self-ship" : "TikTok FBT"})` : ""}</p>
+            <p className="num text-xs text-muted-foreground">{p.asin ?? p.stock?.sku ?? "—"} · {p.supplier_name ?? "—"} · {p.ordered_on}{p.received_bucket ? ` · in Stock (${p.received_bucket === "home" ? "self-ship" : p.received_bucket === "fba" ? "FBA inbound" : "TikTok FBT"})` : ""}</p>
             <div className="mt-1 flex flex-wrap items-center gap-1"><OrderLine p={p} /><OrderEditButton p={p} onSaved={reload} /><OrderDeleteButton p={p} name={purchaseTitle(p)} onDeleted={reload} />{p.stock_item_id && <Link className="link text-xs" href={`/stock/levels?item=${p.stock_item_id}`}>Stock →</Link>}</div>
           </div>
         </div>
@@ -152,7 +152,7 @@ export default function PurchasesPage() {
       {header}
       {stockNew && <StockPurchaseDialog open itemId={stockNew.item || null} qty={stockNew.qty} supplierId={stockNew.supplier} onOpenChange={(o) => { if (!o) { setStockNew(null); window.history.replaceState(null, "", "/stock/purchases"); } }} onSaved={() => setNonce((n) => n + 1)} />}
       {editing && <OrderEditDialog p={editing} onClose={closeEdit} onSaved={reload} />}
-      {receiving && <ReceiveDialog open units={receiving.units} onOpenChange={(o) => { if (!o) setReceiving(null); }} onReceive={(bucket) => { const p = receiving; setReceiving(null); setStatus(p, "received", bucket); }} />}
+      {receiving && <ReceiveDialog open units={receiving.units} purchaseId={receiving.id} onOpenChange={(o) => { if (!o) setReceiving(null); }} onReceive={(bucket) => { const p = receiving; setReceiving(null); setStatus(p, "received", bucket); }} />}
 
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         <Kpi label="Money in stock" value={gbp(invested, 0)} hint={`${open.length} open purchase${open.length === 1 ? "" : "s"}, landed`} />

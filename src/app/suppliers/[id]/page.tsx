@@ -1,5 +1,6 @@
 "use client";
 
+import { defaultReceiveInto } from "@/lib/stock/receipts";
 import { BoxIcon, CheckIcon, ExternalLinkIcon, PackageSearchIcon, TruckIcon } from "lucide-react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
@@ -130,6 +131,14 @@ export default function SupplierPage() {
         <Field label="Currency">{text("currency", "GBP")}</Field>
         <Field label={`MOV (${s.currency})`} hint="Minimum order value. With no line MOQ, the budget gate sizes the first order to reach it.">{text("mov", "none", "number")}</Field>
         <Field label="Delivery (days)">{text("delivery_days", "—", "number")}</Field>
+        <Field label="Goods arrive at" hint="Where a Tracker receipt from this supplier starts (each receipt can change it). Into Amazon FBA it's recorded as FBA inbound: SP-API's count stays the FBA level.">
+          <NativeSelect value={s.receive_into ?? ""} aria-label="Goods arrive at" onChange={(e) => save({ receive_into: (e.target.value || null) as SupplierRecord["receive_into"] })}>
+            <NativeSelectOption value="">Default ({defaultReceiveInto(s) === "fba" ? "Amazon FBA" : "home"}, for its type)</NativeSelectOption>
+            <NativeSelectOption value="home">Home (self-ship)</NativeSelectOption>
+            <NativeSelectOption value="fba">Amazon FBA (direct or prep centre)</NativeSelectOption>
+            <NativeSelectOption value="tiktok_fbt">TikTok FBT</NativeSelectOption>
+          </NativeSelect>
+        </Field>
         <Field label="Importer of record"><YesNo label="Importer of record" value={s.importer_of_record} onChange={(v) => save({ importer_of_record: v })} /></Field>
         <Field label="Labelling">
           <NativeSelect value={s.labelling ?? ""} aria-label="Labelling" onChange={(e) => save({ labelling: (e.target.value || null) as SupplierRecord["labelling"] })}>

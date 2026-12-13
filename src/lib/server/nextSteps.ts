@@ -18,6 +18,7 @@ import { reimbFacts } from "./reimb";
 import { listCandidates } from "./pl";
 import { stockLevels } from "./stock";
 import { restockNow } from "./restock";
+import { duplicateReceipts } from "./stockDuplicates";
 import { TODAY_CACHE } from "./http";
 
 /**
@@ -45,6 +46,8 @@ export interface NextStep {
   since: string;
   cta: { label: string; href: string };
   help?: { label: string; href: string };
+  /** A one-click fix done in WS itself (POST `href` with `json`); the card offers Undo when the reply names an `undo` URL. */
+  action?: { label: string; href: string; json: Record<string, unknown> };
   fingerprint: string;
   /** Steps sharing a group are alternatives: only the first one not hidden is shown. */
   group?: string;
@@ -77,6 +80,8 @@ export interface TodayFacts {
     missingCosts: { purchaseId: string; name: string; asin: string; supplier: string | null; units: number; orderedOn: string; landed: number | null; unitCost: number | null }[];
     /** The restock plan's SKUs to act on today: out of stock while selling, send now, reorder now. */
     restock: { key: string; itemId: string | null; name: string; sku: string; status: "out" | "send_now" | "reorder_now"; why: string; atRisk: number; send: { qty: number; by: string } | null; reorder: { qty: number; by: string; cash: number | null } | null }[];
+    /** A manual receipt matching a Tracker receipt (item, supplier, quantity, within 14 days). */
+    duplicates?: { manualId: string; name: string; sku: string; supplier: string | null; quantity: number; manualDate: string; trackerDate: string }[];
   };
   /** Money → Profit → Reimbursements: open possible claims (absent before the migration). */
   money?: { reimb: { open: number; value: number; dueIn7: number; nearest: string | null } | null };
@@ -324,6 +329,17 @@ export function buildSteps(f: TodayFacts, now: Date): NextStep[] {
       fingerprint: costs.map((x) => x.purchaseId).sort().join(","),
     });
   }
+  // Possible duplicate receipts: a manual copy of a Tracker receipt counts the delivery twice.
+  for (const d of f.stock.duplicates ?? []) {
+    out.push({
+      id: `stock:dup:${d.manualId}`, workspace: "Stock", title: `Possible duplicate receipt: ${shortName(d.name, d.sku)}`, minutes: 2, priority: 1, since: `${d.manualDate}T00:00:00Z`,
+      why: `${plural(d.quantity, "unit")} received by hand on ${shortDate(d.manualDate)} and ${d.quantity} from the Tracker on ${shortDate(d.trackerDate)}${d.supplier ? `, both from ${d.supplier}` : ""}. If it was one delivery, remove the manual copy (an adjustment you can undo).`,
+      cta: { label: "Open Movements", href: "/stock/movements" },
+      action: { label: "Remove the manual copy", href: "/api/stock/duplicates", json: { manualId: d.manualId } },
+      fingerprint: `${d.quantity}:${d.manualDate}:${d.trackerDate}`,
+    });
+  }
+
   // The restock plan: one line per SKU to act on today.
   for (const r of f.stock.restock ?? []) {
     const name = shortName(r.name, "an item");
@@ -506,10 +522,11 @@ async function adsFacts(): Promise<TodayFacts["ads"]> {
 }
 
 async function stockFacts(now: Date): Promise<TodayFacts["stock"]> {
-  const [{ items }, purchases, restock] = await Promise.all([
+  const [{ items }, purchases, restock, dups] = await Promise.all([
     stockLevels(),
     db().from("purchases").select("id, asin, supplier_name, units, unit_cost_gbp, landed_gbp, status, ordered_on, stock_item_id").in("status", ["ordered", "received", "sent", "live"]),
     restockNow(now).catch(() => []),
+    duplicateReceipts().catch(() => []),
   ]);
   const names = new Map(items.map((i) => [i.item.id, i.item.name]));
   const byAsin = new Map(items.filter((i) => i.item.asin).map((i) => [i.item.asin!, i.item.name]));
@@ -521,7 +538,8 @@ async function stockFacts(now: Date): Promise<TodayFacts["stock"]> {
       supplier: p.supplier_name, units: p.units, orderedOn: p.ordered_on,
       landed: p.landed_gbp == null ? null : Number(p.landed_gbp), unitCost: p.unit_cost_gbp == null ? null : Number(p.unit_cost_gbp),
     }));
-  return { missingCosts, restock: restock as TodayFacts["stock"]["restock"] };
+  const duplicates = dups.map((d) => ({ manualId: d.manualId, name: d.name, sku: d.sku, supplier: d.supplier, quantity: d.quantity, manualDate: d.manualDate, trackerDate: d.trackerDate }));
+  return { missingCosts, restock: restock as TodayFacts["stock"]["restock"], duplicates };
 }
 
 async function plFacts(): Promise<TodayFacts["pl"]> {

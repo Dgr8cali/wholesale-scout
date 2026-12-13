@@ -98,7 +98,7 @@ export async function restockPlan(now = new Date()): Promise<RestockPlan> {
     selectAll<{ item_id: string; date: string; quantity: number }>("stock_sales", "item_id, date, quantity", ["id"], (q) => q.gte("date", since)).catch(() => []),
     selectAll<{ asin: string | null; date: string; quantity: number; disposition: string | null }>("reimb_ledger", "asin, date, quantity, disposition", ["row_key"], (q) => q.gte("date", since)).catch(() => []),
     selectAll<{ stock_item_id: string | null; asin: string | null; units: number }>("purchases", "stock_item_id, asin, units", ["id"], (q) => q.eq("status", "ordered")).catch(() => []),
-    selectAll<{ item_id: string; quantity: number; date: string }>("stock_movements", "item_id, quantity, date", ["id"], (q) => q.eq("bucket", "fba").eq("kind", "transfer_in").gte("date", addDays(today, -60))).catch(() => []),
+    selectAll<{ item_id: string; quantity: number; date: string }>("stock_movements", "item_id, quantity, date", ["id"], (q) => q.eq("bucket", "fba").in("kind", ["transfer_in", "receipt"]).gte("date", addDays(today, -60))).catch(() => []),
     d.from("suppliers").select("id, name, kind, source_type, delivery_days, transit_days, fba_transit_days, fba_checkin_days, case_pack, moq"),
     selectAll<{ posted_at: string; amount: number }>("fin_account_events", "posted_at, amount", ["id"], (q) => q.eq("kind", "storage")).catch(() => []),
     profitOrders(now),
@@ -114,7 +114,7 @@ export async function restockPlan(now = new Date()): Promise<RestockPlan> {
   }
   const known = coverage(ledgerReports);
   // Own brand or wholesale (Listing watch), and wholesale listings' offer checks over the last 90 days.
-  const allAsins = [...new Set([...levels.items.map((i) => i.item.asin), ...inv.map((r) => r.asin), ...sales.map((r) => r.asin)].filter((x): x is string => !!x))];
+  const allAsins = [...new Set([...levels.items.map((i) => i.asin), ...inv.map((r) => r.asin), ...sales.map((r) => r.asin)].filter((x): x is string => !!x))];
   const types = new Map([...(await watchSettings(allAsins).catch(() => new Map()))].map(([asin, w]) => [asin, w.type as string]));
   const wholesaleAsins = allAsins.filter((x) => types.get(x) === "wholesale");
   const snaps = wholesaleAsins.length
@@ -191,21 +191,21 @@ export async function restockPlan(now = new Date()): Promise<RestockPlan> {
   const asinTaken = new Set<string>();
   const active = levels.items.filter((i) => i.item.status === "active");
   for (const it of active) {
-    const first = !!it.item.asin && !asinTaken.has(it.item.asin);
-    if (it.item.asin) asinTaken.add(it.item.asin);
+    const first = !!it.asin && !asinTaken.has(it.asin);
+    if (it.asin) asinTaken.add(it.asin);
     const supplier = it.item.supplier_id ? supplierOf.get(it.item.supplier_id) ?? null : null;
     rows.push(build({
-      key: it.item.id, itemId: it.item.id, sku: it.item.sku, name: it.item.name, asin: it.item.asin, supplier, unitCost: it.item.unit_cost != null ? it.item.unit_cost + (it.item.packaging_cost ?? 0) : null,
+      key: it.item.id, itemId: it.item.id, sku: it.item.sku, name: it.item.name, asin: it.asin, supplier, unitCost: it.item.unit_cost != null ? it.item.unit_cost + (it.item.packaging_cost ?? 0) : null,
       home: it.levels.home, tiktokFbt: it.levels.tiktok_fbt, ownSales: ownSales.filter((s) => s.item_id === it.item.id).map((s) => ({ day: String(s.date).slice(0, 10), units: Number(s.quantity), fba: false })),
-      amazon: first, item: it.item, sharedAsin: !!it.item.asin && active.filter((o) => o.item.asin === it.item.asin).length > 1,
+      amazon: first, item: it.item, sharedAsin: !!it.asin && active.filter((o) => o.asin === it.asin).length > 1,
     }));
   }
   // Amazon SKUs with no stock item: FBA stock or sales in the window.
-  const archivedAsins = new Set((await stockLevels({ archived: true }).catch(() => ({ items: [] as typeof levels.items }))).items.map((i) => i.item.asin).filter(Boolean) as string[]);
+  const archivedAsins = new Set((await stockLevels({ archived: true }).catch(() => ({ items: [] as typeof levels.items }))).items.map((i) => i.asin).filter(Boolean) as string[]);
   const amazonOnly = new Set([...amz.entries()].filter(([, a]) => a.fulfillable + a.reserved + a.inbound > 0).map(([asin]) => asin));
   for (const s of sales) amazonOnly.add(s.asin);
   for (const asin of [...amazonOnly].sort()) {
-    if (asinTaken.has(asin) || archivedAsins.has(asin) || levels.items.some((i) => i.item.asin === asin)) continue;
+    if (asinTaken.has(asin) || archivedAsins.has(asin) || levels.items.some((i) => i.asin === asin)) continue;
     const titles = (await d.from("ads_products").select("title").eq("asin", asin).limit(1)).data as { title: string | null }[] | null;
     rows.push(build({ key: `asin:${asin}`, itemId: null, sku: inv.find((r) => r.asin === asin)?.sku ?? asin, name: titles?.[0]?.title ?? asin, asin, supplier: null, unitCost: null, home: 0, tiktokFbt: 0, ownSales: [], amazon: true, item: null, sharedAsin: false }));
   }

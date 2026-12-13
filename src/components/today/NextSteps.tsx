@@ -15,7 +15,24 @@ const SHOWN = 5;
 const longDate = (day: string) => new Date(`${day}T12:00:00Z`).toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long", timeZone: "UTC" });
 
 /** One numbered job: what, why (with the numbers), the button that does it, and Later / Done. */
-function StepCard({ n, step, onHide }: { n: number; step: NextStep; onHide: (s: NextStep, action: "snooze" | "dismiss") => void }) {
+function StepCard({ n, step, onHide, onChange }: { n: number; step: NextStep; onHide: (s: NextStep, action: "snooze" | "dismiss") => void; onChange: () => void }) {
+  const [busy, setBusy] = useState(false);
+  // A one-click fix in WS (e.g. remove a duplicate receipt), with Undo when the reply names one.
+  const act = async () => {
+    if (!step.action) return;
+    setBusy(true);
+    try {
+      const r = await api<{ undo?: string; message?: string }>(step.action.href, { method: "POST", json: step.action.json });
+      onChange();
+      toast.success(r.message ?? "Done", r.undo ? {
+        action: { label: "Undo", onClick: () => api(r.undo!, { method: "DELETE" }).then(() => { toast.success("Undone"); onChange(); }).catch((e: Error) => toast.error(e.message)) },
+      } : undefined);
+    } catch (e) {
+      toast.error((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
   return (
     <li className="panel flex gap-3 p-4 sm:gap-4 sm:p-5">
       <span aria-hidden className="num flex size-8 flex-none items-center justify-center rounded-full bg-primary-soft text-sm font-semibold text-primary-ink">{n}</span>
@@ -26,7 +43,8 @@ function StepCard({ n, step, onHide }: { n: number; step: NextStep; onHide: (s: 
         <h3 className="mt-1 text-base leading-snug font-semibold text-balance">{step.title}</h3>
         <p className="mt-1 text-sm text-muted-foreground">{step.why}</p>
         <div className="mt-3 flex flex-wrap items-center gap-x-2 gap-y-2">
-          <Button asChild size="sm"><Link href={step.cta.href}>{step.cta.label}</Link></Button>
+          {step.action && <Button size="sm" disabled={busy} onClick={act}>{step.action.label}</Button>}
+          <Button asChild size="sm" variant={step.action ? "secondary" : "default"}><Link href={step.cta.href}>{step.cta.label}</Link></Button>
           {step.help && <Button asChild size="sm" variant="ghost"><Link href={step.help.href}>{step.help.label}</Link></Button>}
           <span className="ml-auto flex items-center gap-1">
             <Button size="sm" variant="ghost" onClick={() => onHide(step, "snooze")} aria-label={`Later: hide "${step.title}" for 24 hours`}><ClockIcon /> Later</Button>
@@ -66,7 +84,7 @@ export function NextSteps({ steps, next, onChange }: { steps: NextStep[]; next: 
   return (
     <div className="space-y-3">
       <ol className="space-y-3" aria-label="Next steps">
-        {shown.map((s, i) => <StepCard key={s.id} n={i + 1} step={s} onHide={hide} />)}
+        {shown.map((s, i) => <StepCard key={s.id} n={i + 1} step={s} onHide={hide} onChange={onChange} />)}
       </ol>
       {list.length > SHOWN && (
         <Button variant="secondary" size="sm" onClick={() => setAll((a) => !a)} aria-expanded={all}>

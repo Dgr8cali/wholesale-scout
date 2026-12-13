@@ -2,6 +2,7 @@ import { handle } from "@/lib/server/http";
 import { adsDashboard } from "@/lib/server/ads";
 import { launchPlans, rankHistory, stockByAsin } from "@/lib/server/adsOps";
 import { selectAll } from "@/lib/server/db";
+import { stockAsins } from "@/lib/server/stock";
 
 /** Per ASIN, per campaign and per search term, with break-even ACoS and the status chips; plus stock, launch plans and each keyword's rank checks. */
 export const GET = handle(async (req: Request) => {
@@ -9,7 +10,8 @@ export const GET = handle(async (req: Request) => {
   const adType = t === "SP" || t === "SB" || t === "SD" ? t : "all";
   const plans = await launchPlans();
   const dash = await adsDashboard(plans.map((p) => p.asin), { adType });
-  const asins = [...new Set([...dash.asins.map((a) => a.asin), ...plans.map((p) => p.asin)])];
+  // Stock for every product Stock knows, not only those with ads data: the product page's header reads it.
+  const asins = [...new Set([...dash.asins.map((a) => a.asin), ...plans.map((p) => p.asin), ...(await stockAsins().catch(() => []))])];
   const [stock, ranks, kws] = await Promise.all([
     stockByAsin(asins), rankHistory(),
     selectAll<Record<string, unknown>>("ads_keywords", "keyword_id, campaign, keyword_text, match_type, bid, state, impressions, clicks, cost, orders, sales", ["keyword_id"]),

@@ -10,6 +10,8 @@ import { getKeepa } from "../keepa/client";
 import { getSpApi } from "../spapi/client";
 import { COVER_DAYS, FBA_FAST_DAYS, cover, coverStock } from "../stock/cover";
 import { DEFAULT_RESTOCK } from "../stock/restock";
+import { resolveItemAsin } from "@/lib/stock/asin";
+import { defaultReceiveInto } from "../stock/receipts";
 
 const DAY = 86_400_000;
 const today = () => new Date().toLocaleDateString("en-CA", { timeZone: "Europe/London" });
@@ -92,6 +94,9 @@ export interface ItemLevels {
   /** FBA from SP-API: when it was synced, and whether this item matched it (by ASIN, else SKU). */
   fba: { synced: string | null; matched: boolean };
   listings: number;
+  /** The ASIN this item stands for: its own, else SP-API's for its SKU (lib/stock/asin). */
+  asin: string | null;
+  asinFrom: "item" | "sku" | null;
 }
 
 async function loadAll() {
@@ -138,7 +143,8 @@ export async function stockLevels(opts: { archived?: boolean } = {}): Promise<{ 
   const items = all.items.map((it): ItemLevels => {
     const l = levels.get(it.id) ?? { ...ZERO_LEVELS };
     const total = totalOf(l);
-    const amazonUnits = it.asin ? all.amazon.filter((a) => a.asin === it.asin).reduce((a, r) => a + Number(r.units), 0) : 0;
+    const resolved = resolveItemAsin(it, all.inv);
+    const amazonUnits = resolved.asin ? all.amazon.filter((a) => a.asin === resolved.asin).reduce((a, r) => a + Number(r.units), 0) : 0;
     const demand = dailyDemand({ amazonUnits, sales: all.sales.filter((s) => s.item_id === it.id).map((s) => ({ bucket: saleBucket.get(s.id) ?? "home", quantity: s.quantity })), days: 30 });
     const supplier = all.suppliers.find((s) => s.id === it.supplier_id) ?? null;
     const lead = it.lead_time_days ?? supplier?.delivery_days ?? null;
@@ -154,6 +160,7 @@ export async function stockLevels(opts: { archived?: boolean } = {}): Promise<{ 
       status: levelStatus(total, it.reorder_level ?? settings.lowStockDefault),
       reorder: { ...r, leadTimeDays: lead ?? 14, leadFrom: it.lead_time_days != null ? "item" : supplier?.delivery_days != null ? "supplier" : "default" },
       spark, fba: { synced: fbaSynced, matched: matched.has(it.id) }, listings: all.listings.filter((x) => x.item_id === it.id).length,
+      asin: resolved.asin, asinFrom: resolved.from,
     };
   });
   return { items, settings, fbaSynced, archivedCount };
@@ -197,7 +204,8 @@ export async function stockForAsins(asins: string[]): Promise<Map<string, AsinSt
   for (const asin of list) {
     const rows = inv.filter((r) => r.asin === asin);
     const sum = (k: "fulfillable" | "reserved" | "inbound") => rows.reduce((a, r) => a + Number(r[k] ?? 0), 0);
-    const items = levels.items.filter((i) => i.item.asin === asin);
+    // Items matched by ASIN, or by SKU when the item has no ASIN of its own (lib/stock/asin).
+    const items = levels.items.filter((i) => i.asin === asin);
     const home = items.reduce((a, i) => a + i.levels.home, 0), tiktokFbt = items.reduce((a, i) => a + i.levels.tiktok_fbt, 0);
     const mine = sales.filter((s) => s.asin === asin);
     const units = (rows: typeof mine) => rows.reduce((a, s) => a + Number(s.units), 0);
@@ -218,6 +226,18 @@ export async function stockForAsins(asins: string[]): Promise<Map<string, AsinSt
     });
   }
   return out;
+}
+
+/** Every ASIN Stock knows: active items' (their own, else SP-API's for their SKU) and SP-API's FBA rows. */
+export async function stockAsins(): Promise<string[]> {
+  const [items, inv] = await Promise.all([
+    selectAll<{ asin: string | null; sku: string; archived_at: string | null }>("stock_items", "asin, sku, archived_at", ["id"]).catch(() => []),
+    selectAll<{ sku: string; asin: string | null }>("amazon_inventory", "sku, asin", ["sku"]).catch(() => []),
+  ]);
+  const out = new Set<string>();
+  for (const it of items) if (!it.archived_at) { const a = resolveItemAsin(it, inv).asin; if (a) out.add(a); }
+  for (const r of inv) if (r.asin) out.add(r.asin);
+  return [...out];
 }
 
 /** Stock by ASIN across every bucket, for Ads' days of cover and its stock guard. */
@@ -363,6 +383,11 @@ async function levelsOf(itemId: string): Promise<Levels> {
   return levelsByItem(moves).get(itemId) ?? { ...ZERO_LEVELS };
 }
 const bucketOk = (b: unknown): b is Bucket => BUCKETS.includes(b as Bucket);
+/** A Tracker receipt may also arrive at Amazon FBA (straight from the supplier or a prep centre). */
+const receiptBucket = (b: unknown): Bucket => {
+  if (!bucketOk(b)) throw new Error("Receive into: a bucket (home, fba, tiktok_fbt)");
+  return b;
+};
 const manualBucket = (b: unknown, what: string): Bucket => {
   if (!bucketOk(b)) throw new Error(`${what}: a bucket (home, tiktok_fbt)`);
   if (b === "fba") throw new Error("Amazon FBA levels come from SP-API: they aren't entered here");
@@ -659,14 +684,25 @@ export async function recordStockPurchase(x: { itemId: string; units: number; la
   }).select("*").single(), "save purchase");
 }
 
+/** Where a purchase's goods arrive unless the receipt says otherwise: its supplier's setting, else FBA for a wholesaler, else home. */
+export async function receiveDefault(purchaseId: string): Promise<{ bucket: Bucket; supplier: string | null; set: boolean }> {
+  const d = db();
+  const p = must(await d.from("purchases").select("supplier_id, supplier_name").eq("id", purchaseId).maybeSingle(), "purchase") as { supplier_id: string | null; supplier_name: string | null } | null;
+  if (!p) throw new Error("Purchase not found");
+  const s = p.supplier_id ? (await d.from("suppliers").select("name, kind, source_type, receive_into").eq("id", p.supplier_id).maybeSingle()).data as { name: string; kind: string | null; source_type: string | null; receive_into: string | null } | null : null;
+  return { bucket: defaultReceiveInto(s), supplier: s?.name ?? p.supplier_name, set: !!s?.receive_into };
+}
+
 /**
  * A purchase received into a bucket: one receipt movement for its units at its landed cost (once:
  * receiving it again changes nothing). Its stock item is found (or made) by ASIN when it has none.
+ * Into FBA, the receipt is FBA inbound: once SP-API has the item, its count is the FBA level (the
+ * receipt doesn't add to it), and the restock plan counts it as on its way until Amazon's inbound does.
  */
 export async function receivePurchase(purchaseId: string, bucket: Bucket, date?: string) {
   const d = db();
   const p = must(await d.from("purchases").select("id, asin, units, landed_gbp, stock_item_id, supplier_id, ordered_on, order_id, order_url, tracking_carrier, tracking_number, currency, fx_rate, unit_cost_ccy, product:products(title)").eq("id", purchaseId).single(), "purchase") as { id: string; asin: string | null; units: number; landed_gbp: number; stock_item_id: string | null; product: { title: string | null } | null } & Required<Omit<ReceiptOrder, "ordered_date">> & { ordered_on: string };
-  const b = manualBucket(bucket, "Receive into");
+  const b = receiptBucket(bucket);
   const already = must(await d.from("stock_movements").select("id").eq("purchase_id", p.id).eq("kind", "receipt"), "receipt") as unknown[];
   let item = p.stock_item_id;
   if (!item) {
@@ -678,7 +714,7 @@ export async function receivePurchase(purchaseId: string, bucket: Bucket, date?:
   if (already.length) return { created: false, itemId: item };
   // The receipt carries the purchase's order: number and link, supplier, dates, tracking, currency.
   await addMovement({
-    item_id: item, bucket: b, quantity: p.units, kind: "receipt", date: isDate(date) ? date : today(), unit_cost: Number(p.landed_gbp), purchase_id: p.id, note: "From the Tracker",
+    item_id: item, bucket: b, quantity: p.units, kind: "receipt", date: isDate(date) ? date : today(), unit_cost: Number(p.landed_gbp), purchase_id: p.id, note: b === "fba" ? "From the Tracker: FBA inbound (SP-API owns the FBA level)" : "From the Tracker",
     supplier_id: p.supplier_id, order_id: p.order_id, order_url: p.order_url, ordered_date: p.ordered_on, tracking_carrier: p.tracking_carrier, tracking_number: p.tracking_number,
     currency: p.currency && p.currency !== "GBP" ? p.currency : null, fx_rate: p.fx_rate == null ? null : Number(p.fx_rate), unit_cost_ccy: p.unit_cost_ccy == null ? null : Number(p.unit_cost_ccy),
   });

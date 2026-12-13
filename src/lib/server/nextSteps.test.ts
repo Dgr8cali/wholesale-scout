@@ -143,6 +143,13 @@ describe("Stock rules", () => {
     expect(one(f, "stock:restock:i2").title).toBe("Reorder Dog Car Seat Belt Harness (216 units)");
     expect(one(f, "stock:restock:asin:B0X").title).toBe("Tetra AlguMin is out of stock");
   });
+  it("a possible duplicate receipt: one line with a one-click Remove the manual copy", () => {
+    const f = facts({ stock: { restock: [], duplicates: [{ manualId: "m1", name: "Biotene Mouth Spray 3 Pack", sku: "BIO", supplier: "Allstarhealth", quantity: 30, manualDate: "2026-10-09", trackerDate: "2026-10-09" }] } });
+    const s = one(f, "stock:dup:m1");
+    expect(s).toMatchObject({ priority: 1, workspace: "Stock", title: "Possible duplicate receipt: Biotene Mouth Spray 3 Pack", cta: { href: "/stock/movements" },
+      action: { label: "Remove the manual copy", href: "/api/stock/duplicates", json: { manualId: "m1" } } });
+    expect(s.why).toBe("30 units received by hand on 9 Oct and 30 from the Tracker on 9 Oct, both from Allstarhealth. If it was one delivery, remove the manual copy (an adjustment you can undo).");
+  });
 });
 
 describe("Private label rules", () => {

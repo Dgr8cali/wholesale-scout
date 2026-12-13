@@ -17,11 +17,13 @@ order: 1
 
 Self-ship and TikTok levels are the **sum of their movements**. Every change is a dated movement with a sign:
 
-- **Received**: goods in, at a unit cost. Marking a purchase **Received** in the [Purchases](/help/pages/tracker) asks which bucket, and adds the receipt.
+- **Received**: goods in, at a unit cost. Marking a purchase **Received** in the [Purchases](/help/pages/tracker) asks where the goods arrived (Home, **Amazon FBA** or TikTok FBT) and adds the receipt. The choice starts at the supplier's **Goods arrive at** (on its page): Amazon FBA for a wholesaler (sent direct or through a prep centre), Home for anyone else. A receipt into Amazon FBA is **FBA inbound**: it doesn't add to the FBA level, which stays SP-API's count, and the restock plan counts it as on its way until Amazon's inbound or sellable figure shows it.
 - **Sale**: out, when you record a sale outside Amazon.
 - **Return**: units of a sale back into a bucket.
 - **Adjustment**: a signed correction with a reason (stock count, damage, loss, sample).
 - **Transfer out / in**: between your own buckets (e.g. self-ship to TikTok FBT).
+
+**Possible duplicate**: a receipt typed by hand that matches a Tracker receipt on item, supplier and quantity within 14 days is flagged on **Movements** and on Today. **Remove the manual copy** records an adjustment of the same quantity with the reason "Duplicate receipt"; press **Undo** (or delete that adjustment) to put it back. WS never removes one on its own.
 
 A bucket can't go below 0: a sale, transfer or negative adjustment larger than what's there is refused. **Movements** lists them all with filters and **Export CSV**.
 
