@@ -57,3 +57,20 @@ describe("stock per ASIN (MCP product tools)", () => {
     expect(await stockForAsins([])).toEqual(new Map());
   });
 });
+
+describe("one days of cover for every page", () => {
+  it("the product page's figures (Ads' stockByAsin) are All products' (stockForAsins): same stock, rate and days", async () => {
+    const { stockByAsin } = await import("./adsOps");
+    db.tables.amazon_sync = [{ id: 1, finished_at: new Date().toISOString() }];
+    const all = (await stockForAsins([A])).get(A)!;
+    const page = (await stockByAsin([A]))[A];
+    expect(page).toMatchObject({ total: all.total, unitsPerDay: all.perDay, daysOfCover: all.daysOfCover, fulfillable: 60, reserved: 5, inbound: 20, home: 42 });
+    expect(page.source).toBe("Amazon orders and Stock's sales, last 30 days");
+    // An ASIN with neither FBA rows nor a Stock item isn't listed; stock and no sales is "no end".
+    expect(await stockByAsin([C])).toEqual({});
+    db.tables.amazon_sales = [];
+    db.tables.stock_sales = [];
+    db.tables.stock_movements = db.tables.stock_movements.filter((m) => m.kind !== "sale");
+    expect((await stockByAsin([A]))[A].daysOfCover).toBe(9999);
+  });
+});

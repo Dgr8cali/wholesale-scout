@@ -71,11 +71,16 @@ const RATE_LIMITS: Record<string, { rate: number; burst: number }> = {
   finGroups: { rate: 0.5, burst: 30 },
   // Fulfillment Inbound v2024-03-20 (listInboundPlans, getInboundPlan, getShipment, listShipmentItems): 2/s, burst 6.
   inbound: { rate: 2, burst: 6 },
+  // Fulfillment Inbound v0 (getShipments, getShipmentItemsByShipmentId): 2/s, burst 30.
+  inboundV0: { rate: 2, burst: 30 },
 };
 
 export interface InboundPlanSummary { planId: string; name: string | null; status: string | null; createdAt: string | null; updatedAt: string | null }
 export interface InboundShipmentDetail { shipmentId: string; confirmationId: string | null; name: string | null; status: string | null }
 export interface InboundItem { asin: string | null; fnsku: string | null; msku: string | null; quantity: number }
+export interface InboundV0Shipment { shipmentId: string; name: string | null; status: string | null }
+/** v0's per-SKU line: units shipped and units Amazon has received. */
+export interface InboundV0Item { fnsku: string | null; msku: string | null; quantity: number; received: number }
 
 /** Retry-After as milliseconds (seconds, or an HTTP date), at most a minute; null when absent. */
 export function retryAfterMs(h: string | null, now = Date.now()): number | null {
@@ -320,6 +325,31 @@ export class SpApiClient {
       if (!token) break;
     }
     return out;
+  }
+
+  /**
+   * Shipments (Fulfillment Inbound v0 getShipments) in these statuses last updated in the range, one page;
+   * pass the page's nextToken for the next. No retry on a 429: the caller backs off.
+   */
+  async inboundV0Shipments(q: { statuses: string[]; updatedAfter: Date; updatedBefore: Date; nextToken?: string | null }): Promise<{ shipments: InboundV0Shipment[]; nextToken: string | null }> {
+    const query: Record<string, string> = q.nextToken
+      ? { QueryType: "NEXT_TOKEN", NextToken: q.nextToken, MarketplaceId: this.config.marketplaceId }
+      : { QueryType: "DATE_RANGE", ShipmentStatusList: q.statuses.join(","), LastUpdatedAfter: q.updatedAfter.toISOString(), LastUpdatedBefore: q.updatedBefore.toISOString(), MarketplaceId: this.config.marketplaceId };
+    const r = await this.request<{ payload?: { ShipmentData?: { ShipmentId: string; ShipmentName?: string; ShipmentStatus?: string }[]; NextToken?: string } }>(
+      "inboundV0", "GET", "/fba/inbound/v0/shipments", { query, failFast429: true },
+    );
+    return {
+      shipments: (r.payload?.ShipmentData ?? []).map((x) => ({ shipmentId: x.ShipmentId, name: x.ShipmentName ?? null, status: x.ShipmentStatus ?? null })),
+      nextToken: r.payload?.NextToken ?? null,
+    };
+  }
+
+  /** A v0 shipment's items: QuantityShipped and QuantityReceived per SKU (getShipmentItemsByShipmentId). No retry on a 429. */
+  async inboundV0Items(shipmentId: string): Promise<InboundV0Item[]> {
+    const r = await this.request<{ payload?: { ItemData?: { SellerSKU?: string; FulfillmentNetworkSKU?: string; QuantityShipped?: number; QuantityReceived?: number }[] } }>(
+      "inboundV0", "GET", `/fba/inbound/v0/shipments/${encodeURIComponent(shipmentId)}/items`, { query: { MarketplaceId: this.config.marketplaceId }, failFast429: true },
+    );
+    return (r.payload?.ItemData ?? []).map((i) => ({ fnsku: i.FulfillmentNetworkSKU ?? null, msku: i.SellerSKU ?? null, quantity: Number(i.QuantityShipped) || 0, received: Number(i.QuantityReceived) || 0 }));
   }
 
   /** A finished report's text (downloaded from Amazon's short-lived link, unzipped when it's gzipped). */

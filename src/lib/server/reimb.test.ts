@@ -37,6 +37,8 @@ function fakeSp(over: Partial<Record<keyof SpApiClient, unknown>> = {}) {
     inboundPlanShipments: vi.fn(async () => ["sh1"]),
     inboundShipment: vi.fn(async () => ({ shipmentId: "sh1", confirmationId: "FBA15ABC", name: "Jan", status: "CLOSED" })),
     inboundShipmentItems: vi.fn(async () => [{ asin: "B0A", fnsku: "X001", msku: "SKU-A", quantity: 10 }]),
+    inboundV0Shipments: vi.fn(async () => ({ shipments: [], nextToken: null })),
+    inboundV0Items: vi.fn(async () => []),
     ...over,
   };
   return sp as unknown as SpApiClient & typeof sp;
@@ -176,6 +178,54 @@ describe("the pull", () => {
     vi.mocked(sp.getReport).mockResolvedValue({ status: "CANCELLED", documentId: null });
     await runPass(sp, new Date(NOW.getTime() + 4 * 3_600_000));
     expect((db.tables.reimb_reports as { status: string; rows: number }[]).filter((r) => r.status === "done").every((r) => r.rows === 0)).toBe(true);
+  });
+});
+
+describe("inbound v0 (the shipments v2024-03-20 doesn't return)", () => {
+  const V0 = () => fakeSp({
+    inboundV0Shipments: vi.fn(async () => ({ shipments: [{ shipmentId: "FBA15ABC", name: "Jan", status: "CLOSED" }, { shipmentId: "FBA15XYZ", name: "Aug", status: "CLOSED" }], nextToken: null })),
+    inboundV0Items: vi.fn(async () => [{ fnsku: "X001", msku: "SKU-A", quantity: 12, received: 9 }]),
+  });
+  beforeEach(() => {
+    reportText.GET_LEDGER_DETAIL_VIEW_DATA = `${LEDGER}\n${tsv([["2026-11-10", "X001", "B0A", "SKU-A", "Receipts", "FBA15XYZ", "9", "LBA4", "SELLABLE", "", "GB"]])}`;
+    reportText.GET_FBA_REIMBURSEMENTS_DATA = `${REIMB()}\n${tsv([["2026-11-25T10:00:00+00:00", "950", "", "", "Lost_Inbound", "SKU-A", "X001", "B0A", "NewItem", "GBP", "12", "36", "3", "0", "3"]])}`;
+  });
+
+  it("QuantityShipped vs QuantityReceived per SKU for closed shipments v2024 lacks, netted against inbound reimbursements by FNSKU", async () => {
+    const sp = V0();
+    await runPass(sp);
+    // FBA15ABC came from v2024 (its confirmation ID): v0 doesn't read it again.
+    expect(sp.inboundV0Items).toHaveBeenCalledTimes(1);
+    expect(sp.inboundV0Items).toHaveBeenCalledWith("FBA15XYZ");
+    expect(db.tables.reimb_inbound.find((r) => r.shipment_id === "FBA15XYZ")).toMatchObject({ source: "v0", plan_id: null });
+    const c = (await reimbOverview(NOW)).claims.find((x) => x.type === "inbound_shortfall" && x.evidence.summary.includes("FBA15XYZ"))!;
+    // 12 shipped, 9 received; 3 reimbursed on X001 (no shipment ID): 2 to FBA15ABC's older shortfall, 1 to this one.
+    expect(c).toMatchObject({ units: 2, fnsku: "X001", deadline: "2027-01-24" });
+    expect(c.evidence.summary).toMatch(/12 shipped, 9 received.*1 reimbursed \(matched by FNSKU\)\. 2 short/);
+    expect(c.evidence.facts).toContainEqual({ label: "Reimbursements", value: "Matched by FNSKU: Amazon's reimbursements report has no shipment ID" });
+  });
+
+  it("a 429 backs v0 off 30 minutes (as the ledger), then it reads through; between passes a v0 never read runs once", async () => {
+    const sp = V0();
+    vi.mocked(sp.inboundV0Shipments).mockRejectedValueOnce(new SpApiError("SP-API inboundV0 429: You exceeded your quota for the requested resource.", 429));
+    await advanceReimbursements({ now: NOW, sp });
+    const s = db.tables.reimb_sync[0] as { last_error: string; stats: { throttled: Record<string, string>; inboundV0At?: string } };
+    expect(s.stats.throttled.inboundV0).toBe("2026-12-15T06:30:00.000Z");
+    expect(s.last_error).toMatch(/throttled Fulfillment Inbound v0.*06:30 UTC/);
+    expect(s.stats.inboundV0At).toBeUndefined();
+    await runPass(sp, new Date("2026-12-15T06:31:00Z"));
+    expect(db.tables.reimb_sync[0]).toMatchObject({ stats: { inboundV0Rows: 1 } });
+    expect(db.tables.reimb_inbound.some((r) => r.shipment_id === "FBA15XYZ")).toBe(true);
+  });
+
+  it("after a pass that ran before v0 existed, the next idle tick reads v0 once", async () => {
+    await runPass(fakeSp({ inboundV0Shipments: vi.fn(async () => { throw new SpApiError("SP-API inboundV0 429: slow down", 429); }) }));
+    const sp = V0();
+    expect((await advanceReimbursements({ now: new Date("2026-12-15T09:00:00Z"), sp })).state).toBe("idle");
+    expect(sp.inboundV0Items).toHaveBeenCalledWith("FBA15XYZ");
+    expect((await reimbOverview(NOW)).claims.some((x) => x.type === "inbound_shortfall" && x.evidence.summary.includes("FBA15XYZ"))).toBe(true);
+    await advanceReimbursements({ now: new Date("2026-12-15T09:05:00Z"), sp });
+    expect(sp.inboundV0Shipments).toHaveBeenCalledTimes(1);
   });
 });
 

@@ -74,8 +74,12 @@ export interface InboundShipment {
   shipmentId: string;
   /** FBA15… : the ID the ledger's Receipts carry as their reference. */
   confirmationId: string | null;
-  planId: string; name: string | null; status: string | null;
-  items: { fnsku: string | null; msku: string | null; asin: string | null; quantity: number }[];
+  /** The v2024 plan; null for a shipment read from Fulfillment Inbound v0. */
+  planId: string | null; name: string | null; status: string | null;
+  /** v2024: received comes from the ledger's receipts. v0: from Amazon's QuantityReceived per SKU. */
+  source?: "v2024" | "v0";
+  /** quantity: units shipped; received: v0's QuantityReceived. */
+  items: { fnsku: string | null; msku: string | null; asin: string | null; quantity: number; received?: number }[];
 }
 export interface RefundLine { orderId: string; sku: string | null; postedAt: string; quantity: number }
 export interface SaleLine { sku: string | null; postedAt: string; quantity: number; principal: number; fbaFee: number }
@@ -345,9 +349,11 @@ function returnDamage(x: CheckInputs, cat: ReturnType<typeof catalogue>): Candid
 }
 
 /**
- * 4. Inbound shortfall: a closed shipment whose units received (the ledger's Receipts with the
- * shipment's ID) are fewer than shipped, less inbound reimbursements for the FNSKU (oldest first).
- * Dated from the last receipt.
+ * 4. Inbound shortfall: a closed shipment whose units received are fewer than shipped, less inbound
+ * reimbursements for the FNSKU (oldest first; the reimbursements report has no shipment ID, so they're
+ * matched by FNSKU). Received: v2024 shipments, the ledger's Receipts with the shipment's ID; v0
+ * shipments, Amazon's QuantityReceived per SKU. Dated from the last receipt in the ledger (a shipment
+ * with none can't be dated and is left out).
  */
 function inboundShortfall(x: CheckInputs, cat: ReturnType<typeof catalogue>): Candidate[] {
   if (!x.inbound) return [];
@@ -364,8 +370,14 @@ function inboundShortfall(x: CheckInputs, cat: ReturnType<typeof catalogue>): Ca
       const fn = i.fnsku ?? (i.msku ? cat.fnskuOfSku.get(i.msku) ?? null : null);
       if (fn) shipped.set(fn, (shipped.get(fn) ?? 0) + i.quantity);
     }
+    // v0 gives what Amazon received per SKU; v2024 doesn't, so its receipts come from the ledger.
+    const v0Received = new Map<string, number>();
+    if (s.source === "v0") for (const i of s.items) {
+      const fn = i.fnsku ?? (i.msku ? cat.fnskuOfSku.get(i.msku) ?? null : null);
+      if (fn) v0Received.set(fn, (v0Received.get(fn) ?? 0) + (i.received ?? 0));
+    }
     for (const [fnsku, n] of shipped) {
-      const received = receipts.filter((l) => l.fnsku === fnsku).reduce((a, l) => a + l.quantity, 0);
+      const received = s.source === "v0" ? v0Received.get(fnsku) ?? 0 : receipts.filter((l) => l.fnsku === fnsku).reduce((a, l) => a + l.quantity, 0);
       if (received < n) shorts.push({ s, ref: s.confirmationId ?? s.shipmentId, fnsku, shipped: n, received, last, reimbursed: 0, ids: [] });
     }
   }
@@ -392,8 +404,15 @@ function inboundShortfall(x: CheckInputs, cat: ReturnType<typeof catalogue>): Ca
       eventDate: z.last, netted: { found: 0, returned: 0, reimbursed: z.reimbursed, reimbursementIds: z.ids },
       unitPrice: price, unitCost: cat.unitCost(sku, asin), value: r2(units * (price ?? 0)),
       evidence: {
-        summary: `Shipment ${z.ref}${z.s.name ? ` (${z.s.name})` : ""}: ${z.shipped} shipped, ${z.received} received (last receipt ${z.last})${z.reimbursed ? `, ${z.reimbursed} reimbursed` : ""}. ${units} short.`,
-        facts: [{ label: "Shipment ID", value: z.ref }, { label: "Inbound plan", value: z.s.planId }, { label: "Last receipt", value: z.last }, ...(z.ids.length ? [{ label: "Reimbursement ID", value: z.ids.join(", ") }] : [])],
+        summary: `Shipment ${z.ref}${z.s.name ? ` (${z.s.name})` : ""}: ${z.shipped} shipped, ${z.received} received (last receipt ${z.last})${z.reimbursed ? `, ${z.reimbursed} reimbursed (matched by FNSKU)` : ""}. ${units} short.`,
+        facts: [
+          { label: "Shipment ID", value: z.ref },
+          ...(z.s.planId ? [{ label: "Inbound plan", value: z.s.planId }] : []),
+          { label: "Source", value: z.s.source === "v0" ? "Fulfillment Inbound v0: QuantityShipped vs QuantityReceived" : "Inbound plan items vs the ledger's receipts" },
+          { label: "Last receipt", value: z.last },
+          { label: "Reimbursements", value: "Matched by FNSKU: Amazon's reimbursements report has no shipment ID" },
+          ...(z.ids.length ? [{ label: "Reimbursement ID", value: z.ids.join(", ") }] : []),
+        ],
       },
     };
   });

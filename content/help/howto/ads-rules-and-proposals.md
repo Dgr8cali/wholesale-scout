@@ -58,7 +58,7 @@ On **Advertising → Automation**, each rule has its thresholds, an on/off switc
 
 ## Stock guard
 
-The app reads FBA stock from Amazon (SP-API, getInventorySummaries) with the nightly orders sync, and on demand with **Fetch stock** on its product page. **Days of cover** = fulfillable units ÷ units sold a day over the last 14 days. Units come from Amazon's orders when the nightly sync has run in the last two days (all orders, ad or not); otherwise from the ads' own units over the imported range, and the tile says so. The product tile shows it in colour: red under 3 days, amber under 10, plain to 21, green above.
+The app reads FBA stock from Amazon (SP-API, getInventorySummaries) with the nightly orders sync, and on demand with **Fetch stock** on its product page. **Days of cover** = FBA sellable, reserved and inbound units plus your own self-ship and TikTok stock, ÷ units sold a day over the last 30 days (Amazon's orders plus the sales recorded in Stock): the same figure All products shows. When the orders sync is more than two days old the chip's tooltip says so. The product tile shows it in colour: red under 3 days, amber under 10, plain to 21, green above.
 
 When a guard batch is exported, the budgets, bids and states it changes are saved. After you mark it uploaded and stock is back over 21 days, the guard proposes putting exactly those values back.
 

@@ -23,6 +23,7 @@ import { ProductThumb } from "@/components/ProductThumb";
 import { canTakeKeywords } from "@/lib/ads/destination";
 import type { Ratios, TermStatus, Totals } from "@/lib/ads/metrics";
 import { api } from "@/lib/ui/client";
+import { rangeDates } from "@/lib/dateRange";
 import { cn } from "@/lib/utils";
 import { WatchSettingsForm } from "@/components/ads/ListingWatchPanel";
 import { TextButton } from "@/components/ui/text-button";
@@ -45,7 +46,7 @@ export interface Insights {
   breakEvenTacos: number | null; optimise: "acos" | "tacos"; targetTacos: number | null; acosForTacos: { acos: number; adShare: number | null; capped: boolean } | null;
   health: { status: "ok" | "problem" | "not enough data"; message: string; problems: string[] };
 }
-export interface AsinRow { asin: string; title: string | null; campaigns: number; totals: Totals; ratios: Ratios; economics: Economics; phase: "launch" | "steady"; targetAcos: number; profitAfterAds: number | null; from: string | null; to: string | null; insights?: Insights; harvestCampaignId: string | null; autoApply?: boolean; autoApplyDays?: number[];
+export interface AsinRow { asin: string; title: string | null; campaigns: number; totals: Totals; ratios: Ratios; economics: Economics; phase: "launch" | "steady"; targetAcos: number; targetSource?: { kind: "goal" | "tacos" | "manual" | "default"; text: string }; profitAfterAds: number | null; from: string | null; to: string | null; insights?: Insights; harvestCampaignId: string | null; autoApply?: boolean; autoApplyDays?: number[];
   byType?: Record<AdType, TypeSplit>; shared?: { campaign: string; name: string; share: number; basis: ShareBasis }[]; goal?: GoalState }
 export interface CampaignRow {
   id: string; campaign_id: string | null; name: string; state: string | null; targeting: string | null; asin: string | null; asin_source: string | null;
@@ -56,7 +57,7 @@ export interface CampaignRow {
 }
 export interface Matched { text: string; matchType: string | null; clicks: number; cost: number; orders: number }
 export interface TermRow { campaign: string; campaignName: string; term: string; asin: string | null; totals: Totals; ratios: Ratios; status: TermStatus; why: string; from: string; to: string; breakEvenAcos: number | null; targetAcos: number; matched: Matched[] }
-export interface Stock { fulfillable: number; inbound: number; home?: number; tiktok_fbt?: number; total?: number; unitsPerDay: number | null; daysOfCover: number | null; source: string; updatedAt: string | null }
+export interface Stock { fulfillable: number; reserved?: number; inbound: number; home?: number; tiktok_fbt?: number; total?: number; unitsPerDay: number | null; daysOfCover: number | null; source: string; updatedAt: string | null }
 export interface Plan { asin: string; start_date: string; input: { price: number; headTerms: string[] }; plan: { from: string; to: string | null; title: string; detail: string }[]; batch_id: string | null }
 export interface KeywordRow { keywordId: string; campaign: string; campaignName: string; adType?: AdType; asin: string | null; text: string; matchType: string; bid: number | null; state: string | null; clicks: number; cost: number; orders: number; sales: number; ranks: { position: number | null; page: number | null; checkedAt: string }[] }
 export interface Dash { settings: { targetAcos: number; cpc: number; cpcAuto: boolean }; adType?: AdTypeFilterValue; typeCounts?: Partial<Record<AdType, number>>; asins: AsinRow[]; campaigns: CampaignRow[]; terms: TermRow[]; imports: number; stock: Record<string, Stock>; plans: Plan[]; keywords: KeywordRow[];
@@ -250,7 +251,7 @@ export function StockChip({ s }: { s: Stock | undefined }) {
   const days = d == null ? "—" : d >= 9999 ? "no sales" : `${d < 10 ? d.toFixed(1) : Math.round(d)} days`;
   return (
     <StatusChip tone={tone} className="cursor-help"
-      title={`${s.fulfillable} fulfillable at FBA${s.inbound ? `, ${s.inbound} inbound` : ""}${s.home || s.tiktok_fbt ? `; ${s.home ?? 0} self-ship, ${s.tiktok_fbt ?? 0} TikTok FBT (Stock)` : ""}; ${s.unitsPerDay != null ? `${s.unitsPerDay.toFixed(2)} units a day` : "no sales rate"} (${s.source})${s.updatedAt ? `; stock as of ${new Date(s.updatedAt).toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}` : ""}`}>
+      title={`${s.total ?? s.fulfillable} = FBA ${s.fulfillable} sellable + ${s.reserved ?? 0} reserved + ${s.inbound} inbound + ${s.home ?? 0} self-ship + ${s.tiktok_fbt ?? 0} TikTok FBT; ${s.unitsPerDay != null ? `${s.unitsPerDay.toFixed(2)} units a day` : "no sales rate"} (${s.source})${s.updatedAt ? `; stock as of ${new Date(s.updatedAt).toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}` : ""}`}>
       {s.total ?? s.fulfillable} in stock · {days} of cover
     </StatusChip>
   );
@@ -293,15 +294,17 @@ export function AsinTile({ a, campaigns, onSaved }: { a: AsinRow; campaigns: Cam
   const [open, setOpen] = useState(false);
   const e = a.economics;
   const t = a.totals, r = a.ratios;
+  const span = a.from && a.to ? rangeDates({ from: a.from, to: a.to }) : "no ad days yet";
   return (
     <div className="space-y-3">
+      <p className="text-meta text-muted-foreground">Ad figures · every imported ad day, {span}. Settlement profit over a range you pick is on the Profit tab.</p>
       <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 sm:gap-3 lg:grid-cols-4 xl:grid-cols-6">
-        <Metric label="Spend" value={gbp(t.cost)} />
-        <Metric label="Sales" value={gbp(t.sales)} sub={`${n0(t.orders)} orders${t.units != null ? `, ${n0(t.units)} units` : ""}`} />
+        <Metric label="Ad spend" value={gbp(t.cost)} sub={span} />
+        <Metric label="Ad sales" value={gbp(t.sales)} sub={`${n0(t.orders)} orders${t.units != null ? `, ${n0(t.units)} units` : ""} · ${span}`} />
         <Metric label="ACoS" value={pct(r.acos)} cls={acosTone(r.acos, a.targetAcos, e.breakEvenAcos)} sub={`break-even ${pct(e.breakEvenAcos)}`} />
         <Metric label="Break-even ACoS" value={pct(e.breakEvenAcos)} sub={e.breakEvenAcos == null ? `needs ${e.needs.join(", ")}` : `margin ${gbp(e.margin)} of ${gbp(e.price)}`} />
-        <Metric label="Profit after ads" value={gbp(a.profitAfterAds)} cls={profitTone(a.profitAfterAds)} sub="sales − fees − landed − spend" />
-        <Metric label="Cost per order" value={gbp(r.costPerOrder)} />
+        <Metric label="Profit after ads (ads' own sales)" value={gbp(a.profitAfterAds)} cls={profitTone(a.profitAfterAds)} sub={`ad sales − fees − landed − spend · ${span}`} />
+        <Metric label="Cost per order" value={gbp(r.costPerOrder)} sub={span} />
         <Metric label="CPC" value={gbp(r.cpc)} />
         <Metric label="Conversion" value={pct(r.conversion)} sub="orders ÷ clicks" />
         <Metric label="CTR" value={pct(r.ctr, 2)} sub={`${n0(t.clicks)} clicks of ${n0(t.impressions)}`} />

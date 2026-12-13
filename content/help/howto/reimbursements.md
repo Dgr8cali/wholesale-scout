@@ -13,7 +13,7 @@ order: 10
 - **Reimbursements** (GET_FBA_REIMBURSEMENTS_DATA): what Amazon has already paid or put back, with its reimbursement and case IDs.
 - **Customer returns** (GET_FBA_FULFILLMENT_CUSTOMER_RETURNS_DATA): each returned unit's disposition and reason. The customer's comments are never read.
 - **Refunds**: Profit's financial events (the last 180 days).
-- **Inbound shipments** (Fulfillment Inbound API): units shipped per shipment, when Amazon allows the app to read them. If it doesn't, the page says so and the inbound check doesn't run.
+- **Inbound shipments** (Fulfillment Inbound API): units shipped per shipment. Shipments made with Amazon's newer inbound workflow come from v2024-03-20; the rest (most shipments sent the older way) from v0, which also gives the units Amazon received per SKU. If Amazon allows neither, the page says so and the inbound check doesn't run.
 
 The first read covers the last 18 months, a few reports every 5 minutes in the background (about an hour). After that, every morning from 05:45 UK the recent weeks are read again. Rows are stored once, keyed on Amazon's own IDs, so reading a window again never doubles them. **Refresh now** starts a read at once.
 
@@ -22,7 +22,7 @@ The first read covers the last 18 months, a few reports every 5 minutes in the b
 1. **Lost or damaged in a warehouse**: units the ledger marks lost or damaged, less units found later and warehouse reimbursements for the same FNSKU (the oldest loss first; a partial reimbursement leaves the rest).
 2. **Refunded, not returned**: an order refunded with no return received and no reimbursement, once the waiting period is over.
 3. **Return marked damaged (review)**: returns whose disposition or reason points to the carrier or the warehouse, not the customer. These are for you to look at, not certain claims.
-4. **Inbound shortfall**: a closed shipment with fewer units received than shipped, less inbound reimbursements.
+4. **Inbound shortfall**: a closed shipment with fewer units received than shipped, less inbound reimbursements. Amazon's reimbursements report has no shipment ID, so reimbursements are matched by FNSKU (oldest shortfall first); the row says "matched by FNSKU".
 5. **FBA fee changed (flag)**: a SKU's FBA fee per unit rising between months. It has no deadline: check Fee Preview in Seller Central for the size Amazon measured. Amazon's yearly fee changes raise it too.
 
 The **£ estimate** is units × your average sale price for the SKU (the fee check: the fee rise × units). The unit cost from Stock is shown with it. The table is sorted by value, then deadline.

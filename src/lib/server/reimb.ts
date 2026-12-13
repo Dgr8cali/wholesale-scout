@@ -57,8 +57,11 @@ export interface ReimbStats {
   /** Inbound shipments read at (once a pass) and how many. */
   inboundPulledAt?: string;
   inboundRows?: number;
-  /** Amazon throttled createReport for a report kind: no new request of that kind before this time. */
-  throttled?: Partial<Record<ReportKind, string>>;
+  /** Fulfillment Inbound v0 read through to the end at (the shipments v2024 doesn't have), and how many it stored. */
+  inboundV0At?: string;
+  inboundV0Rows?: number;
+  /** Amazon throttled a report kind's createReport (or Inbound v0, "inboundV0"): no new request of it before this time. */
+  throttled?: Partial<Record<ReportKind | "inboundV0", string>>;
 }
 const EMPTY: ReimbSync = { backfilled_at: null, last_daily_on: null, pass: null, pass_started_at: null, last_pass_finished_at: null, last_error: null, unavailable: {}, stats: {}, last_weekly_on: null, lease_until: null };
 
@@ -195,6 +198,35 @@ async function stepQueue(sp: SpApiClient, s: ReimbSync, now: Date): Promise<{ re
 
 /* ===================== inbound shipments ===================== */
 
+export const INBOUND_V0_BACKOFF_MS = 30 * 60_000;
+
+/**
+ * Closed shipments (Fulfillment Inbound v0 getShipments, last updated in the last 18 months) that v2024
+ * didn't give us, with QuantityShipped and QuantityReceived per SKU. A closed one already stored isn't
+ * read again. complete: false when the time budget ran out (the rest next time). Throws a 403 or 429.
+ */
+export async function pullInboundV0(sp: SpApiClient, since: Date, now: Date, budgetMs = 30_000): Promise<{ n: number; complete: boolean }> {
+  const t0 = Date.now();
+  const known = must(await db().from("reimb_inbound").select("shipment_id, confirmation_id, status").limit(5000), "inbound") as { shipment_id: string; confirmation_id: string | null; status: string | null }[];
+  // v2024's shipments carry the FBA15… confirmation ID that v0 calls the shipment ID.
+  const have = new Set(known.filter((r) => r.status === "CLOSED").flatMap((r) => [r.shipment_id, r.confirmation_id].filter((x): x is string => !!x)));
+  let token: string | null = null, n = 0;
+  for (let page = 0; page < 40; page++) {
+    const r = await sp.inboundV0Shipments({ statuses: ["CLOSED"], updatedAfter: since, updatedBefore: now, nextToken: token });
+    for (const sh of r.shipments) {
+      if (have.has(sh.shipmentId)) continue;
+      if (Date.now() - t0 > budgetMs) return { n, complete: false };
+      const items = await sp.inboundV0Items(sh.shipmentId);
+      must(await db().from("reimb_inbound").upsert({ shipment_id: sh.shipmentId, confirmation_id: sh.shipmentId, plan_id: null, source: "v0", name: sh.name, status: sh.status, items: items.map((i) => ({ asin: null, ...i })), pulled_at: iso(new Date()) }, { onConflict: "shipment_id" }), "inbound");
+      have.add(sh.shipmentId);
+      n++;
+    }
+    token = r.nextToken;
+    if (!token) break;
+  }
+  return { n, complete: true };
+}
+
 /** Shipments of plans updated in the last 18 months (Fulfillment Inbound v2024-03-20). Throws a 403 for the caller. */
 export async function pullInbound(sp: SpApiClient, since: Date, budgetMs = 30_000): Promise<number> {
   const t0 = Date.now();
@@ -210,7 +242,7 @@ export async function pullInbound(sp: SpApiClient, since: Date, budgetMs = 30_00
         if (known.get(shipmentId) === "CLOSED") continue;
         const sh = await sp.inboundShipment(p.planId, shipmentId);
         const items = await sp.inboundShipmentItems(p.planId, shipmentId);
-        must(await db().from("reimb_inbound").upsert({ shipment_id: sh.shipmentId, confirmation_id: sh.confirmationId, plan_id: p.planId, name: sh.name ?? p.name, status: sh.status, plan_created_at: p.createdAt, plan_updated_at: p.updatedAt, items, pulled_at: iso(new Date()) }, { onConflict: "shipment_id" }), "inbound");
+        must(await db().from("reimb_inbound").upsert({ shipment_id: sh.shipmentId, confirmation_id: sh.confirmationId, plan_id: p.planId, source: "v2024", name: sh.name ?? p.name, status: sh.status, plan_created_at: p.createdAt, plan_updated_at: p.updatedAt, items, pulled_at: iso(new Date()) }, { onConflict: "shipment_id" }), "inbound");
         n++;
         if (Date.now() - t0 > budgetMs) break outer;
       }
@@ -244,13 +276,14 @@ export async function recomputeClaims(now = new Date()): Promise<{ counts: { cla
     selectAll<LedgerDb>("reimb_ledger", "row_key, date, at, fnsku, asin, msku, event_type, reference_id, quantity, fc, disposition, reason", ["row_key"], (q) => q.in("event_type", ["Adjustments", "Receipts", "CustomerReturns"])),
     selectAll<ReimbDb>("reimb_reimbursements", "row_key, approval_date, reimbursement_id, case_id, order_id, reason, sku, fnsku, asin, currency, amount_per_unit, amount_total, qty_cash, qty_inventory, qty_total, original_reimbursement_id, original_reimbursement_type", ["row_key"]),
     selectAll<ReturnDb>("reimb_returns", "row_key, return_date, order_id, sku, asin, fnsku, quantity, fc, disposition, reason, status, lpn", ["row_key"]),
-    selectAll<{ shipment_id: string; confirmation_id: string | null; plan_id: string; name: string | null; status: string | null; items: InboundShipment["items"] }>("reimb_inbound", "shipment_id, confirmation_id, plan_id, name, status, items", ["shipment_id"]),
+    selectAll<{ shipment_id: string; confirmation_id: string | null; plan_id: string | null; source: string | null; name: string | null; status: string | null; items: InboundShipment["items"] }>("reimb_inbound", "shipment_id, confirmation_id, plan_id, source, name, status, items", ["shipment_id"]),
     selectAll<{ kind: string; order_id: string | null; posted_at: string; sku: string | null; quantity: number | null; principal: number | null; fba_fee: number | null }>("fin_order_lines", "kind, order_id, posted_at, sku, quantity, principal, fba_fee", ["posted_at", "id"]).catch(() => []),
     selectAll<{ sku: string; asin: string | null; unit_cost: number | null }>("stock_items", "sku, asin, unit_cost", ["sku"]).catch(() => []),
     selectAll<{ asin: string; weight_g: number | null; dims: unknown }>("ads_products", "asin, weight_g, dims", ["asin"]).catch(() => []),
     reimbSettings(),
     selectAll<ClaimRow>("reimb_claims", "id, claim_key, status, case_id, filed_at, reimbursement_id", ["claim_key"]),
-    state().then((s) => !s.unavailable.inbound).catch(() => false),
+    // The check runs while either Inbound API is available to the app.
+    state().then((s) => !s.unavailable.inbound || !s.unavailable.inboundV0).catch(() => false),
   ]);
   const bySku = new Map<string, number>(), byAsin = new Map<string, number>();
   for (const s of stock) if (s.unit_cost != null) { bySku.set(s.sku, Number(s.unit_cost)); if (s.asin && !byAsin.has(s.asin)) byAsin.set(s.asin, Number(s.unit_cost)); }
@@ -262,7 +295,7 @@ export async function recomputeClaims(now = new Date()): Promise<{ counts: { cla
     ledger: ledger.map(toLedger), reimbursements: reimbRows, returns: returns.map(toReturn),
     refunds: lines.filter((l) => l.kind === "refund" && l.order_id).map((l) => ({ orderId: l.order_id!, sku: l.sku, postedAt: l.posted_at, quantity: Number(l.quantity ?? 0) })),
     sales: lines.filter((l) => l.kind === "sale").map((l) => ({ sku: l.sku, postedAt: l.posted_at, quantity: Number(l.quantity ?? 0), principal: Number(l.principal ?? 0), fbaFee: Number(l.fba_fee ?? 0) })),
-    inbound: inboundAvailable ? inboundRows.map((r) => ({ shipmentId: r.shipment_id, confirmationId: r.confirmation_id, planId: r.plan_id, name: r.name, status: r.status, items: Array.isArray(r.items) ? r.items : [] })) : null,
+    inbound: inboundAvailable ? inboundRows.map((r) => ({ shipmentId: r.shipment_id, confirmationId: r.confirmation_id, planId: r.plan_id, source: r.source === "v0" ? "v0" as const : "v2024" as const, name: r.name, status: r.status, items: Array.isArray(r.items) ? r.items : [] })) : null,
     unitCost: { bySku, byAsin }, dims,
   });
   const rec = reconcile(existing, candidates, reimbRows, now);
@@ -302,11 +335,37 @@ async function startPass(pass: "backfill" | "daily", now: Date) {
   await patch({ pass, pass_started_at: iso(now), last_error: null });
 }
 
-/** Inbound shipments (once a pass) then the checks: at the end of a pass, and while one runs whenever new rows came in. */
+/**
+ * Inbound v0, unless it's unavailable or backing off after a 429: the shipments v2024 didn't give us.
+ * Sets stats.inboundV0At once it has read through to the end; a 429 backs off 30 minutes (as the ledger).
+ */
+async function inboundV0(sp: SpApiClient, s: ReimbSync, now: Date): Promise<number> {
+  const until = s.stats.throttled?.inboundV0;
+  if (s.unavailable.inboundV0 || (until && Date.parse(until) > now.getTime())) return 0;
+  try {
+    const r = await pullInboundV0(sp, new Date(now.getTime() - BACKFILL_DAYS * DAY), now);
+    const throttled = { ...s.stats.throttled };
+    delete throttled.inboundV0;
+    s.stats = { ...s.stats, throttled, ...(r.complete ? { inboundV0At: iso(now), inboundV0Rows: r.n } : {}) };
+    return r.n;
+  } catch (e) {
+    if (isSpTokenRejected(e)) throw e;
+    if (isForbidden(e)) { s.unavailable = { ...s.unavailable, inboundV0: `Fulfillment Inbound v0 isn't available to the app: ${msg(e).slice(0, 200)}` }; await patch({ unavailable: s.unavailable }); }
+    else if (e instanceof SpApiError && e.status === 429) {
+      const next = new Date(now.getTime() + INBOUND_V0_BACKOFF_MS);
+      s.stats = { ...s.stats, throttled: { ...s.stats.throttled, inboundV0: iso(next) } };
+      await patch({ last_error: `Amazon throttled Fulfillment Inbound v0 (${msg(e).slice(0, 160)}); trying again after ${next.toISOString().slice(11, 16)} UTC` });
+    } else console.warn(`[reimb] inbound v0: ${msg(e)}`);
+    return 0;
+  }
+}
+
+/** Inbound shipments (once a pass: v2024, then v0 for the rest) then the checks: at the end of a pass, and while one runs whenever new rows came in. */
 async function inboundAndClaims(sp: SpApiClient, s: ReimbSync, now: Date): Promise<{ inbound: number; counts: ReimbStats["claims"] }> {
   const unavailable = { ...s.unavailable };
   let inbound = 0;
   const pulledThisPass = !!s.stats.inboundPulledAt && !!s.pass_started_at && s.stats.inboundPulledAt >= s.pass_started_at;
+  const v0ThisPass = !!s.stats.inboundV0At && (!s.pass_started_at || s.stats.inboundV0At >= s.pass_started_at);
   if (!unavailable.inbound && !pulledThisPass) {
     try { inbound = await pullInbound(sp, new Date(now.getTime() - BACKFILL_DAYS * DAY)); }
     catch (e) {
@@ -315,10 +374,23 @@ async function inboundAndClaims(sp: SpApiClient, s: ReimbSync, now: Date): Promi
       else console.warn(`[reimb] inbound: ${msg(e)}`);
     }
   }
-  if (unavailable.inbound !== s.unavailable.inbound) { await patch({ unavailable }); s.unavailable = unavailable; }
+  if (unavailable.inbound !== s.unavailable.inbound) { await patch({ unavailable }); s.unavailable = { ...s.unavailable, inbound: unavailable.inbound }; }
+  // v0 after v2024, so a shipment v2024 has is skipped.
+  if (!v0ThisPass) inbound += await inboundV0(sp, s, now);
   const r = await recomputeClaims(now);
   s.stats = { ...s.stats, claims: r.counts, computedAt: iso(now), ...(pulledThisPass ? {} : { inboundPulledAt: iso(now), inboundRows: inbound }) };
   return { inbound: pulledThisPass ? s.stats.inboundRows ?? 0 : inbound, counts: r.counts };
+}
+
+/** Between passes: v0 read once if it hasn't been (or a throttled read finished), then the checks. */
+async function catchUpInbound(sp: SpApiClient, s: ReimbSync, now: Date): Promise<boolean> {
+  const until = s.stats.throttled?.inboundV0;
+  if (s.stats.inboundV0At || s.unavailable.inboundV0 || (until && Date.parse(until) > now.getTime())) return false;
+  const n = await inboundV0(sp, s, now);
+  const r = await recomputeClaims(now);
+  s.stats = { ...s.stats, claims: r.counts, computedAt: iso(now), stored: { ...s.stats.stored, inbound: ((s.stats.stored?.inbound ?? 0) + n) } };
+  await patch({ stats: s.stats });
+  return true;
 }
 
 async function finishPass(sp: SpApiClient, s: ReimbSync, now: Date) {
@@ -330,7 +402,7 @@ async function finishPass(sp: SpApiClient, s: ReimbSync, now: Date) {
   const count = async (t: string) => { const c = await db().from(t).select("*", { count: "exact", head: true }); return c.count ?? 0; };
   const stored = { ledger: await count("reimb_ledger"), reimbursements: await count("reimb_reimbursements"), returns: await count("reimb_returns"), inbound: await count("reimb_inbound") };
   await patch({
-    pass: null, last_pass_finished_at: iso(now), last_error: null, stats: { lastPass, stored, claims: r.counts, computedAt: iso(now), inboundPulledAt: s.stats.inboundPulledAt },
+    pass: null, last_pass_finished_at: iso(now), last_error: null, stats: { lastPass, stored, claims: r.counts, computedAt: iso(now), inboundPulledAt: s.stats.inboundPulledAt, inboundV0At: s.stats.inboundV0At, inboundV0Rows: s.stats.inboundV0Rows, ...(s.stats.throttled?.inboundV0 ? { throttled: { inboundV0: s.stats.throttled.inboundV0 } } : {}) },
     ...(s.pass === "backfill" ? { backfilled_at: iso(now), last_daily_on: ukDate(now) } : { last_daily_on: ukDate(now) }),
   });
   // Old queue rows: kept 30 days for the status panel.
@@ -349,7 +421,10 @@ export async function advanceReimbursements(opts: Opts = {}): Promise<{ state: R
     let s = s0;
     if (!s.pass) {
       const pass = opts.force ?? (!s.backfilled_at ? "backfill" : ukMinutes(now) >= DAILY_AT && s.last_daily_on !== ukDate(now) ? "daily" : null);
-      if (!pass) return { state: "idle", weekly: await weekly(s, now) };
+      if (!pass) {
+        await catchUpInbound(sp, s, now);
+        return { state: "idle", weekly: await weekly(s, now) };
+      }
       await startPass(pass, now);
       s = await state();
     }

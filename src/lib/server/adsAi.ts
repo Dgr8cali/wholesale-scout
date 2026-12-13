@@ -222,8 +222,7 @@ export async function explainInput(asin: string, dash?: Dash): Promise<ExplainIn
     const sg = dailySignals(rows, n(c.budget), new Date().toISOString().slice(0, 10));
     if (sg) limited = Math.max(limited ?? 0, sg.budgetLimitedDays);
   }
-  const adsUnits = new Map([[asin, null as number | null]]);
-  const stock = (await stockByAsin([asin], adsUnits))[asin] ?? null;
+  const stock = (await stockByAsin([asin]))[asin] ?? null;
   return {
     asin, title: a.title ?? (dsh.looks?.[asin]?.title ?? null), period: { from: a.from, to: a.to }, phase: a.phase, targetAcos: a.targetAcos,
     breakEvenAcos: a.economics.breakEvenAcos, price: a.economics.priceSource ? a.economics.price : null,
@@ -298,7 +297,7 @@ export async function targetsInput(asin: string): Promise<TargetsInput> {
   const s = ((snap.data ?? []) as { summary: Record<string, unknown> | null; review_count_series: [number, number | null][] | null }[])[0];
   const reviews = s?.review_count_series?.filter((p) => p[1] != null && p[1] >= 0).at(-1)?.[1] ?? null;
   const t = tgt.data as { target_acos_launch: number | null; target_acos_steady: number | null } | null;
-  const stock = (await stockByAsin([asin], new Map([[asin, null]])))[asin] ?? null;
+  const stock = (await stockByAsin([asin]))[asin] ?? null;
   const acct = dsh.asins.reduce((x, p) => ({ clicks: x.clicks + p.totals.clicks, orders: x.orders + p.totals.orders, cost: x.cost + p.totals.cost, sales: x.sales + p.totals.sales }), { clicks: 0, orders: 0, cost: 0, sales: 0 });
   return {
     asin, title: a.title ?? dsh.looks?.[asin]?.title ?? null, phase: a.phase, price: a.economics.priceSource ? a.economics.price : null, breakEvenAcos: a.economics.breakEvenAcos,

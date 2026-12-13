@@ -8,6 +8,7 @@ import { planItemsCsv, planStockPilotRaw, type AsinBySku, type ImportPlan } from
 import { allRows, chunks, db, must, selectAll } from "./db";
 import { getKeepa } from "../keepa/client";
 import { getSpApi } from "../spapi/client";
+import { COVER_DAYS, coverDays, coverStock } from "../stock/cover";
 
 const DAY = 86_400_000;
 const today = () => new Date().toLocaleDateString("en-CA", { timeZone: "Europe/London" });
@@ -154,31 +155,34 @@ export interface AsinStock {
   inStock: boolean;
 }
 
-/** Stock per ASIN for the MCP server's product tools: read-only, from the same levels and demand as Stock → Levels. */
+/**
+ * Stock and days of cover per ASIN: the one source for All products, the product page, the Ads stock
+ * guard and goals, and the MCP tools (read-only; the same levels and demand as Stock → Levels). Counts
+ * COVER_STOCK at COVER_RATE (lib/stock/cover).
+ */
 export async function stockForAsins(asins: string[]): Promise<Map<string, AsinStock>> {
   const out = new Map<string, AsinStock>();
   const list = [...new Set(asins.filter(Boolean))];
   if (!list.length) return out;
-  const since = new Date(Date.now() - 30 * DAY).toLocaleDateString("en-CA", { timeZone: "Europe/London" });
+  const since = new Date(Date.now() - COVER_DAYS * DAY).toLocaleDateString("en-CA", { timeZone: "Europe/London" });
   const [inv, sales, levels] = await Promise.all([
     selectAll<{ asin: string; fulfillable: number | null; reserved: number | null; inbound: number | null; updated_at: string }>("amazon_inventory", "asin, fulfillable, reserved, inbound, updated_at", ["sku"], (q) => q.in("asin", list)).catch(() => []),
     selectAll<{ asin: string; units: number }>("amazon_sales", "asin, units", ["asin", "day", "channel"], (q) => q.in("asin", list).gte("day", since)).catch(() => []),
     stockLevels(),
   ]);
-  const r1 = (v: number | null) => (v == null ? null : Math.round(v * 10) / 10);
   for (const asin of list) {
     const rows = inv.filter((r) => r.asin === asin);
     const sum = (k: "fulfillable" | "reserved" | "inbound") => rows.reduce((a, r) => a + Number(r[k] ?? 0), 0);
     const items = levels.items.filter((i) => i.item.asin === asin);
     const home = items.reduce((a, i) => a + i.levels.home, 0), tiktokFbt = items.reduce((a, i) => a + i.levels.tiktok_fbt, 0);
-    const amazonPerDay = sales.filter((s) => s.asin === asin).reduce((a, s) => a + Number(s.units), 0) / 30;
+    const amazonPerDay = sales.filter((s) => s.asin === asin).reduce((a, s) => a + Number(s.units), 0) / COVER_DAYS;
     // Amazon's orders once (not once per item sharing the ASIN), plus Stock's own sales.
     const perDay = amazonPerDay + items.reduce((a, i) => a + i.demand.home + i.demand.tiktok_fbt, 0);
     const fbaSellable = sum("fulfillable"), fbaReserved = sum("reserved"), fbaInbound = sum("inbound");
-    const total = fbaSellable + fbaReserved + fbaInbound + home + tiktokFbt;
+    const total = coverStock({ fbaSellable, fbaReserved, fbaInbound, home, tiktokFbt });
     out.set(asin, {
       fbaSellable, fbaReserved, fbaInbound, home, tiktokFbt, total, perDay: Math.round(perDay * 100) / 100,
-      daysOfCover: r1(daysOfCover(total, perDay)), fbaDaysOfCover: r1(daysOfCover(fbaSellable, amazonPerDay)),
+      daysOfCover: coverDays(total, perDay), fbaDaysOfCover: coverDays(fbaSellable, amazonPerDay),
       fbaSyncedAt: rows.map((r) => r.updated_at).sort().at(-1) ?? null, inStock: items.length > 0,
     });
   }

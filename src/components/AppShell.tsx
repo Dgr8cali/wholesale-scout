@@ -67,7 +67,7 @@ function AppSidebar() {
   useEffect(() => { if (isMobile) setOpenMobile(false); }, [path, isMobile, setOpenMobile]);
   return (
     <Sidebar collapsible="icon">
-      <SidebarHeader className="gap-3">
+      <SidebarHeader className="gap-3 md:gap-2">
         <SidebarMenu>
           <SidebarMenuItem>
             <SidebarMenuButton asChild size="lg" tooltip="Wholesale Scout">
@@ -88,8 +88,9 @@ function AppSidebar() {
           </SidebarGroup>
         ))}
       </SidebarContent>
-      <SidebarFooter className="border-t border-sidebar-border">
-        <SidebarMenu>{FOOTER_NAV.map((n) => <NavLink key={n.href} n={n} path={path} />)}</SidebarMenu>
+      {/* Settings and Help side by side from md up (stacked when the menu is icons only), so the menu fits 700px of height. */}
+      <SidebarFooter className="border-t border-sidebar-border md:py-1">
+        <SidebarMenu className="md:flex-row md:gap-1 md:group-data-[collapsible=icon]:flex-col md:[&>li]:min-w-0 md:[&>li]:flex-1">{FOOTER_NAV.map((n) => <NavLink key={n.href} n={n} path={path} />)}</SidebarMenu>
       </SidebarFooter>
       <SidebarRail />
     </Sidebar>

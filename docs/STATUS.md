@@ -1,7 +1,7 @@
 # Wholesale Scout: status
 
 Read this first in a new session. Keep it current: every commit that changes a feature updates
-it (what's built, the backlog, the rough edges). Last updated: 31 Dec 2026 (step 7.2: the FBA reimbursement finder, read-only, in Money → Profit → Reimbursements, with get_reimbursements in the MCP server; the Profit goal harvests; Defend only for your own brand, with My brands in Settings → Business; before that, navigation reorganised: daily use first, one home per concept, 15 sidebar links, every old address redirected; before that, Ads goal modes, step 7.1: one goal per product from its break-even ACoS, every product on Custom, previews, launch-plan suggestions, set_product_goal in the MCP server; before that, stock in the MCP product tools; the MCP server: Claude, as a claude.ai custom connector, uses WS at /mcp with OAuth 2.1; 13 read tools and 11 write tools through the UI's own functions, logged as source 'mcp'; Settings → Security → Connected apps).
+it (what's built, the backlog, the rough edges). Last updated: 1 Jan 2027 (step 7.2b: one days of cover and one profit figure on All products and the product page, a date-range picker, the sidebar fits 1366×700, the target ACoS's source in the product header, and the inbound shortfall check reading Fulfillment Inbound v0 for shipments v2024-03-20 doesn't return; before that, step 7.2: the FBA reimbursement finder, read-only, in Money → Profit → Reimbursements, with get_reimbursements in the MCP server; the Profit goal harvests; Defend only for your own brand, with My brands in Settings → Business; before that, navigation reorganised: daily use first, one home per concept, 15 sidebar links, every old address redirected; before that, Ads goal modes, step 7.1: one goal per product from its break-even ACoS, every product on Custom, previews, launch-plan suggestions, set_product_goal in the MCP server; before that, stock in the MCP product tools; the MCP server: Claude, as a claude.ai custom connector, uses WS at /mcp with OAuth 2.1; 13 read tools and 11 write tools through the UI's own functions, logged as source 'mcp'; Settings → Security → Connected apps).
 
 Wholesale Scout is a single-user Amazon UK seller's workbench: Next.js 16 (App Router, `proxy.ts`
 sign-in gate: passkeys, email links, extension tokens), self-hosted Supabase (Postgres, RLS on, service-role access from the server only),
@@ -676,6 +676,40 @@ adsApply `emailRun`, reviewTracker `emailAlerts` (marks `emailed_at` when sent o
 Resend), `ALERT_EMAIL_TO`; a test email from Settings → Notifications reached the Gmail inbox. The `SMTP_*` settings were removed from
 the server: Netcup blocks outbound mail ports (from the host, `mail.dgr8cali.co.uk` timed out on 465 and 587 on 20 Dec), and Resend
 sends over HTTPS. The SMTP path stays in the code and would be preferred again if `SMTP_HOST/USER/PASS` were set.
+
+## Nav polish, one cover and profit figure, Inbound v0 (1 Jan 2027)
+
+Step 7.2b. Migration 20270101000100.
+- **Days of cover, one definition** (`lib/stock/cover.ts`): `COVER_STOCK` = FBA sellable + reserved + inbound + self-ship +
+  TikTok FBT (negative own balances count as none) ÷ `COVER_RATE` = units a day over the last 30 days (Amazon's orders plus
+  Stock's sales), to one decimal. `stockForAsins` computes it; `stockByAsin` (Ads: the product page's chip and Stock tab, the
+  stock guard, Explain) now reads `stockForAsins` instead of its own sum (it used to count FBA sellable + own stock over a
+  14-day Amazon-only rate, so the pill organiser showed 629 d on its page against 780 d on All products). No end (stock, no
+  sales) stays `NO_END` for Ads; the old ads-units fallback is gone (the source says when the orders sync is over 2 days old).
+- **Profit, one figure** (`myProducts.ts`): All products and the product page's Profit tab both call `profitForRange`
+  (Profit's `profitByAsin` over the range) with the same rounding; `GET /api/my-products?range=|from=&to=` and
+  `GET /api/products/[asin]/profit?…` (`lib/dateRange.ts`: presets 7/30/90 days, this month, last month, custom up to 548 days;
+  default the last 30 days). The product page used to show "Profit after ads" (ads' own sales over every imported ad day,
+  −£47.59) next to All products' settlement profit (−£77.60); both are now labelled with their range.
+  `components/ui/date-range-picker.tsx` on All products and the product page's Profit tab (Profit itself has no range picker:
+  its tiles are this month, last month and the last 30 days).
+- **Sidebar**: menu items 32px from `md` up (44px on phones, the drawer), group labels 20px, tighter group padding, Settings
+  and Help side by side: about 671px at 1366×700, no scroll.
+- **Product page**: History's intro is one line; the header says the target ACoS the rules use today and where it comes from
+  (`AsinRow.targetSource`: the goal with break-even × multiple, TACoS mode, your launch/steady target, or the Ads settings
+  default; plus the launch plan's week).
+- **Inbound shortfall from v0** (`SpApiClient.inboundV0Shipments` / `inboundV0Items`: getShipments DATE_RANGE + NEXT_TOKEN for
+  CLOSED shipments updated in 18 months, getShipmentItemsByShipmentId; op `inboundV0` 2/s burst 30, no in-call retry on 429).
+  Shipments v2024 already has (by FBA15 confirmation ID) are skipped; v0 rows are `reimb_inbound.source = 'v0'` with no plan, and
+  their items carry `received` (QuantityReceived). The check compares QuantityShipped with QuantityReceived per SKU for v0 and
+  dates the claim from the ledger's last receipt for the shipment (none: left out). A 429 backs v0 off 30 minutes
+  (`stats.throttled.inboundV0`, Amazon's message in `last_error`); `stats.inboundV0At` once read through. Between passes, a
+  v0 never read runs once on the next tick. Reimbursements are matched by FNSKU (shown on the row and in the case text).
+  Amazon's deprecation schedule lists no date for getShipments, getShipmentItems or getShipmentItemsByShipmentId (other v0
+  operations were removed 21 Jan 2025).
+- **Tests**: `cover.test.ts`, `dateRange.test.ts`, `myProducts.test.ts` (All products and the product page identical for
+  three ranges), `stockForAsins.test.ts` (stockByAsin = stockForAsins), `reimb.test.ts` (v0 shortfall netted by FNSKU, the 429
+  back-off, the idle catch-up), `client.test.ts` (v0 queries).
 
 ## FBA reimbursement finder and goal tweaks (31 Dec 2026)
 

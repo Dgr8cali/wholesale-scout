@@ -9,13 +9,9 @@ export const GET = handle(async (req: Request) => {
   const adType = t === "SP" || t === "SB" || t === "SD" ? t : "all";
   const plans = await launchPlans();
   const dash = await adsDashboard(plans.map((p) => p.asin), { adType });
-  const adsUnits = new Map(dash.asins.map((a) => {
-    const days = a.from && a.to ? (Date.parse(a.to) - Date.parse(a.from)) / 86_400_000 + 1 : null;
-    return [a.asin, days ? (a.totals.units ?? a.totals.orders) / days : null] as const;
-  }));
   const asins = [...new Set([...dash.asins.map((a) => a.asin), ...plans.map((p) => p.asin)])];
   const [stock, ranks, kws] = await Promise.all([
-    stockByAsin(asins, adsUnits), rankHistory(),
+    stockByAsin(asins), rankHistory(),
     selectAll<Record<string, unknown>>("ads_keywords", "keyword_id, campaign, keyword_text, match_type, bid, state, impressions, clicks, cost, orders, sales", ["keyword_id"]),
   ]);
   const camp = new Map(dash.campaigns.map((c) => [c.id, c]));

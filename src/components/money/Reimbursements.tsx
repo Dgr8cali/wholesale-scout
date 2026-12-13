@@ -35,7 +35,7 @@ const when = (iso: string | null) => (iso ? new Date(iso).toLocaleString("en-GB"
 const STATUS: Record<ClaimStatus, { label: string; tone: Tone }> = {
   open: { label: "Open", tone: "info" }, filed: { label: "Filed", tone: "warn" }, reimbursed: { label: "Reimbursed", tone: "good" }, dismissed: { label: "Dismissed", tone: "neutral" },
 };
-const SOURCE: Record<string, string> = { ledger: "Inventory ledger", reimbursements: "Reimbursements", returns: "Customer returns", inbound: "Inbound shipments" };
+const SOURCE: Record<string, string> = { ledger: "Inventory ledger", reimbursements: "Reimbursements", returns: "Customer returns", inbound: "Inbound shipments (v2024-03-20)", inboundV0: "Inbound shipments (v0)" };
 type Filter = "open" | "filed" | "done" | "all";
 
 function Tile({ icon, label, value, hint }: { icon: React.ReactNode; label: string; value: string; hint?: string }) {
@@ -149,7 +149,7 @@ export function Reimbursements() {
           {s.pass && <p>Reading Amazon&apos;s reports ({s.pass === "backfill" ? "the last 18 months" : "the recent weeks"}): {s.queue.requested} with Amazon, {s.queue.queued} to ask for. It carries on in the background, a few reports every 5 minutes.</p>}
           {!s.pass && <p>{s.lastFinishedAt ? <>Last read {when(s.lastFinishedAt)}. The next from 05:45 UK.</> : "Not read yet: the first read (18 months) starts on its own within a minute or two, or press Refresh now."}</p>}
           {s.lastError && <p className="text-danger">Last error: {s.lastError}</p>}
-          {missing.map(([k, v]) => <p key={k} className="text-warn-ink">{SOURCE[k] ?? k}: not available ({v}).{k === "inbound" ? " The inbound shortfall check doesn't run." : ""}</p>)}
+          {missing.map(([k, v]) => <p key={k} className="text-warn-ink">{SOURCE[k] ?? k}: not available ({v}).{(k === "inbound" || k === "inboundV0") && s.unavailable.inbound && s.unavailable.inboundV0 ? " The inbound shortfall check doesn't run." : ""}</p>)}
         </div>
         <Button variant="secondary" onClick={refresh} loading={busy === "refresh"} disabled={!data.configured || !!s.pass}><RefreshCwIcon /> Refresh now</Button>
       </div>

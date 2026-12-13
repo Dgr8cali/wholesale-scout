@@ -19,16 +19,19 @@ import { ReviewsPanel } from "@/components/ads/ReviewsPanel";
 import { SearchTermsTable } from "@/components/ads/SearchTermsTable";
 import { usePageCrumbs, usePageHeaderMounted } from "@/components/Crumbs";
 import {
-  AsinTile, CampaignTable, countsFor, day, FetchStock, gbp, KeywordTable, ListingHealth, Metric, n0, PlanLine, ProductHead, profitTone, type Dash,
+  AsinTile, CampaignTable, countsFor, day, FetchStock, gbp, KeywordTable, ListingHealth, Metric, n0, PlanLine, ProductHead, profitTone, type AsinRow, type Dash, type Plan,
 } from "@/components/products/ProductAds";
 import { EmptyState, ErrorState } from "@/components/States";
+import { DateRangePicker, defaultRange } from "@/components/ui/date-range-picker";
 import { NextSteps } from "@/components/today/NextSteps";
 import { Button } from "@/components/ui/button";
 import { SectionTitle } from "@/components/ui/info-tip";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import { KpiSkeleton, PanelSkeleton, TableSkeleton } from "@/components/ui/skeletons";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import type { MyProductRow } from "@/lib/server/myProducts";
+import { rangeDates, rangeLabel, rangeQuery, ukToday, type DateRange } from "@/lib/dateRange";
+import type { MyProductRow, ProductProfit } from "@/lib/server/myProducts";
+import { COVER_DAYS } from "@/lib/stock/cover";
 import type { TodayView } from "@/lib/server/nextSteps";
 import { api } from "@/lib/ui/client";
 import { useTab } from "@/lib/ui/useTab";
@@ -85,7 +88,7 @@ export function ProductPage({ asin }: { asin: string }) {
   );
 
   if (error) return <ErrorState title="Couldn't load the product" message={error} onRetry={load} />;
-  const sub = a ? `${a.campaigns} campaign${a.campaigns === 1 ? "" : "s"} · ${day(a.from)} – ${day(a.to)} · ${a.phase} · target ACoS ${(a.targetAcos * 100).toFixed(0)}%`
+  const sub = a ? `${a.campaigns} campaign${a.campaigns === 1 ? "" : "s"} · ${day(a.from)} – ${day(a.to)} · ${a.phase} · ${targetLine(a, plan)}`
     : plan ? `launching at ${gbp(plan.input.price)} · no campaign data imported yet` : "No ad campaigns yet";
 
   return (
@@ -148,11 +151,11 @@ export function ProductPage({ asin }: { asin: string }) {
         </TabsContent>
 
         <TabsContent value="profit" className="space-y-4">
-          <ProfitTab mine={mine} row={row} profitAfterAds={a?.profitAfterAds ?? null} />
+          <ProfitTab asin={asin} profitAfterAds={a?.profitAfterAds ?? null} adsSpan={a?.from && a.to ? rangeDates({ from: a.from, to: a.to }) : null} />
         </TabsContent>
 
         <TabsContent value="history" className="space-y-3">
-          <p className="text-sm text-muted-foreground">Every change made to this product&apos;s ads (by you, the rules, Auto, a goal, or Claude through the connector), newest first. Undo puts the old value back at Amazon.</p>
+          <p className="text-sm text-muted-foreground">Every change to this product&apos;s ads and goal, newest first. Undo puts the old value back.</p>
           <ChangeLogTab asin={asin} />
         </TabsContent>
       </Tabs>
@@ -197,32 +200,61 @@ function StockTab({ asin, d, row, onFetched }: { asin: string; d: Dash | null; r
       </div>
       {!s && !row?.stock ? <p className="panel p-4 text-sm text-muted-foreground">No FBA inventory for this ASIN in the last sync, and no stock recorded for it in Stock.</p> : (
         <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 sm:gap-3 lg:grid-cols-6">
-          <Metric label="In stock" value={n0(s?.total ?? row?.stock?.total)} sub="FBA, inbound and your own" />
+          <Metric label="In stock" value={n0(s?.total ?? row?.stock?.total)} sub="FBA sellable, reserved and inbound + your own" />
           <Metric label="FBA sellable" value={n0(s?.fulfillable ?? row?.stock?.fbaSellable)} sub={s?.updatedAt ? `as of ${new Date(s.updatedAt).toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}` : undefined} />
           <Metric label="Inbound" value={n0(s?.inbound ?? row?.stock?.inbound)} />
           <Metric label="Self-ship and TikTok" value={n0((s?.home ?? 0) + (s?.tiktok_fbt ?? 0))} sub="from Stock's records" />
           <Metric label="Units a day" value={s?.unitsPerDay != null ? s.unitsPerDay.toFixed(2) : row?.stock ? row.stock.perDay.toFixed(2) : "—"} sub="last 30 days" />
-          <Metric label="Days of cover" value={(() => { const c = s?.daysOfCover ?? row?.stock?.daysOfCover ?? null; return c == null || c >= 9999 ? "—" : c < 10 ? c.toFixed(1) : String(Math.round(c)); })()} sub="in stock ÷ units a day" />
+          <Metric label="Days of cover" value={(() => { const c = s?.daysOfCover ?? row?.stock?.daysOfCover ?? null; return c == null || c >= 9999 ? "—" : c < 10 ? c.toFixed(1) : String(Math.round(c)); })()} sub={`in stock ÷ units a day, last ${COVER_DAYS} days`} />
         </div>
       )}
     </>
   );
 }
 
-function ProfitTab({ mine, row, profitAfterAds }: { mine: Mine | null; row: MyProductRow | undefined; profitAfterAds: number | null }) {
-  if (!mine) return <KpiSkeleton />;
-  const p = row?.profit30;
+/** The target ACoS the rules use today and where it comes from: the goal, TACoS mode, a manual target or the default, and the launch plan's week. */
+function targetLine(a: AsinRow, plan: Plan | undefined): string {
+  const src = a.targetSource?.text ?? "the product's target";
+  const today = ukToday();
+  let week = "";
+  if (plan && plan.start_date <= today && a.phase === "launch") {
+    const n = Math.floor((Date.parse(`${today}T12:00:00Z`) - Date.parse(`${plan.start_date.slice(0, 10)}T12:00:00Z`)) / (7 * 86_400_000)) + 1;
+    const cur = [...plan.plan].reverse().find((p) => p.from <= today);
+    week = `, launch plan week ${n}${cur ? ` (${cur.title})` : ""}`;
+  }
+  return `target ACoS today ${(a.targetAcos * 100).toFixed(0)}% from ${src}${week}`;
+}
+
+interface RangeProfit { range: DateRange; known: boolean; profit: ProductProfit | null }
+
+/** Settlement profit over a range (the same figures All products shows for that range), and the ads' own profit. */
+function ProfitTab({ asin, profitAfterAds, adsSpan }: { asin: string; profitAfterAds: number | null; adsSpan: string | null }) {
+  const [range, setRange] = useState<DateRange>(defaultRange);
+  const [r, setR] = useState<RangeProfit | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    let live = true;
+    api<RangeProfit>(`/api/products/${asin}/profit?${rangeQuery(range)}`).then((x) => { if (live) { setR(x); setError(null); } }).catch((e: Error) => live && setError(e.message));
+    return () => { live = false; };
+  }, [asin, range]);
+  const p = r?.profit;
+  const label = rangeLabel(r?.range ?? range);
+  const dates = rangeDates(r?.range ?? range);
   return (
     <>
-      {!mine.profitKnown ? <p className="panel p-4 text-sm text-muted-foreground">No settlements read from Amazon yet: profit needs SP-API finances (Profit → Refresh).</p> : (
+      <DateRangePicker value={range} onChange={setRange} label="Profit over" />
+      {error ? <ErrorState title="Couldn't load profit" message={error} /> : !r ? <KpiSkeleton /> : !r.known ? <p className="panel p-4 text-sm text-muted-foreground">No settlements read from Amazon yet: profit needs SP-API finances (Profit → Refresh).</p> : (
         <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 sm:gap-3">
-          <Metric label="Profit, last 30 days" value={gbp(p?.profit ?? 0)} cls={profitTone(p?.profit ?? 0)} sub={`${day(mine.profitFrom)} – ${day(mine.profitTo)}`} />
-          <Metric label="Sales" value={gbp(p?.sales ?? 0)} sub={`${n0(p?.units ?? 0)} units`} />
+          <Metric label={`Profit · ${label}`} value={gbp(p?.profit ?? 0)} cls={profitTone(p?.profit ?? 0)} sub={dates} />
+          <Metric label={`Sales · ${label}`} value={gbp(p?.sales ?? 0)} sub={`${n0(p?.units ?? 0)} units · ${dates}`} />
+          <Metric label={`Amazon fees · ${label}`} value={gbp(p?.fees ?? 0)} sub={dates} />
+          <Metric label={`Ad spend · ${label}`} value={gbp(p?.adSpend ?? 0)} sub={dates} />
+          <Metric label={`Landed cost · ${label}`} value={gbp(p?.landed ?? 0)} sub={dates} />
           <Metric label="Units with no landed cost" value={n0(p?.missingCostUnits ?? 0)} sub={p?.missingCostUnits ? "their cost is left out: profit is overstated" : "every unit costed"} />
-          <Metric label="Profit after ads" value={gbp(profitAfterAds)} cls={profitTone(profitAfterAds)} sub="ads' own sales, over every imported day" />
+          <Metric label="Profit after ads (ads' own sales)" value={gbp(profitAfterAds)} cls={profitTone(profitAfterAds)} sub={`every imported ad day${adsSpan ? `, ${adsSpan}` : ""}`} />
         </div>
       )}
-      <p className="text-sm text-muted-foreground">Week by week, order by order and the account&apos;s costs are on <Link className="link" href="/ads/profit">Profit</Link>. Price, landed cost and fees are set in the Overview tab (Price, costs and target).</p>
+      <p className="text-sm text-muted-foreground">Profit comes from Amazon&apos;s settlements after fees, landed cost and ad spend: the same figure All products shows for the same range. Profit after ads counts only the sales the ads claimed, over every imported ad day. Week by week, order by order and the account&apos;s costs are on <Link className="link" href="/ads/profit">Profit</Link>.</p>
     </>
   );
 }

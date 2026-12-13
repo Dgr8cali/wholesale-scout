@@ -71,12 +71,7 @@ async function rulesInput(goalOverride?: { asin: string; goal: Goal }): Promise<
   }
 
   // Stock (days of cover), stock-guard values to restore, launch plans and rank checks.
-  const adsUnits = new Map(dash.asins.map((a) => {
-    const days = a.from && a.to ? (Date.parse(a.to) - Date.parse(a.from)) / 86_400_000 + 1 : null;
-    const units = a.totals.units ?? a.totals.orders;
-    return [a.asin, days ? units / days : null] as const;
-  }));
-  const [stock, guards, plans, ranks, lists, settings] = await Promise.all([stockByAsin(dash.asins.map((a) => a.asin), adsUnits), guardsByAsin(), launchPlans(), rankHistory(), listsByAsin(dash.asins.map((a) => a.asin)), adsSettings()]);
+  const [stock, guards, plans, ranks, lists, settings] = await Promise.all([stockByAsin(dash.asins.map((a) => a.asin)), guardsByAsin(), launchPlans(), rankHistory(), listsByAsin(dash.asins.map((a) => a.asin)), adsSettings()]);
   const products: RulesInput["products"] = {};
   for (const a of dash.asins) {
     const sku = ads.find((p) => p.asin === a.asin && !/archived/i.test(p.state ?? ""))?.sku ?? null;

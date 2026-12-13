@@ -69,6 +69,25 @@ describe("request retries", () => {
     await expect(c.createReport("GET_LEDGER_DETAIL_VIEW_DATA", new Date(0), new Date(1), undefined, { failFast429: true })).rejects.toMatchObject({ status: 429, message: expect.stringMatching(/exceeded your quota/) });
     expect(calls.filter((x) => x.url.includes("/reports/"))).toHaveLength(1);
   });
+  it("Inbound v0: closed shipments by date range then by NEXT_TOKEN, items with shipped and received; a 429 isn't retried", async () => {
+    let page = 0;
+    const { fn, calls } = mockFetch([
+      (url) => (url.includes("/fba/inbound/v0/shipments?") ? json({ payload: { ShipmentData: [{ ShipmentId: `FBA15${++page}`, ShipmentName: "Aug", ShipmentStatus: "CLOSED" }], NextToken: page === 1 ? "t2" : undefined } }) : undefined),
+      (url) => (url.includes("/fba/inbound/v0/shipments/FBA15X/items") ? json({ payload: { ItemData: [{ SellerSKU: "SKU-A", FulfillmentNetworkSKU: "X001", QuantityShipped: 12, QuantityReceived: 9 }] } }) : undefined),
+      (url) => (url.includes("/fba/inbound/v0/shipments/FBA15Q/items") ? json({ errors: [{ message: "quota" }] }, 429) : undefined),
+    ]);
+    const c = new SpApiClient(CFG, fn, noSleep);
+    const a = await c.inboundV0Shipments({ statuses: ["CLOSED"], updatedAfter: new Date("2025-06-01T00:00:00Z"), updatedBefore: new Date("2026-12-13T00:00:00Z") });
+    expect(a).toEqual({ shipments: [{ shipmentId: "FBA151", name: "Aug", status: "CLOSED" }], nextToken: "t2" });
+    const q1 = new URL(calls[calls.length - 1].url).searchParams;
+    expect([q1.get("QueryType"), q1.get("ShipmentStatusList"), q1.get("LastUpdatedAfter")]).toEqual(["DATE_RANGE", "CLOSED", "2025-06-01T00:00:00.000Z"]);
+    await c.inboundV0Shipments({ statuses: ["CLOSED"], updatedAfter: new Date(0), updatedBefore: new Date(1), nextToken: "t2" });
+    const q2 = new URL(calls[calls.length - 1].url).searchParams;
+    expect([q2.get("QueryType"), q2.get("NextToken"), q2.get("ShipmentStatusList")]).toEqual(["NEXT_TOKEN", "t2", null]);
+    expect(await c.inboundV0Items("FBA15X")).toEqual([{ fnsku: "X001", msku: "SKU-A", quantity: 12, received: 9 }]);
+    await expect(c.inboundV0Items("FBA15Q")).rejects.toMatchObject({ status: 429 });
+    expect(calls.filter((x) => x.url.includes("FBA15Q"))).toHaveLength(1);
+  });
   it("retries 429 then succeeds, sending the access token header", async () => {
     let n = 0;
     const { fn, calls } = mockFetch([

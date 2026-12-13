@@ -7,7 +7,8 @@ import { SpApiError, getSpApi } from "../spapi/client";
 import { priorConversion } from "../ads/smooth";
 import { adsDashboard, adsSettings, saveAdsProduct } from "./ads";
 import { keywordBank, listsByAsin } from "./adsKeywords";
-import { stockByAsinAllBuckets } from "./stock";
+import { stockForAsins } from "./stock";
+import { COVER_DAYS } from "../stock/cover";
 import { syncStock } from "./amazonSync";
 import { chunks, db, must, selectAll } from "./db";
 
@@ -132,10 +133,10 @@ export async function restoreSnapshot(id: string) {
 /* ===================== FBA stock and days of cover ===================== */
 
 export interface Stock {
-  fulfillable: number; inbound: number;
+  fulfillable: number; reserved: number; inbound: number;
   /** Your own stock (Stock workspace): self-ship and TikTok FBT. */
   home: number; tiktok_fbt: number;
-  /** FBA + self-ship + TikTok: what days of cover counts. */
+  /** What days of cover counts: COVER_STOCK (FBA sellable, reserved and inbound, self-ship and TikTok). */
   total: number;
   unitsPerDay: number | null; daysOfCover: number | null; source: string; updatedAt: string | null;
 }
@@ -143,54 +144,28 @@ export interface Stock {
 export const NO_END = 9999;
 
 /**
- * Stock per ASIN across every bucket: Amazon's FBA inventory (synced nightly with the orders and
- * on demand) plus your own self-ship and TikTok stock (the Stock workspace), and days of cover =
- * that total ÷ units a day over the last 14 days. Units come from the orders sync when it ran in
- * the last two days (it includes ad sales), plus the sales recorded in Stock; else from the ads'
- * own units over the imported range, and the source says so.
+ * Stock and days of cover per ASIN for Ads (the product page, the stock guard, Explain): the same figures
+ * as All products, from stockForAsins (lib/stock/cover: COVER_STOCK ÷ COVER_RATE). No end (stock and no
+ * sales in 30 days) is NO_END. The source says when Amazon's orders sync is more than two days old.
  */
-export async function stockByAsin(asins: string[], adsUnitsPerDay: Map<string, number | null>): Promise<Record<string, Stock>> {
+export async function stockByAsin(asins: string[]): Promise<Record<string, Stock>> {
   if (!asins.length) return {};
-  const d = db();
-  const since = new Date(Date.now() - 14 * DAY).toLocaleDateString("en-CA", { timeZone: "Europe/London" });
-  const [own, ownSales] = await Promise.all([stockByAsinAllBuckets(asins), stockSalesByAsin(asins, since)]);
-  const [inv, sales, sync] = await Promise.all([
-    d.from("amazon_inventory").select("asin, fulfillable, inbound, updated_at").in("asin", asins),
-    d.from("amazon_sales").select("asin, units").in("asin", asins).eq("channel", "Amazon").gte("day", since),
-    d.from("amazon_sync").select("finished_at").eq("id", 1).maybeSingle(),
+  const [all, sync] = await Promise.all([
+    stockForAsins(asins),
+    db().from("amazon_sync").select("finished_at").eq("id", 1).maybeSingle(),
   ]);
-  if (inv.error) return {};
   const synced = (sync.data as { finished_at: string | null } | null)?.finished_at ?? null;
-  const salesCurrent = !!synced && Date.now() - Date.parse(synced) < 2 * DAY && !sales.error;
+  const stale = !synced || Date.now() - Date.parse(synced) > 2 * DAY;
   const out: Record<string, Stock> = {};
   for (const asin of asins) {
-    const rows = (inv.data as { asin: string; fulfillable: number; inbound: number; updated_at: string }[]).filter((r) => r.asin === asin);
-    const mine = own.get(asin) ?? { home: 0, tiktok_fbt: 0 };
-    if (!rows.length && !own.has(asin)) continue;
-    const fulfillable = rows.reduce((a, r) => a + Number(r.fulfillable), 0);
-    const total = fulfillable + Math.max(0, mine.home) + Math.max(0, mine.tiktok_fbt);
-    let unitsPerDay: number | null, source: string;
-    if (salesCurrent) {
-      unitsPerDay = ((sales.data as { asin: string; units: number }[]).filter((s) => s.asin === asin).reduce((a, s) => a + Number(s.units), 0) + (ownSales.get(asin) ?? 0)) / 14;
-      source = ownSales.get(asin) ? "Amazon orders and Stock's other sales, last 14 days" : "Amazon orders, last 14 days";
-    } else {
-      unitsPerDay = adsUnitsPerDay.get(asin) ?? null;
-      source = "ads units only: no current orders data";
-    }
-    const daysOfCover = unitsPerDay && unitsPerDay > 0 ? total / unitsPerDay : total === 0 ? 0 : NO_END;
-    out[asin] = { fulfillable, inbound: rows.reduce((a, r) => a + Number(r.inbound), 0), home: mine.home, tiktok_fbt: mine.tiktok_fbt, total, unitsPerDay, daysOfCover, source, updatedAt: rows[0]?.updated_at ?? null };
-  }
-  return out;
-}
-
-/** Units sold outside Amazon (Stock → Sales) per ASIN since a day. */
-async function stockSalesByAsin(asins: string[], since: string): Promise<Map<string, number>> {
-  const out = new Map<string, number>();
-  const rows = await selectAll<{ quantity: number; returned_quantity: number; item: { asin: string | null } | null }>("stock_sales", "quantity, returned_quantity, item:stock_items(asin)", ["id"], (q) => q.gte("date", since)).catch(() => null);
-  if (!rows) return out;
-  for (const r of rows) {
-    const a = r.item?.asin;
-    if (a && asins.includes(a)) out.set(a, (out.get(a) ?? 0) + r.quantity - r.returned_quantity);
+    const s = all.get(asin);
+    if (!s || (!s.fbaSyncedAt && !s.inStock)) continue;
+    out[asin] = {
+      fulfillable: s.fbaSellable, reserved: s.fbaReserved, inbound: s.fbaInbound, home: s.home, tiktok_fbt: s.tiktokFbt, total: s.total,
+      unitsPerDay: s.perDay, daysOfCover: s.daysOfCover ?? NO_END,
+      source: `Amazon orders and Stock's sales, last ${COVER_DAYS} days${stale ? " (Amazon's orders last synced over two days ago)" : ""}`,
+      updatedAt: s.fbaSyncedAt,
+    };
   }
   return out;
 }

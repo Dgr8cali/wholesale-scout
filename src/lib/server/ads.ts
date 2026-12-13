@@ -11,7 +11,7 @@ import { activeRateCard, chunks, db, must, selectAll } from "./db";
 import { saveSnapshot } from "./process";
 import { preferApi } from "../ads/source";
 import { resolveGoals } from "./adsGoals";
-import type { Goal, PresetGoal } from "../ads/goals";
+import { GOAL_LABEL, type Goal, type PresetGoal } from "../ads/goals";
 
 /* ===================== settings ===================== */
 
@@ -19,6 +19,9 @@ import type { Goal, PresetGoal } from "../ads/goals";
  * The Ads workspace's settings: the default target ACoS (30%), and the CPC private label's ad
  * estimate uses: £0.60 to start, then the account's trailing CPC after each import while "auto" is on.
  */
+/** Where a product's target ACoS today comes from (the one the rules use). */
+export interface TargetSource { kind: "goal" | "tacos" | "manual" | "default"; text: string }
+
 export interface AdsSettings {
   targetAcos: number; cpc: number; cpcAuto: boolean;
   /** Smoothed conversion: how many clicks of the product's conversion a keyword's own is pulled towards. */
@@ -464,7 +467,7 @@ export async function adsDashboard(lookAsins: string[] = [], opts: { adType?: Ad
     const t = asin ? tgt.get(asin) : undefined;
     const phase = p?.phase ?? "launch";
     const v = phase === "steady" ? t?.target_acos_steady : t?.target_acos_launch;
-    return { phase, target: (v != null ? Number(v) : settings.targetAcos) / 100 };
+    return { phase, target: (v != null ? Number(v) : settings.targetAcos) / 100, manual: v != null };
   };
 
   // Per ASIN: each campaign's totals, scaled by the product's share of it.
@@ -482,6 +485,8 @@ export async function adsDashboard(lookAsins: string[] = [], opts: { adType?: Ad
     autoApply: boolean; autoApplyDays: number[];
     /** Its Ads goal (Custom: today's values); targetAcos above is the goal's when it sets one. */
     goal?: { goal: Goal; preset: PresetGoal | null; targetAcos: number | null; note: string | null; ownTarget: number };
+    /** Where targetAcos (what the rules use today) comes from. */
+    targetSource: TargetSource;
   }[] = [];
   const econByAsin = new Map<string, AsinEconomics>();
   const shareOf = (id: string, asin: string) => shares.get(id)?.find((x) => x.asin === asin);
@@ -494,9 +499,10 @@ export async function adsDashboard(lookAsins: string[] = [], opts: { adType?: Ad
     const avg = t.units ? t.sales / t.units : t.orders ? t.sales / t.orders : null;
     const e = await economics(prod.get(asin), asin, avg != null ? Math.round(avg * 100) / 100 : null);
     econByAsin.set(asin, e);
-    const { phase, target } = targetFor(asin);
+    const { phase, target, manual } = targetFor(asin);
     asinRows.push({
       asin, title: prod.get(asin)?.title ?? null, campaigns: mine.length, totals: t, ratios: ratios(t), economics: e, phase, targetAcos: target,
+      targetSource: manual ? { kind: "manual", text: `your ${phase} target (Price, costs and target)` } : { kind: "default", text: `the Ads settings default (no ${phase} target set for the product)` },
       profitAfterAds: profitAfterAds(t, e), byType, shared, harvestCampaignId: prod.get(asin)?.harvest_campaign_id ?? null,
       autoApply: prod.get(asin)?.auto_apply === true, autoApplyDays: (prod.get(asin)?.auto_apply_days ?? [6]).map(Number),
       from: mine.map((f) => f.from).filter(Boolean).sort()[0] ?? null, to: mine.map((f) => f.to).filter(Boolean).sort().at(-1) ?? null,
@@ -514,7 +520,10 @@ export async function adsDashboard(lookAsins: string[] = [], opts: { adType?: Ad
   for (const r of asinRows) {
     const i = insights[r.asin];
     r.insights = i;
-    if (i?.acosForTacos) r.targetAcos = i.acosForTacos.acos;
+    if (i?.acosForTacos) {
+      r.targetAcos = i.acosForTacos.acos;
+      r.targetSource = { kind: "tacos", text: `TACoS mode: target TACoS ${Math.round((i.targetTacos ?? 0) * 100)}%${i.acosForTacos.adShare ? ` ÷ ${Math.round(i.acosForTacos.adShare * 100)}% ad share of sales` : ""}` };
+    }
   }
   // The goal: its target (from break-even) over the product's own; Custom changes nothing.
   const goals = await resolveGoals(asinRows.map((r) => ({ asin: r.asin, breakEvenAcos: r.economics.breakEvenAcos }))).catch(() => ({} as Awaited<ReturnType<typeof resolveGoals>>));
@@ -522,7 +531,12 @@ export async function adsDashboard(lookAsins: string[] = [], opts: { adType?: Ad
     const g = goals[r.asin]?.resolved;
     if (!g) continue;
     r.goal = { goal: g.goal, preset: g.preset, targetAcos: g.targetAcos, note: g.note, ownTarget: r.targetAcos };
-    if (g.targetAcos != null) r.targetAcos = g.targetAcos;
+    if (g.targetAcos != null) {
+      r.targetAcos = g.targetAcos;
+      const be = r.economics.breakEvenAcos;
+      const how = be ? `break-even ${(be * 100).toFixed(1)}% × ${(g.targetAcos / be).toFixed(2)}` : "from break-even";
+      r.targetSource = { kind: "goal", text: `the ${GOAL_LABEL[g.goal]} goal: ${how}${g.note ? ` (${g.note})` : ""}` };
+    }
   }
   const effectiveTarget = (asin: string | null) => (asin ? asinRows.find((r) => r.asin === asin)?.targetAcos ?? targetFor(asin).target : targetFor(asin).target);
 

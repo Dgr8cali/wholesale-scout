@@ -10,18 +10,21 @@ import { EmptyState, ErrorState } from "@/components/States";
 import { Button } from "@/components/ui/button";
 import { ChipToggle } from "@/components/ui/chip-toggle";
 import { DataTable, type DataColumn } from "@/components/ui/data-table";
+import { DateRangePicker, defaultRange } from "@/components/ui/date-range-picker";
 import { PageHeader } from "@/components/ui/page-header";
 import { TableSkeleton } from "@/components/ui/skeletons";
 import { StatusChip, type Tone } from "@/components/ui/status-chip";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
+import { rangeDates, rangeLabel, rangeQuery, type DateRange } from "@/lib/dateRange";
 import { ALERT_TITLE } from "@/lib/listingWatch/kinds";
+import { COVER_DAYS, COVER_RATE, COVER_STOCK } from "@/lib/stock/cover";
 import type { MyProductRow } from "@/lib/server/myProducts";
 import { api, when } from "@/lib/ui/client";
 import { cn } from "@/lib/utils";
 
 interface Data {
   rows: MyProductRow[]; run: { lastFinishedAt: string | null; lastError: string | null };
-  profitFrom: string; profitTo: string; profitKnown: boolean; unassigned: CampaignRow[]; archived: Dash["archived"]; imports: number;
+  range: DateRange; profitFrom: string; profitTo: string; profitKnown: boolean; unassigned: CampaignRow[]; archived: Dash["archived"]; imports: number;
 }
 type TypeFilter = "all" | "own_brand" | "wholesale";
 
@@ -33,7 +36,8 @@ const WEEKDAY = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 function coverTone(d: number | null): Tone { return d == null ? "neutral" : d < 3 ? "bad" : d < 10 ? "warn" : d <= 21 ? "neutral" : "good"; }
 const coverText = (d: number | null) => (d == null ? "no sales" : d >= 9999 ? "no sales" : `${d < 10 ? d.toFixed(1) : Math.round(d)} d`);
 
-const COLS: DataColumn<MyProductRow>[] = [
+/** The columns; profit's header carries the range it covers. */
+const columns = (range: DateRange): DataColumn<MyProductRow>[] => [
   {
     id: "product", header: "Product", mobile: "title", sortValue: (r) => r.title ?? r.asin,
     cell: (r) => (
@@ -50,7 +54,7 @@ const COLS: DataColumn<MyProductRow>[] = [
   {
     id: "stock", header: "Stock · cover", numeric: true, mobile: 1, sortValue: (r) => r.stock?.daysOfCover ?? (r.stock ? 99999 : null),
     cell: (r) => !r.stock ? <span className="text-muted-foreground">—</span> : (
-      <span className="inline-flex flex-col items-end leading-tight" title={`${r.stock.fbaSellable} sellable at FBA${r.stock.inbound ? `, ${r.stock.inbound} inbound` : ""}; ${r.stock.perDay.toFixed(2)} a day over 30 days`}>
+      <span className="inline-flex flex-col items-end leading-tight" title={`${r.stock.total} = FBA ${r.stock.fbaSellable} sellable + ${r.stock.reserved} reserved + ${r.stock.inbound} inbound + ${r.stock.home} self-ship + ${r.stock.tiktokFbt} TikTok; ${r.stock.perDay.toFixed(2)} a day over ${COVER_DAYS} days`}>
         <span className="num">{r.stock.total}</span>
         <StatusChip tone={coverTone(r.stock.daysOfCover)} icon={false} className="mt-0.5">{coverText(r.stock.daysOfCover)}</StatusChip>
       </span>
@@ -66,20 +70,20 @@ const COLS: DataColumn<MyProductRow>[] = [
     ),
   },
   {
-    id: "acos", header: "ACoS", numeric: true, mobile: 3, sortValue: (r) => r.ads?.acos ?? null,
+    id: "acos", header: "ACoS · all ad days", numeric: true, mobile: 3, sortValue: (r) => r.ads?.acos ?? null,
     cell: (r) => !r.ads ? <span className="text-xs text-muted-foreground">{r.launching ? "launching" : "no ads"}</span> : (
-      <span className="inline-flex flex-col items-end leading-tight" title={`Target ${pct(r.ads.targetAcos)}, break-even ${pct(r.ads.breakEvenAcos)}; ${gbp(r.ads.spend)} spent for ${gbp(r.ads.sales)} of sales`}>
+      <span className="inline-flex flex-col items-end leading-tight" title={`Target ${pct(r.ads.targetAcos)}, break-even ${pct(r.ads.breakEvenAcos)}; ${gbp(r.ads.spend)} spent for ${gbp(r.ads.sales)} of sales${r.ads.from && r.ads.to ? `, ${rangeDates({ from: r.ads.from, to: r.ads.to })}` : ""}`}>
         <span className={cn("num", r.ads.acos == null ? "" : r.ads.acos <= r.ads.targetAcos ? "text-success" : r.ads.breakEvenAcos != null && r.ads.acos > r.ads.breakEvenAcos ? "text-danger" : "text-warn-ink")}>{pct(r.ads.acos)}</span>
         <span className="text-xs text-muted-foreground">target {pct(r.ads.targetAcos)}</span>
       </span>
     ),
   },
   {
-    id: "profit", header: "Profit 30 d", numeric: true, sortValue: (r) => r.profit30?.profit ?? null,
-    cell: (r) => !r.profit30 ? <span className="text-muted-foreground">—</span> : (
-      <span className="inline-flex flex-col items-end leading-tight" title={r.profit30.missingCostUnits ? `${r.profit30.missingCostUnits} unit(s) with no landed cost: their cost is left out` : undefined}>
-        <span className={cn("num", r.profit30.profit < 0 ? "text-danger" : r.profit30.profit > 0 ? "text-success" : "")}>{gbp(r.profit30.profit)}{r.profit30.missingCostUnits ? "*" : ""}</span>
-        <span className="text-xs text-muted-foreground">{r.profit30.units} sold</span>
+    id: "profit", header: `Profit · ${rangeLabel(range)}`, numeric: true, sortValue: (r) => r.profit?.profit ?? null,
+    cell: (r) => !r.profit ? <span className="text-muted-foreground">—</span> : (
+      <span className="inline-flex flex-col items-end leading-tight" title={`${rangeDates(range)}${r.profit.missingCostUnits ? `; ${r.profit.missingCostUnits} unit(s) with no landed cost: their cost is left out` : ""}`}>
+        <span className={cn("num", r.profit.profit < 0 ? "text-danger" : r.profit.profit > 0 ? "text-success" : "")}>{gbp(r.profit.profit)}{r.profit.missingCostUnits ? "*" : ""}</span>
+        <span className="text-xs text-muted-foreground">{r.profit.units} sold</span>
       </span>
     ),
   },
@@ -102,7 +106,9 @@ export default function AllProductsPage() {
   const [error, setError] = useState<string | null>(null);
   const [type, setType] = useState<TypeFilter>("all");
   const [attention, setAttention] = useState(false);
-  const load = useCallback(() => api<Data>("/api/my-products").then((d) => { setData(d); setError(null); }).catch((e: Error) => setError(e.message)), []);
+  const [range, setRange] = useState<DateRange>(defaultRange);
+  const load = useCallback(() => api<Data>(`/api/my-products?${rangeQuery(range)}`).then((d) => { setData(d); setError(null); }).catch((e: Error) => setError(e.message)), [range]);
+  const cols = useMemo(() => columns(data?.range ?? range), [data, range]);
   useEffect(() => { load(); }, [load]);
   const rows = useMemo(() => (data?.rows ?? []).filter((r) => (type === "all" || r.type === type) && (!attention || r.needsAttention || r.openAlerts > 0)), [data, type, attention]);
   const needing = data?.rows.filter((r) => r.needsAttention || r.openAlerts > 0).length ?? 0;
@@ -112,15 +118,16 @@ export default function AllProductsPage() {
       <PageHeader
         title="All products"
         crumbs={[{ label: "My products", href: "/products" }, { label: "All products" }]}
-        subtitle="Every Amazon product of yours: stock and cover, the Buy Box, ACoS, the last 30 days' profit, its goal, open alerts and auto-apply. Open one for everything about it."
+        subtitle="Every Amazon product of yours: stock and cover, the Buy Box, ACoS, profit over the range you pick, its goal, open alerts and auto-apply. Open one for everything about it."
         info={<>
           <p>Listed: anything with FBA stock, ads or sales in the last 30 days, every product with ad campaigns, and products with a launch plan. Offers are read every hour; the listing (title, bullets, image, status, issues) once a day.</p>
-          <p><b>ACoS</b> is over every imported or pulled day, green at or under the target, amber up to break-even, red past it. <b>Profit 30 d</b> is from Amazon&apos;s settlements, after fees, landed cost and ad spend (* some units have no landed cost). See <Link className="link" href="/help/pages/my-products">All products</Link>.</p>
+          <p><b>ACoS</b> is over every imported or pulled day, green at or under the target, amber up to break-even, red past it. <b>Profit</b> is over the date range picked (the last 30 days unless you change it), from Amazon&apos;s settlements, after fees, landed cost and ad spend (* some units have no landed cost): the same figure the product page shows for the same range. <b>Days of cover</b>: {COVER_STOCK} ÷ {COVER_RATE}. See <Link className="link" href="/help/pages/my-products">All products</Link>.</p>
         </>}
         actions={<Button variant="secondary" asChild><Link href="/ads/launch?tab=imports&import=1"><FileUpIcon /> Import ads data</Link></Button>}
       />
       {error ? <ErrorState title="Couldn't load your products" message={error} onRetry={load} /> : !data ? <TableSkeleton rows={8} columns={8} /> : (
         <>
+          <DateRangePicker value={range} onChange={setRange} label="Profit over" />
           <div className="flex flex-wrap items-center gap-2">
             <ToggleGroup type="single" variant="outline" size="sm" spacing={0} value={type} onValueChange={(v) => v && setType(v as TypeFilter)} aria-label="Product type">
               <ToggleGroupItem value="all" className="px-3 text-xs">All</ToggleGroupItem>
@@ -131,7 +138,7 @@ export default function AllProductsPage() {
             <span className="text-xs text-muted-foreground">Offers last checked {when(data.run.lastFinishedAt)}{data.run.lastError ? ` · ${data.run.lastError}` : ""}</span>
           </div>
           {data.rows.length ? (
-            <DataTable rows={rows} columns={COLS} getRowId={(r) => r.asin} caption="My products" storageKey="my-products" initialSort={{ id: "alerts", desc: true }}
+            <DataTable rows={rows} columns={cols} getRowId={(r) => r.asin} caption="My products" storageKey="my-products" initialSort={{ id: "alerts", desc: true }}
               empty={{ title: "Nothing matches", description: "Change the filters to see more products." }} />
           ) : (
             <EmptyState icon={<PackageIcon />} title="No products yet" action={<Button variant="secondary" asChild><Link href="/ads/launch?tab=imports&import=1"><FileUpIcon /> Import ads data</Link></Button>}>
