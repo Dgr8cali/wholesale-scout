@@ -323,6 +323,7 @@ export function runGoalRules(input: RulesInput, config: RulesConfig, goals: Reco
   const goalAsins = new Set(withGoal.map(([a]) => a));
   const base = runRules(next, config);
   const proposals = base.proposals.filter((p) => !p.asin || !goalAsins.has(p.asin));
+  const guarded = (base.guarded ?? []).filter((g) => !goalAsins.has(g.asin));
   const notes: Partial<Record<RuleId, string[]>> = {};
   const addNotes = (n: Partial<Record<RuleId, string[]>>) => { for (const [r, list] of Object.entries(n)) { const cur = (notes[r as RuleId] ??= []); for (const s of list ?? []) if (!cur.includes(s)) cur.push(s); } };
   addNotes(base.notes);
@@ -330,6 +331,7 @@ export function runGoalRules(input: RulesInput, config: RulesConfig, goals: Reco
   for (const g of groups.values()) {
     const r = runRules(next, g.config);
     proposals.push(...r.proposals.filter((p) => p.asin && g.asins.has(p.asin)));
+    guarded.push(...(r.guarded ?? []).filter((x) => g.asins.has(x.asin)));
     addNotes(r.notes);
   }
   // A goal's own proposals; a pause-all replaces the campaign's other changes (as the stock guard does).
@@ -342,7 +344,7 @@ export function runGoalRules(input: RulesInput, config: RulesConfig, goals: Reco
   const order = Object.fromEntries(GOAL_ORDER.map((r, i) => [r, i]));
   const conf = { high: 0, medium: 1, low: 2 } as const;
   proposals.sort((a, b) => (a.asin ?? "~").localeCompare(b.asin ?? "~") || (order[a.rule] ?? 99) - (order[b.rule] ?? 99) || conf[a.confidence] - conf[b.confidence] || b.clicks - a.clicks);
-  return { proposals, notes };
+  return { proposals, notes, guarded };
 }
 
 const GOAL_ORDER: RuleId[] = ["harvest", "negative", "bid_down", "bid_up", "pause", "placement", "budget", "revive", "ngram_negative", "ngram_winner", "stock_guard", "vis_strong", "vis_slipping"];

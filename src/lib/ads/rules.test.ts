@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { parseBulk, type ParsedBulk } from "./bulk";
-import { confidence, countByRule, DEFAULT_RULES, mergeRules, runRules, type RuleCampaign, type RulesInput, type RuleTerm } from "./rules";
+import { confidence, countByRule, DEFAULT_RULES, guardDismissals, mergeRules, runRules, type RuleCampaign, type RulesInput, type RuleTerm } from "./rules";
 
 /** The rules' input from a parsed bulk export (the server builds the same from the database). */
 function fromBulk(b: ParsedBulk, price: number, targetAcos = 0.3): RulesInput {
@@ -272,6 +272,53 @@ describe("rules on made-up data", () => {
     expect(thinSlip.notes.vis_slipping?.[0]).toMatch(/under 50 impressions for the search: not acted on/);
     // Thin earlier weeks don't count towards the average (here only 1 left: no average, nothing).
     expect(runRules(input({ keywords: [exact()], visibility: vis("pill box", [[10, 0, 10], [10, 0, 10], [10, 0, 10], [10, 0], [5, 0]]) })).proposals).toEqual([]);
+  });
+
+  it("guard (a): a search whose average impression share is under the minimum (1%) is left alone, editable", () => {
+    // Pill box, real-shaped: 0.13% falling to 0.07% is a 46% drop, but noise at that share.
+    const tiny = vis("pill box", [[0.14, 0], [0.13, 0], [0.12, 0], [0.13, 0], [0.07, 0]]);
+    const r = runRules(input({ keywords: [exact()], visibility: tiny }));
+    expect(r.proposals).toEqual([]);
+    expect(r.notes.vis_slipping).toEqual(['B000000001 "pill box": share too small to act on (4-week average impression share 0.13%, under 1%)']);
+    expect(r.guarded?.filter((g) => g.rule === "vis_slipping")).toEqual([{ rule: "vis_slipping", asin: "B000000001", query: "pill box", keywordIds: ["k1"], guards: ["share"], reason: "noise – share under 1% (rule guard added)" }]);
+    // Lowered to 0.1%: it fires.
+    expect(runRules(input({ keywords: [exact()], visibility: tiny }), mergeRules({ vis_slipping: { thresholds: { minAvgShare: 0.1 } } })).proposals).toMatchObject([{ rule: "vis_slipping", proposed: "£0.55" }]);
+    // Strong organic visibility has the same guard over its last 4 weeks (here raised to 20%).
+    const strong = runRules(input({ keywords: [exact()], visibility: vis("pill box", [[12, 11], [15, 14]]) }), mergeRules({ vis_strong: { thresholds: { minAvgShare: 20 } } }));
+    expect(strong.proposals).toEqual([]);
+    expect(strong.notes.vis_strong).toEqual(['B000000001 "pill box": share too small to act on (4-week average impression share 13.5%, under 20%)']);
+  });
+
+  it("guard (b): visibility slipping needs 4 full weeks of history before it can fire", () => {
+    const three = runRules(input({ keywords: [exact()], visibility: vis("pill box", [[10, 0], [10, 0], [10, 0], [5, 0]]) }));
+    expect(three.proposals).toEqual([]);
+    expect(three.notes.vis_slipping).toEqual([
+      "B000000001: needs 4 weeks of history (3 full weeks stored before the week of 13 Sept): it can't fire yet",
+      'B000000001 "pill box": needs 4 weeks of history (3 usable weeks before the week of 13 Sept)',
+    ]);
+    expect(three.guarded?.[0]).toMatchObject({ guards: ["history"], reason: "needs 4 weeks of history (rule guard added)" });
+    // With the 4th week it fires.
+    expect(runRules(input({ keywords: [exact()], visibility: vis("pill box", [[10, 0], [10, 0], [10, 0], [10, 0], [5, 0]]) })).proposals).toMatchObject([{ rule: "vis_slipping" }]);
+  });
+
+  it("guard (c): open slipping proposals the guards now hold back are dismissed with the reason", () => {
+    // B0H9ZKYYHZ "pill box" as stored: 2 weeks before, 0.14% and 0.12%, then 0.07%. Fails both guards.
+    const r = runRules(input({ keywords: [exact(), exact({ keywordId: "k2", matchType: "Broad" })], visibility: vis("pill box", [[0.14, 0], [0.12, 0], [0.07, 0]]) }));
+    expect(r.proposals).toEqual([]);
+    expect(r.guarded?.filter((g) => g.rule === "vis_slipping")).toEqual([{ rule: "vis_slipping", asin: "B000000001", query: "pill box", keywordIds: ["k1", "k2"], guards: ["share", "history"], reason: "noise – share under 1% (rule guard added)" }]);
+    const open = [
+      { id: "p1", rule: "vis_slipping", entity_key: "kw:k1", status: "open" },
+      { id: "p2", rule: "vis_slipping", entity_key: "kw:k2", status: "open" },
+      { id: "p3", rule: "vis_slipping", entity_key: "kw:k2", status: "approved" }, // you approved it: left alone
+      { id: "p4", rule: "bid_down", entity_key: "kw:k1", status: "open" }, // another rule
+      { id: "p5", rule: "vis_slipping", entity_key: "kw:k9", status: "open" }, // another search
+    ];
+    expect(guardDismissals(open, r.guarded!, new Set())).toEqual([
+      { id: "p1", reason: "noise – share under 1% (rule guard added)" },
+      { id: "p2", reason: "noise – share under 1% (rule guard added)" },
+    ]);
+    // Raised again by this run (it passes now): not dismissed.
+    expect(guardDismissals(open, r.guarded!, new Set(["vis_slipping|kw:k1"])).map((x) => x.id)).toEqual(["p2"]);
   });
 
   it("bid down outranks the visibility rules on the same keyword", () => {

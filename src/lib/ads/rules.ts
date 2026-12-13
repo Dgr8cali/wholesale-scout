@@ -150,24 +150,26 @@ export const RULES: RuleMeta[] = [
   {
     // @amazon-rule ba.sqp.fields
     id: "vis_strong", label: "Strong organic visibility — ease off",
-    summary: "An exact keyword whose search the product already wins in Brand Analytics (Search Query Performance: your share of the search's impressions and of its purchases both at or over the thresholds, week after week) gets a lower bid: the ad pays for visibility the listing already has. Amazon doesn't share organic rank; this reads your shares. Weekly; a week with too few impressions for the search doesn't count.",
+    summary: "An exact keyword whose search the product already wins in Brand Analytics (Search Query Performance: your share of the search's impressions and of its purchases both at or over the thresholds, week after week) gets a lower bid: the ad pays for visibility the listing already has. Amazon doesn't share organic rank; this reads your shares. A search whose 4-week average share is too small is left alone. Weekly; a week with too few impressions for the search doesn't count.",
     thresholds: [
       { key: "minImpressionShare", label: "Impression share at least", unit: "pct", default: 10 },
       { key: "minPurchaseShare", label: "And purchase share at least", unit: "pct", default: 10 },
       { key: "weeks", label: "Weeks running", unit: "count", default: 2 },
       { key: "minQueryImpressions", label: "A week counts from (search's impressions)", unit: "count", default: 50 },
+      { key: "minAvgShare", label: "Minimum average impression share (4 weeks)", unit: "pct", default: 1 },
       { key: "step", label: "Lower by", unit: "pct", default: 20 },
     ],
     lookback: null,
   },
   {
     id: "vis_slipping", label: "Visibility slipping",
-    summary: "On a pinned or top-10 search term (Brand Analytics, by searches), when your impression share falls well below its average of the weeks before, the keywords you bid on for that search get a higher bid, within the bid ceiling and the move limit. Held while the campaign is running out of budget. Weekly; a week with too few impressions for the search doesn't count.",
+    summary: "On a pinned or top-10 search term (Brand Analytics, by searches), when your impression share falls well below its average of the weeks before, the keywords you bid on for that search get a higher bid, within the bid ceiling and the move limit. Needs 4 full weeks of history before it can fire, and leaves alone a search whose average share is too small to tell a real drop from noise. Held while the campaign is running out of budget. Weekly; a week with too few impressions for the search doesn't count.",
     thresholds: [
       { key: "drop", label: "Impression share down at least", unit: "pct", default: 30 },
       { key: "avgWeeks", label: "Against the average of the weeks before", unit: "count", default: 4 },
       { key: "topTerms", label: "Top terms by searches (plus pinned)", unit: "count", default: 10 },
       { key: "minQueryImpressions", label: "A week counts from (search's impressions)", unit: "count", default: 50 },
+      { key: "minAvgShare", label: "Minimum average impression share", unit: "pct", default: 1 },
       { key: "step", label: "Raise by", unit: "pct", default: 10 },
     ],
     lookback: null,
@@ -315,7 +317,12 @@ export interface Proposal {
   group: string | null;
   clicks: number; orders: number;
 }
-export interface RulesResult { proposals: Proposal[]; notes: Partial<Record<RuleId, string[]>> }
+/**
+ * A visibility rule's guard held a search back: its keywords' open proposals from before the guard
+ * are dismissed with the reason (adsRules refreshProposals), not left open or silently dropped.
+ */
+export interface GuardedVisibility { rule: RuleId; asin: string; query: string; keywordIds: string[]; guards: ("share" | "history")[]; reason: string }
+export interface RulesResult { proposals: Proposal[]; notes: Partial<Record<RuleId, string[]>>; guarded?: GuardedVisibility[] }
 
 /* ===================== helpers ===================== */
 
@@ -343,6 +350,9 @@ const notArchived = (state: string | null | undefined) => !/archived/i.test(stat
 /** Does a negative phrase (its words, in order) occur in the term? */
 const containsPhrase = (term: string, phrase: string) => ` ${term.toLowerCase()} `.includes(` ${phrase.toLowerCase().trim()} `);
 
+/** The visibility rules' average-share window, in weeks. */
+const AVG_WEEKS = 4;
+
 const RULE_ORDER = Object.fromEntries(RULE_IDS.map((r, i) => [r, i])) as Record<RuleId, number>;
 const CONF_ORDER: Record<Confidence, number> = { high: 0, medium: 1, low: 2 };
 
@@ -351,6 +361,7 @@ const CONF_ORDER: Record<Confidence, number> = { high: 0, medium: 1, low: 2 };
 export function runRules(input: RulesInput, config: RulesConfig = DEFAULT_RULES): RulesResult {
   const out: Proposal[] = [];
   const notes: Partial<Record<RuleId, string[]>> = {};
+  const visGuarded: GuardedVisibility[] = [];
   const note = (r: RuleId, s: string) => { const list = (notes[r] ??= []); if (!list.includes(s)) list.push(s); };
   const on = (r: RuleId) => config[r]?.enabled !== false;
   const th = (r: RuleId) => config[r]?.thresholds ?? DEFAULT_RULES[r].thresholds;
@@ -912,6 +923,17 @@ export function runRules(input: RulesInput, config: RulesConfig = DEFAULT_RULES)
         return c?.asin === asin && live(k.state) && k.bid != null && normTerm(k.text) === q && (!exactOnly || isExact(k.matchType));
       });
       const lim = input.products[asin]?.limits ?? DEFAULT_LIMITS;
+      /** The search's average impression share over these weeks' rows (thin weeks left out); null with none. */
+      const avgShare = (rs: (VisWeekRow | null)[], min: number) => {
+        const ok = rs.filter((r): r is VisWeekRow => enough(r, min) && r!.impressionsShare != null);
+        return ok.length ? { avg: ok.reduce((a, r) => a + r.impressionsShare!, 0) / ok.length, rows: ok } : null;
+      };
+      const guard = (rule: RuleId, q: string, exactOnly: boolean, guards: GuardedVisibility["guards"], detail: string, minShare: number) => {
+        note(rule, `${asin} "${q}": ${detail}`);
+        const ids = kwsFor(q, exactOnly).map((k) => k.keywordId);
+        const reason = guards.includes("share") ? `noise – share under ${minShare}% (rule guard added)` : "needs 4 weeks of history (rule guard added)";
+        if (ids.length) visGuarded.push({ rule, asin, query: q, keywordIds: ids, guards, reason });
+      };
       const push = (rule: RuleId, k: RuleKeyword, want: number, reason: string, effect: string, evidence: VisEvidence[]) => {
         const c = campaign.get(k.campaign)!;
         if (unexportable(rule, c)) return;
@@ -938,6 +960,8 @@ export function runRules(input: RulesInput, config: RulesConfig = DEFAULT_RULES)
           const hist = weeks.map((w) => rowOf(w, q));
           if (hist.some((r) => !r)) continue;
           if (hist.some((r) => !enough(r, t.minQueryImpressions))) { note("vis_strong", `${asin} "${q}": a week under ${t.minQueryImpressions} impressions for the search doesn't count`); continue; }
+          const four = avgShare(Array.from({ length: AVG_WEEKS }, (_, i) => rowOf(addWeeks(latest, -i), q)), t.minQueryImpressions);
+          if (!four || four.avg < t.minAvgShare) { guard("vis_strong", q, true, ["share"], `share too small to act on (${AVG_WEEKS}-week average impression share ${shareTxt(four?.avg ?? 0)}, under ${t.minAvgShare}%)`, t.minAvgShare); continue; }
           if (!hist.every((r) => (r!.impressionsShare ?? 0) >= t.minImpressionShare && (r!.purchasesShare ?? 0) >= t.minPurchaseShare)) continue;
           const evidence = hist.map((r) => ev(r!));
           for (const k of kwsFor(q, true)) {
@@ -952,15 +976,29 @@ export function runRules(input: RulesInput, config: RulesConfig = DEFAULT_RULES)
         const t = th("vis_slipping");
         const cur = [...(byWeek.get(latest)?.values() ?? [])];
         const terms = trackedTerms(cur.map((r) => ({ ...r, clicksShare: null, purchasesAsin: null })), vis?.pins ?? [], Math.max(1, Math.round(t.topTerms)));
+        const need = Math.max(1, Math.round(t.avgWeeks));
+        const prior = Array.from({ length: need }, (_, i) => addWeeks(latest, -(i + 1)));
+        const stored = prior.filter((w) => byWeek.has(w)).length;
+        if (stored < need) note("vis_slipping", `${asin}: needs ${need} weeks of history (${plural(stored, "full week")} stored before the week of ${dayTxt(latest)}): it can't fire yet`);
         for (const q of terms) {
           const now = rowOf(latest, q);
           if (!now || now.impressionsShare == null) continue;
           if (!enough(now, t.minQueryImpressions)) { note("vis_slipping", `${asin} "${q}": the week of ${dayTxt(latest)} had under ${t.minQueryImpressions} impressions for the search: not acted on`); continue; }
-          const before = Array.from({ length: Math.max(1, Math.round(t.avgWeeks)) }, (_, i) => rowOf(addWeeks(latest, -(i + 1)), q))
-            .filter((r): r is VisWeekRow => enough(r, t.minQueryImpressions) && r!.impressionsShare != null).reverse();
-          if (before.length < 2) continue;
-          const avg = before.reduce((a, r) => a + r.impressionsShare!, 0) / before.length;
-          if (!(avg > 0) || now.impressionsShare > avg * (1 - t.drop / 100)) continue;
+          const a = avgShare(prior.map((w) => rowOf(w, q)), t.minQueryImpressions);
+          const before = (a?.rows ?? []).slice().reverse();
+          const avg = a?.avg ?? 0;
+          const fails: GuardedVisibility["guards"] = [];
+          if (avg < t.minAvgShare) fails.push("share");
+          if (stored < need || before.length < need) fails.push("history");
+          if (fails.length) {
+            const detail = [
+              fails.includes("share") ? `share too small to act on (${need}-week average impression share ${shareTxt(avg)}, under ${t.minAvgShare}%)` : null,
+              fails.includes("history") ? `needs ${need} weeks of history (${plural(before.length, "usable week")} before the week of ${dayTxt(latest)})` : null,
+            ].filter(Boolean).join("; ");
+            guard("vis_slipping", q, false, fails, detail, t.minAvgShare);
+            continue;
+          }
+          if (now.impressionsShare > avg * (1 - t.drop / 100)) continue;
           const down = Math.round((1 - now.impressionsShare / avg) * 100);
           const kws = kwsFor(q, false);
           if (!kws.length) { note("vis_slipping", `${asin} "${q}": impression share down ${down}% but no live keyword bids on it`); continue; }
@@ -1040,7 +1078,18 @@ export function runRules(input: RulesInput, config: RulesConfig = DEFAULT_RULES)
   for (const x of out) if (x.rule === "vis_strong" && x.asin && input.products[x.asin]?.tacos && !/TACoS mode/.test(x.reason)) x.reason += " TACoS mode.";
 
   out.sort((a, b) => (a.asin ?? "~").localeCompare(b.asin ?? "~") || RULE_ORDER[a.rule] - RULE_ORDER[b.rule] || CONF_ORDER[a.confidence] - CONF_ORDER[b.confidence] || b.clicks - a.clicks);
-  return { proposals: out, notes };
+  return { proposals: out, notes, guarded: visGuarded };
+}
+
+/**
+ * Open visibility proposals a guard now holds back (their rule and keyword, `kw:<id>`, in `guarded`)
+ * and that this run didn't raise again: dismissed with the guard's reason rather than left open.
+ */
+export function guardDismissals(open: { id: string; rule: string; entity_key: string; status: string }[], guarded: GuardedVisibility[], raised: Set<string>): { id: string; reason: string }[] {
+  const byKey = new Map<string, string>();
+  for (const g of guarded) for (const k of g.keywordIds) if (!byKey.has(`${g.rule}|kw:${k}`)) byKey.set(`${g.rule}|kw:${k}`, g.reason);
+  return open.filter((e) => e.status === "open" && !raised.has(`${e.rule}|${e.entity_key}`) && byKey.has(`${e.rule}|${e.entity_key}`))
+    .map((e) => ({ id: e.id, reason: byKey.get(`${e.rule}|${e.entity_key}`)! }));
 }
 
 /** Proposals per rule and product (the Rules page's dry run). */

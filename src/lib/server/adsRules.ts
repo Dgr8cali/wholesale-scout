@@ -3,7 +3,7 @@ import "server-only";
 import { describeChange, writeBulkFile, type BulkChange } from "../ads/bulk";
 import { ngramTable } from "../ads/ngrams";
 import { restoresFor } from "../ads/snapshot";
-import { countByRule, DEFAULT_RULES, mergeRules, RULE_IDS, runRules, type Proposal, type RuleConfig, type RuleId, type RulesConfig, type RulesInput, type RuleTerm } from "../ads/rules";
+import { countByRule, DEFAULT_RULES, guardDismissals, mergeRules, RULE_IDS, runRules, type GuardedVisibility, type Proposal, type RuleConfig, type RuleId, type RulesConfig, type RulesInput, type RuleTerm } from "../ads/rules";
 import { adsDashboard, adsSettings, loadAll } from "./ads";
 import { describeGoal, GOAL_LABEL, runGoalRules, ruleActions, type Goal } from "../ads/goals";
 import { assertGoalAllowed, resolveGoals } from "./adsGoals";
@@ -266,10 +266,30 @@ export async function refreshProposals(): Promise<{ notes: Partial<Record<RuleId
     if (!held) inserts.push({ rule: p.rule, entity_key: p.key, status: "open", ...fields(p) });
   }
   for (const c of chunks(inserts, 200)) if (c.length) must(await d.from("ads_proposals").insert(c), "add proposals");
+  // An open visibility proposal a rule guard now holds back is dismissed with the guard's reason (kept for the history).
+  const dismissed = await dismissGuarded(existing, result.guarded ?? [], seen);
   // An open proposal the rules didn't raise (Claude's add_keyword_proposal, key "bank:…") stays until you decide it.
-  const gone = existing.filter((e) => e.status === "open" && !e.entity_key.startsWith("bank:") && !seen.has(`${e.rule}|${e.entity_key}`)).map((e) => e.id);
+  const gone = existing.filter((e) => e.status === "open" && !e.entity_key.startsWith("bank:") && !seen.has(`${e.rule}|${e.entity_key}`) && !dismissed.has(e.id)).map((e) => e.id);
   for (const c of chunks(gone)) must(await d.from("ads_proposals").delete().in("id", c), "drop stale proposals");
   return { notes: result.notes };
+}
+
+/** Dismisses the open proposals guardDismissals picks, each with its reason; returns their ids. */
+async function dismissGuarded(existing: { id: string; rule: string; entity_key: string; status: string }[], guarded: GuardedVisibility[], raised: Set<string>): Promise<Set<string>> {
+  const picks = guardDismissals(existing, guarded, raised);
+  const now = new Date().toISOString();
+  for (const p of picks) must(await db().from("ads_proposals").update({ status: "dismissed", dismiss_reason: p.reason, decided_at: now, updated_at: now }).eq("id", p.id).eq("status", "open"), "dismiss proposal");
+  return new Set(picks.map((p) => p.id));
+}
+
+/** Runs the rules and dismisses only the open proposals a guard now holds back (nothing else changes). */
+export async function dismissGuardedNow(): Promise<{ id: string; reason: string }[]> {
+  const result = await runTagged(await rulesInput(), await rulesConfig());
+  const raised = new Set(result.proposals.map((p) => `${p.rule}|${p.key}`));
+  const existing = await selectAll<{ id: string; rule: string; entity_key: string; status: string }>("ads_proposals", "id, rule, entity_key, status", ["id"], (q) => q.eq("status", "open"));
+  const picks = guardDismissals(existing, result.guarded ?? [], raised);
+  await dismissGuarded(existing, result.guarded ?? [], raised);
+  return picks;
 }
 
 export async function listProposals() {
