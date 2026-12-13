@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { preferApi, summariseSources } from "../ads/source";
-import { backoffS, nextDailyAt, parseAdvertised, parseCampaigns, parseSearchTerms, parseTargeting, REPORTS, reportBody, ukDate, ukMinutes, windowFor } from "./reports";
+import { backoffS, nextDailyAt, parseAdvertised, parseCampaigns, parseSearchTerms, parseTargeting, REPORTS, reportBody, TOP_OF_SEARCH, ukDate, ukMinutes, windowFor } from "./reports";
 
 describe("report requests", () => {
   it("asks for Sponsored Products, read-only report files, gzip JSON, with the right grouping and time unit", () => {
@@ -59,8 +59,20 @@ describe("parsing: the shapes the file imports store", () => {
       { date: "2026-11-20", campaignId: 9, campaignName: "AD_READY: B0AAA", campaignStatus: "ENABLED", campaignBudgetAmount: 10, campaignBudgetCurrencyCode: "GBP", impressions: 100, clicks: 5, cost: 4.2, purchases7d: 2, sales7d: 25.98, unitsSoldClicks7d: 3 },
       { campaignId: 1 }, { date: "2026-11-20" },
     ]);
-    expect(rows).toEqual([{ date: "2026-11-20", campaignId: "9", campaignName: "AD_READY: B0AAA", state: "enabled", budget: 10, currency: "GBP", impressions: 100, clicks: 5, cost: 4.2, orders: 2, sales: 25.98, units: 3 }]);
+    expect(rows).toEqual([{ date: "2026-11-20", campaignId: "9", campaignName: "AD_READY: B0AAA", state: "enabled", budget: 10, currency: "GBP", impressions: 100, clicks: 5, cost: 4.2, orders: 2, sales: 25.98, units: 3, topOfSearchShare: null }]);
     expect(parseCampaigns({})).toEqual([]);
+  });
+  it("campaigns: the top-of-search impression share as Amazon sent it (Step 7.9)", () => {
+    expect(parseCampaigns([{ date: "2026-11-20", campaignId: 9, campaignName: "C", topOfSearchImpressionShare: 0.42 }])[0].topOfSearchShare).toBe(0.42);
+  });
+  it("campaigns ask for topOfSearchImpressionShare; the first fallback drops only it, the core one everything optional", () => {
+    expect(reportBody("campaigns", "a", "b").configuration.columns).toContain(TOP_OF_SEARCH);
+    const noTos = reportBody("campaigns", "a", "b", "no_tos").configuration.columns;
+    expect(noTos).not.toContain(TOP_OF_SEARCH);
+    expect(noTos).toContain("campaignBudgetAmount");
+    expect(reportBody("campaigns", "a", "b", true).configuration.columns).not.toContain(TOP_OF_SEARCH);
+    // Not per search term: Amazon has no such column there.
+    expect(REPORTS.search_terms.columns).not.toContain(TOP_OF_SEARCH);
   });
   it("search terms: lower-cased term, Title-case match type, the keyword that matched", () => {
     const [r] = parseSearchTerms([{ date: "2026-11-20", campaignId: 9, adGroupId: 4, adGroupName: "G", keywordId: 77, keyword: "bin bags", matchType: "BROAD", searchTerm: "Black Bin Bags", impressions: 10, clicks: 1, cost: 0.5, purchases7d: 0, sales7d: 0 }]);

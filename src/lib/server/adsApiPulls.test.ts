@@ -120,10 +120,22 @@ describe("asking Amazon for the reports", () => {
 
   it("when Amazon rejects a column name, asks again with the core columns", async () => {
     const a = amazon({ create: (c, n) => n === 0 ? json({ message: "Invalid column: campaignBudgetAmount" }, 400) : (undefined as never) });
-    await requestPull("manual", { f: a.f, now: EARLY, kinds: ["campaigns"] });
+    await requestPull("manual", { f: a.f, now: EARLY, kinds: ["targeting"] });
     expect(a.creates()).toHaveLength(2);
-    expect(a.creates()[0].body!.configuration.columns).toContain("campaignBudgetAmount");
-    expect(a.creates()[1].body!.configuration.columns).not.toContain("campaignBudgetAmount");
+    expect(a.creates()[0].body!.configuration.columns).toContain("adKeywordStatus");
+    expect(a.creates()[1].body!.configuration.columns).not.toContain("adKeywordStatus");
+    expect(reports()[0].status).toBe("pending");
+  });
+
+  it("campaigns: a refused column first drops only topOfSearchImpressionShare, then everything optional (Step 7.9)", async () => {
+    const a = amazon({ create: (c, n) => n < 2 ? json({ message: "Invalid column" }, 400) : (undefined as never) });
+    await requestPull("manual", { f: a.f, now: EARLY, kinds: ["campaigns"] });
+    const cols = a.creates().map((c) => c.body!.configuration.columns as string[]);
+    expect(cols).toHaveLength(3);
+    expect(cols[0]).toContain("topOfSearchImpressionShare");
+    expect(cols[1]).not.toContain("topOfSearchImpressionShare");
+    expect(cols[1]).toContain("campaignBudgetAmount");
+    expect(cols[2]).not.toContain("campaignBudgetAmount");
     expect(reports()[0].status).toBe("pending");
   });
 

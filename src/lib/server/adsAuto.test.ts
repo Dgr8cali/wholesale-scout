@@ -152,6 +152,16 @@ describe("the switches (everything off by default)", () => {
     expect(log().map((r) => r.proposal_id)).toEqual(["p-bid"]);
   });
 
+  it("Market share's bid proposals (Under-exposed winner) are never applied automatically, even with Bid up on Auto (Step 7.9)", async () => {
+    db.tables.ads_rules = [{ rule: "harvest", enabled: true, mode: "auto", thresholds: {} }, { rule: "bid_up", enabled: true, mode: "auto", thresholds: {} }];
+    db.tables.ads_proposals.push(proposal("p-ms", [{ kind: "keyword_bid", campaignId: "C1", adGroupId: "AG1", keywordId: "K9", bid: 0.6 }], { rule: "bid_up", grp: "Market share" }));
+    const a = amazon();
+    const run = (await runAuto(new Date(), { f: a.f, sleep: noSleep }))!;
+    expect(proposalOf(run, "p-ms")).toBeUndefined();
+    expect(prop("p-ms").status).toBe("open");
+    expect(log().map((r) => r.proposal_id)).toEqual(["p-bid"]);
+  });
+
   it("no rule set to Auto: skipped, nothing sent", async () => {
     for (const r of db.tables.ads_rules) r.mode = "propose";
     const a = amazon();

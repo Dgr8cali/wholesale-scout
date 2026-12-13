@@ -21,6 +21,8 @@ type AdProduct = "SPONSORED_PRODUCTS" | "SPONSORED_BRANDS" | "SPONSORED_DISPLAY"
 interface Def { label: string; reportTypeId: string; adProduct: AdProduct; groupBy: string[]; timeUnit: "DAILY" | "SUMMARY"; columns: string[]; core: string[] }
 
 const PERF = ["impressions", "clicks", "cost", "purchases7d", "sales7d"];
+/** The campaign's top-of-search impression share (spCampaigns only; not per search term). */
+export const TOP_OF_SEARCH = "topOfSearchImpressionShare";
 /** SB and SD name their metrics without the window (SB attributes over 14 days, SD over its own window). */
 const PERF_SBSD = ["impressions", "clicks", "cost", "purchases", "sales"];
 /**
@@ -31,7 +33,8 @@ const PERF_SBSD = ["impressions", "clicks", "cost", "purchases", "sales"];
 export const REPORTS: Record<ReportKind, Def> = {
   campaigns: {
     label: "Campaigns (daily)", reportTypeId: "spCampaigns", adProduct: "SPONSORED_PRODUCTS", groupBy: ["campaign"], timeUnit: "DAILY",
-    columns: ["date", "campaignId", "campaignName", "campaignStatus", "campaignBudgetAmount", "campaignBudgetCurrencyCode", ...PERF, "unitsSoldClicks7d"],
+    // topOfSearchImpressionShare: spCampaigns grouped by campaign (Step 7.9). @amazon-rule ads.sp-campaigns.top-of-search
+    columns: ["date", "campaignId", "campaignName", "campaignStatus", "campaignBudgetAmount", "campaignBudgetCurrencyCode", ...PERF, "unitsSoldClicks7d", TOP_OF_SEARCH],
     core: ["date", "campaignId", "campaignName", ...PERF],
   },
   search_terms: {
@@ -92,11 +95,16 @@ const THIRTY = new Set<ReportKind>(["targeting", "sb_targeting", "sd_targeting",
 /** The ad type a report is about. */
 export const reportAdType = (kind: ReportKind): "SP" | "SB" | "SD" => (kind.startsWith("sb_") ? "SB" : kind.startsWith("sd_") ? "SD" : "SP");
 
-export function reportBody(kind: ReportKind, from: string, to: string, core = false): ReportRequest {
+/**
+ * The report request. `core`: true, the core columns only; "no_tos", every column but the top-of-search
+ * share (the first fallback when Amazon refuses a column, so a refused share doesn't cost the status and budget).
+ */
+export function reportBody(kind: ReportKind, from: string, to: string, core: boolean | "no_tos" = false): ReportRequest {
   const d = REPORTS[kind];
+  const columns = core === true ? d.core : core === "no_tos" ? d.columns.filter((c) => c !== TOP_OF_SEARCH) : d.columns;
   return {
     name: `Wholesale Scout ${d.reportTypeId} ${from} to ${to}`, startDate: from, endDate: to,
-    configuration: { adProduct: d.adProduct, groupBy: d.groupBy, columns: core ? d.core : d.columns, reportTypeId: d.reportTypeId, timeUnit: d.timeUnit, format: "GZIP_JSON" },
+    configuration: { adProduct: d.adProduct, groupBy: d.groupBy, columns, reportTypeId: d.reportTypeId, timeUnit: d.timeUnit, format: "GZIP_JSON" },
   };
 }
 
@@ -167,11 +175,16 @@ export const matchTypeName = (v: unknown): string | null => { const s = str(v); 
 /** "ENABLED" → "enabled". */
 export const stateName = (v: unknown): string | null => str(v)?.toLowerCase() ?? null;
 
-export interface CampaignDayRow extends Perf { date: string; campaignId: string; campaignName: string; state: string | null; budget: number | null; currency: string | null }
+export interface CampaignDayRow extends Perf {
+  date: string; campaignId: string; campaignName: string; state: string | null; budget: number | null; currency: string | null;
+  /** topOfSearchImpressionShare as Amazon sent it (SP only; null when not asked for or not given). */
+  topOfSearchShare: number | null;
+}
 export function parseCampaigns(json: unknown): CampaignDayRow[] {
   return rows(json).filter((r) => str(r.date) && str(r.campaignId)).map((r) => ({
     date: String(r.date), campaignId: String(r.campaignId), campaignName: str(r.campaignName) ?? String(r.campaignId),
     state: stateName(r.campaignStatus), budget: numOrNull(r.campaignBudgetAmount), currency: str(r.campaignBudgetCurrencyCode), ...perf(r),
+    topOfSearchShare: numOrNull(r[TOP_OF_SEARCH]),
   }));
 }
 

@@ -87,10 +87,10 @@ export const AMAZON_RULES: AmazonRule[] = [
     sourceUrl: "https://developer-docs.amazon/sp-api/docs/sp-api-deprecations", checked: "2026-12-13", how: "docs", usedIn: "Profit (financial events), Reimbursements (refunds and sales)", confirmed: "confirmed",
   },
   {
-    id: "api.ads-reporting-v3", area: "Ads API", rule: "Ads reporting v3 (/reporting/reports)", value: "Stops 30 Jun 2027; replaced by Ads API v1 reporting (/adsApi/v1/…), generally available 30 Sep 2026",
-    source: "Removal date given by you. The Ads API release notes RSS (all 100 items, 7 May to 10 Dec 2026, read 13 Dec 2026) has no v3 reporting deprecation entry; it does have \"Reporting API v1\" generally available (30 Sep 2026) and legacy account management APIs returning 404 from July 2027 (20 Jul 2026). Press reports (ppc.land, bebolddigital.com) cover only the console's legacy report pages: read-only 18 Jan 2027, deleted 31 Jan 2027, not the API.",
-    sourceUrl: "https://d3a0d0y2hgofx6.cloudfront.net/rss/en-us/ad-api-rss.xml", checked: "2026-12-13", how: "you", usedIn: "Ads reports (campaigns, search terms, placements, targets)", confirmed: "not confirmed (no deprecation entry in the release notes RSS)",
-    note: "Find Amazon's own notice for the v3 end date; the daily Amazon changes job watches the RSS.",
+    id: "api.ads-reporting-v3", area: "Ads API", rule: "Ads reporting v3 (/reporting/reports)", value: "Deprecated (September 2026); stops delivering data 30 Jun 2027, all regions and marketplaces; replaced by Ads API v1 reporting (/adsApi/v1/…)",
+    source: "Amazon Ads API Deprecations page, \"September 2026 - Deprecation of Amazon Marketing Stream Version 1, v3 reporting, and Sponsored Ads v2 reporting\": \"All v3 reporting endpoints and associated report types are also deprecated … These deprecations apply to all regions (EU, NA, FE) and all marketplaces globally\"; \"Hard shutoff date: … v3 reporting … will stop delivering data on June 30, 2027.\" Read as markdown from Amazon's docs CDN on 13 Dec 2026.",
+    sourceUrl: "https://d3a0d0y2hgofx6.cloudfront.net/en-us/release-notes/deprecations.md", checked: "2026-12-13", how: "docs", usedIn: "Ads reports (campaigns, search terms, placements, targets); the impression share report already comes from v1 (Step 7.9)", confirmed: "confirmed",
+    note: "Portal page: https://advertising.amazon.com/API/docs/en-us/release-notes/deprecations",
   },
   {
     id: "ads.sb-campaign-id", area: "Ads API", rule: "Sponsored Brands v1 campaign.id in reporting and Marketing Stream", value: "From 6 Dec 2026: the 18-digit campaign-management ID instead of the 13-digit one; a campaign.id filter accepts both",
@@ -131,6 +131,28 @@ export const AMAZON_RULES: AmazonRule[] = [
     source: "Amazon Ads API docs, Search term reports (spSearchTerm base metrics list) and the v3 columns page (topOfSearchImpressionShare: \"Report types: spCampaigns, sbCampaigns, sbTargeting\"), read as markdown from Amazon's docs CDN on 13 Dec 2026.",
     sourceUrl: "https://d3a0d0y2hgofx6.cloudfront.net/en-us/guides/reporting/v3/columns.md", checked: "2026-12-13", how: "docs", usedIn: "Search visibility: the Ads column says Amazon gives no top-of-search share per search term", confirmed: "confirmed",
     note: "Portal pages: https://advertising.amazon.com/API/docs/en-us/guides/reporting/v3/report-types/search-term and …/guides/reporting/v3/columns",
+  },
+  {
+    id: "ads.v1.impression-share", area: "Ads API", rule: "Sponsored Products search term impression share and rank (Ads API v1 reporting)", value: "metric.impressionShare (PERCENTAGE; the v3/console \"Search Term Impression Share\") and metric.impressionShareRank (LONG; \"Search Term Impression Rank\"), Sponsored Products, Sponsored Brands and Full-Funnel. Required fields adProduct.value, advertiserAccount.id, searchTerm.value; not compatible with campaign, ad group, advertised product, placement or hour, so the share is the whole account's per search term. Not in v3: v3 has no impression share report type. Refresh frequency not stated; WS asks for whole Sunday–Saturday weeks. UK: v1 reporting covers all regions and marketplaces",
+    source: "Amazon Ads API docs, Reporting API v1 metrics library, Impression share → Search (read as markdown from Amazon's docs CDN on 13 Dec 2026); the v3 report types list has no impression share report; the Deprecations page (SB v2 searchTermImpressionShare/Rank switched off 10 Nov 2026, replaced by metric.impressionShare / metric.impressionShareRank).",
+    sourceUrl: "https://d3a0d0y2hgofx6.cloudfront.net/en-us/guides/reporting/ads-v1/metrics/impression-share/search.md", checked: "2026-12-13", how: "docs", usedIn: "Market share (product → Keywords): the paid share and rank per search term, pulled weekly", confirmed: "partly confirmed (fields and compatibility are documented; whether 25% comes as 0.25 or 25, and how often Amazon refreshes it, are not: WS reads the scale from the file)",
+    note: "Portal page: https://advertising.amazon.com/API/docs/en-us/guides/reporting/ads-v1/metrics/impression-share/search",
+  },
+  {
+    id: "ads.v1.reporting-limits", area: "Ads API", rule: "Ads API v1 reporting: endpoints, limits and retention", value: "POST /adsApi/v1/create/reports, /retrieve/reports (PENDING, PROCESSING, COMPLETED with pre-signed completedReportParts, FAILED); concurrency as low as 1 report generating and rate as low as 1 request/s, per client ID (429 over it); week.value data kept 24 months, up to 15 months a report; date.value 24 months, up to 120 days",
+    source: "Ads API v1 reports OpenAPI (AmazonAdsAPIALLReportsContract_prod_3p.json), the v1 Limits page (\"The concurrency limit restricts the number of simultaneously running report generation requests to as low as 1, while the rate limit can be as low as 1 request per second (both limits are applied per client ID…)\") and Dates and historical data retention; read 13 Dec 2026.",
+    sourceUrl: "https://d1y2lf8k3vrkfu.cloudfront.net/openapi/en-us/dest/AmazonAdsAPIALLReportsContract_prod_3p.json", checked: "2026-12-13", how: "docs", usedIn: "Market share: one impression share report at a time, a week each, checked once a minute; a 13-week backfill", confirmed: "confirmed",
+    note: "Limits: https://d3a0d0y2hgofx6.cloudfront.net/en-us/guides/reporting/ads-v1/limits.md · Dates: https://d3a0d0y2hgofx6.cloudfront.net/en-us/guides/reporting/ads-v1/dates.md. The spec names the client id header Amazon-Ads-ClientId, the limits page Amazon-Advertising-API-ClientId: WS sends both.",
+  },
+  {
+    id: "ads.v1.advertiser-accounts", area: "Ads API", rule: "Advertiser account id for v1 reports", value: "POST /adsApi/v1/query/advertiserAccounts returns advertiserAccountId with alternateIds (countryCode, entityId, profileId for Sponsored Ads); paginated with nextToken (pages may be empty); /adsAccounts/list is deprecated in its favour",
+    source: "Amazon Ads API docs, Query advertiser accounts (read as markdown from Amazon's docs CDN on 13 Dec 2026).",
+    sourceUrl: "https://d3a0d0y2hgofx6.cloudfront.net/en-us/guides/account-management/query-advertiser-accounts.md", checked: "2026-12-13", how: "docs", usedIn: "Market share: finds the account holding the UK profile, the account v1 reports are asked for", confirmed: "confirmed",
+  },
+  {
+    id: "ads.sp-campaigns.top-of-search", area: "Ads API", rule: "topOfSearchImpressionShare in the v3 spCampaigns report", value: "Decimal; report types spCampaigns, sbCampaigns, sbTargeting only (a campaign figure, none per search term). In v1: metric.topOfSearchImpressionShare, compatible with campaign and search term",
+    source: "Amazon Ads API docs, v3 columns page (topOfSearchImpressionShare: \"Report types: spCampaigns, sbCampaigns, sbTargeting\") and the v3 Campaign reports page (SP, group by campaign); read 13 Dec 2026.",
+    sourceUrl: "https://d3a0d0y2hgofx6.cloudfront.net/en-us/guides/reporting/v3/columns.md", checked: "2026-12-13", how: "docs", usedIn: "Daily campaign pull stores it (ads_campaign_daily.top_of_search_share); Market share's top-of-search column and Losing the top slot", confirmed: "partly confirmed (documented as a decimal; whether 25% comes as 0.25 or 25 isn't stated: WS reads the scale from the values)",
   },
   {
     id: "policy.no-search-pages", area: "Policy", rule: "WS never fetches amazon.co.uk search pages (no scraping)", value: "No code (app, scripts, extension) loads an Amazon search results page (/s?k=…, /s/…, field-keywords); search visibility comes from Brand Analytics instead. The extension's rank checks, which opened search pages in a tab, were removed on 13 Dec 2026",

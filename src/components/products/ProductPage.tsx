@@ -37,6 +37,7 @@ import type { TodayView } from "@/lib/server/nextSteps";
 import { api } from "@/lib/ui/client";
 import { useTab } from "@/lib/ui/useTab";
 import { CompetitorsPanel } from "./CompetitorsPanel";
+import { MarketSharePanel } from "./MarketSharePanel";
 import { VisibilityPanel } from "./VisibilityPanel";
 
 export const PRODUCT_TABS = ["overview", "ads", "keywords", "listing", "competitors", "reviews", "stock", "profit", "history"] as const;
@@ -129,6 +130,7 @@ export function ProductPage({ asin }: { asin: string }) {
 
         <TabsContent value="keywords" className="space-y-5">
           <VisibilityPanel asin={asin} />
+          <MarketSharePanel asin={asin} />
           <ListingKeywordsPanel asin={asin} />
           <section className="space-y-3">
             <SectionTitle title="Keyword bank">Every term worth knowing for this product, with what to do about it: Add as exact and Add as negative queue approved proposals.</SectionTitle>

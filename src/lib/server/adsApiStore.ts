@@ -61,7 +61,8 @@ export async function storeApiReport(kind: ReportKind, json: unknown, win: { fro
     const rows = parseCampaigns(json);
     const importId = await startImport(rows.length);
     const ids = await campaignIds(rows, (r: (typeof rows)[number]) => ({ state: r.state, budget: r.budget, currency: r.currency }));
-    const out = rows.map((r) => ({ campaign: ids.get(r.campaignId)!, date: r.date, ...metrics(r), source: "api", import_id: importId }));
+    // The top-of-search share as Amazon sent it (SP campaigns; Step 7.9's market share reads it).
+    const out = rows.map((r) => ({ campaign: ids.get(r.campaignId)!, date: r.date, ...metrics(r), ...(kind === "campaigns" ? { top_of_search_share: r.topOfSearchShare } : {}), source: "api", import_id: importId }));
     const have = new Set<string>();
     for (const r of await selectAll<{ campaign: string; date: string }>("ads_campaign_daily", "campaign, date", ["campaign", "date"], (q) => q.eq("source", "api").gte("date", win.from).lte("date", win.to))) have.add(`${r.campaign}|${r.date}`);
     await upsert("ads_campaign_daily", out, "campaign,date,source");

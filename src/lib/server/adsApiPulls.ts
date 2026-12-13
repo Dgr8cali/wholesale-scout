@@ -1,9 +1,10 @@
 import "server-only";
 import { readSbSdStructure } from "./adsSbSd";
 import { AdsApiError, downloadReport, isTokenRejected, isTransient, reportStatus, requestReport } from "../adsapi/client";
-import { backoffS, DAILY_AT_MINUTES, GIVE_UP_MS, KINDS, nextDailyAt, SB_SD_KINDS, SP_KINDS, reportAdType, REPORTS, reportBody, ukDate, ukMinutes, windowFor, type ReportKind, type Trigger } from "../adsapi/reports";
+import { backoffS, DAILY_AT_MINUTES, GIVE_UP_MS, KINDS, nextDailyAt, SB_SD_KINDS, SP_KINDS, reportAdType, REPORTS, reportBody, TOP_OF_SEARCH, ukDate, ukMinutes, windowFor, type ReportKind, type Trigger } from "../adsapi/reports";
 import { summariseSources, type SourceSummary } from "../ads/source";
 import { storeApiReport } from "./adsApiStore";
+import { advanceImpressionShare } from "./marketShare";
 import { afterImport } from "./ads";
 import { adsSession, connectionStatus, markNeedsReconnect, setDailyAttempt, setStructureRead, type AdsConnection } from "./adsConnection";
 import { notifySystem } from "./notify";
@@ -35,13 +36,20 @@ const message = (e: unknown) => {
   return t.slice(0, 300);
 };
 
-/** Ask for one report: with every column; if Amazon rejects a column name (400), again with the core ones. */
+/**
+ * Ask for one report: with every column; if Amazon rejects a column name (400), the campaigns report
+ * again without the top-of-search share (Step 7.9), then any report with the core columns.
+ */
 async function ask(env: Parameters<typeof requestReport>[0], token: string, profileId: string, kind: ReportKind, win: { from: string; to: string }, f: Fetch): Promise<string> {
   try {
     return await requestReport(env, token, profileId, reportBody(kind, win.from, win.to), f);
   } catch (e) {
-    if (e instanceof AdsApiError && e.status === 400) return requestReport(env, token, profileId, reportBody(kind, win.from, win.to, true), f);
-    throw e;
+    if (!(e instanceof AdsApiError && e.status === 400)) throw e;
+    if (REPORTS[kind].columns.includes(TOP_OF_SEARCH)) {
+      try { return await requestReport(env, token, profileId, reportBody(kind, win.from, win.to, "no_tos"), f); }
+      catch (e2) { if (!(e2 instanceof AdsApiError && e2.status === 400)) throw e2; }
+    }
+    return requestReport(env, token, profileId, reportBody(kind, win.from, win.to, true), f);
   }
 }
 
@@ -142,7 +150,7 @@ async function pollOne(r: ReportRow, f: Fetch, now: Date): Promise<"imported" | 
 const POLLS_PER_TICK = 3;
 
 /** One-minute tick: start the daily pull when due, then check the pending reports that are due. */
-export async function advanceAdsPulls(opts: PullOpts = {}): Promise<{ state: string; started?: PullResult; polled: Record<string, number> }> {
+export async function advanceAdsPulls(opts: PullOpts = {}): Promise<{ state: string; started?: PullResult; polled: Record<string, number>; share?: unknown }> {
   const f = opts.f ?? fetch, now = opts.now ?? new Date();
   const conn = await connectionStatus();
   if (!conn.connected || !conn.profileId) return { state: "not connected", polled: {} };
@@ -178,7 +186,9 @@ export async function advanceAdsPulls(opts: PullOpts = {}): Promise<{ state: str
     polled[res] = (polled[res] ?? 0) + 1;
     if (res === "reconnect") break;
   }
-  return { state: "ok", started, polled };
+  // The weekly impression share report (Ads API v1, Step 7.9): one at a time, checked once a minute.
+  const share = await advanceImpressionShare({ f, now }).catch((e: Error) => ({ state: "error", error: redact(e.message).slice(0, 200) }));
+  return { state: "ok", started, polled, share };
 }
 
 /** The report types with no daily report asked for yet today (UK date). */

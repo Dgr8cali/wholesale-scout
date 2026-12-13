@@ -85,9 +85,9 @@ describe("register sources (Step 7.5 R)", () => {
   it("no confirmed row still says it was given by you", () => {
     expect(AMAZON_RULES.filter((r) => r.confirmed.startsWith("confirmed") && (r.how === "you" || /given by you/i.test(r.source))).map((r) => r.id)).toEqual([]);
   });
-  it("the UK return windows are partly confirmed; the Ads v3 end date isn't confirmed", () => {
+  it("the UK return windows are partly confirmed; the Ads v3 end date is confirmed on Amazon's Deprecations page (Step 7.9)", () => {
     expect(ruleById("reimb.customer-return")!.confirmed).toBe("partly confirmed (US announcement; UK page not yet found)");
-    expect(ruleById("api.ads-reporting-v3")!.confirmed).toMatch(/^not confirmed/);
+    expect(ruleById("api.ads-reporting-v3")).toMatchObject({ confirmed: "confirmed", how: "docs", value: expect.stringContaining("30 Jun 2027"), sourceUrl: expect.stringContaining("deprecations") });
     expect(ruleById("api.pricing-competitive-summary")!.value).toMatch(/0\.033 requests\/s, burst 1; up to 20 ASINs/);
   });
 });

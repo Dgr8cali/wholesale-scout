@@ -20,6 +20,9 @@ import { applyProposals, applySettings, TOKEN_MSG, type ApplyOpts, type ItemStat
 import { refreshProposals, rulesConfig } from "./adsRules";
 import { chunks, db, must } from "./db";
 import { appUrl, emailConfigured, escapeHtml } from "./email";
+
+/** Proposal groups that are proposals only: Apply now, never Auto (Reverse ASIN, Step 7.7; Market share, Step 7.9). */
+export const PROPOSE_ONLY_GROUPS = new Set(["Reverse ASIN", "Market share"]);
 import { notify, notifySystem } from "./notify";
 
 const DAY = 86_400_000;
@@ -158,8 +161,8 @@ export async function runAuto(now: Date = new Date(), deps: Deps = {}): Promise<
   for (const p of due) {
     // Sponsored Brands and Display proposals are never applied automatically: Apply now only.
     // A goal's own proposals (Defend's campaign, Clear stock's pause-all) are proposals only: never applied automatically.
-    // Reverse ASIN's keyword proposals (Step 7.7) are proposals only too: Apply now, never Auto.
-    const mine = rows.filter((r) => r.asin === p.asin && (r.changes?.length ?? 0) > 0 && changesAdType(r.changes ?? []) === "SP" && !(r.grp ?? "").startsWith("Goal:") && r.grp !== "Reverse ASIN");
+    // Reverse ASIN's keyword proposals (Step 7.7) and Market share's (Step 7.9) are proposals only too: Apply now, never Auto.
+    const mine = rows.filter((r) => r.asin === p.asin && (r.changes?.length ?? 0) > 0 && changesAdType(r.changes ?? []) === "SP" && !(r.grp ?? "").startsWith("Goal:") && !PROPOSE_ONLY_GROUPS.has(r.grp ?? ""));
     const prod = empty(p);
     products.push(prod);
     const label = new Map(mine.map((r) => [r.id, describeLabel(r.changes, r.rule)]));
