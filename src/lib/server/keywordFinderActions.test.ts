@@ -78,6 +78,18 @@ describe("keyword finder actions", () => {
     expect(fetchSpy).not.toHaveBeenCalled();
   });
 
+  it("Reverse ASIN's Add as keyword proposal (origin reverse_asin): open in Propose mode, its own group, kept when the rules refresh, nothing sent", async () => {
+    const r = await queueExact(A, ["weekly pill box"], { origin: "reverse_asin" });
+    expect(r).toEqual({ done: 1, skipped: [] });
+    const [p] = db.tables.ads_proposals;
+    expect(p).toMatchObject({ rule: "harvest", status: "open", grp: "Reverse ASIN", decided_at: null });
+    expect(p.reason).toContain("From Reverse ASIN");
+    expect(p.reason).toContain("never applied automatically");
+    await refreshProposals();
+    expect(db.tables.ads_proposals.map((x) => x.id)).toEqual([p.id]);
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
   it("listing keywords: added once each, listed, exported as text, removed", async () => {
     expect(await addListingKeywords(A, ["Weekly Pill Box", "weekly pill box!", "pill case"])).toEqual({ added: 2, skipped: 1 });
     expect(await addListingKeywords(A, ["pill case"])).toEqual({ added: 0, skipped: 1 });

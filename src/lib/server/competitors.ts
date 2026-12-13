@@ -18,6 +18,7 @@ import { getSpApi, SpApiError, type SpApiClient } from "../spapi/client";
 import { db, must, selectAll } from "./db";
 import { appUrl } from "./email";
 import { listingTerms } from "./listingOptimiser";
+import { defenceLine, markDefenceEmailed, pendingDefenceEmail } from "./reverseAsin";
 import { notify } from "./notify";
 
 /** The daily run starts at 07:00 UK (after the 06:00 Amazon changes job). */
@@ -185,7 +186,11 @@ export async function advanceCompetitors(opts: { now?: Date; force?: boolean; sp
   if (run?.finished_at) return { state: "idle" };
   if (!run) {
     const asins = await runAsins();
-    if (!asins.length) return { state: "nothing tracked" };
+    if (!asins.length) {
+      // No competitors tracked: the digest still carries Reverse ASIN's defence alerts, once a day.
+      if ((await pendingDefenceEmail().catch(() => [])).length) await emailDigest(day, now);
+      return { state: "nothing tracked" };
+    }
     run = { day, pending: asins, done: 0, attempts: 0, backoff_until: null, summary_calls: 0, fallback_calls: 0, fallback_asins: [], catalog_calls: 0, keepa_tokens: 0, errors: [], started_at: iso(now), finished_at: null, emailed_at: null };
     must(await d.from("competitor_runs").upsert(run, { onConflict: "day" }), "competitor run");
   }
@@ -302,11 +307,12 @@ export async function advanceCompetitors(opts: { now?: Date; force?: boolean; sp
 
 /** The day's alerts, by your product: one "Competitors" email (off by default; joins the 18:00 digest when that's on). */
 async function emailDigest(day: string, now: Date): Promise<string | null> {
-  const groups = await alertsByProduct(day);
-  if (!groups.length) return null;
+  const [groups, defence] = await Promise.all([alertsByProduct(day), pendingDefenceEmail().catch(() => [])]);
+  if (!groups.length && !defence.length) return null;
   const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);
-  const text: string[] = [`Competitor changes on ${day}:`, ""];
-  const html: string[] = [`<p>Competitor changes on ${day}:</p>`];
+  const head = groups.length ? `Competitor changes on ${day}:` : `Top-3 changes for your products (${day}):`;
+  const text: string[] = [head, ""];
+  const html: string[] = [`<p>${head}</p>`];
   for (const g of groups) {
     text.push(`${g.title ?? g.asin} (${g.asin}):`);
     html.push(`<p><b>${esc(g.title ?? g.asin)}</b> (${g.asin}) · <a href="${appUrl()}/products/${g.asin}?tab=competitors">Competitors tab</a></p><ul>`);
@@ -318,10 +324,31 @@ async function emailDigest(day: string, now: Date): Promise<string | null> {
     html.push("</ul>");
     text.push("");
   }
+  if (defence.length) {
+    // Reverse ASIN (Brand Analytics, weekly): your top converting terms.
+    const by = new Map<string, typeof defence>();
+    for (const a of defence) by.set(a.asin, [...(by.get(a.asin) ?? []), a]);
+    text.push("Top-3 changes on your top converting terms (Brand Analytics, week on week):", "");
+    html.push("<p>Top-3 changes on your top converting terms (Brand Analytics, week on week):</p>");
+    for (const [asin, list] of by) {
+      text.push(`${asin} (week of ${list[0].week}):`);
+      html.push(`<p><b>${asin}</b> (week of ${list[0].week}) · <a href="${appUrl()}/ads/keywords?tab=reverse-asin&asin=${asin}">Reverse ASIN</a></p><ul>`);
+      for (const a of list) { text.push(`- ${defenceLine(a)}`); html.push(`<li>${esc(defenceLine(a))}</li>`); }
+      html.push("</ul>");
+      text.push("");
+    }
+  }
   text.push("WS only suggests: no bid changes are made from competitor events.");
   html.push(`<p style="color:#666">WS only suggests: no bid changes are made from competitor events.</p>`);
-  const r = await notify("competitors", { subject: `Competitors: ${groups.reduce((a, g) => a + g.alerts.length, 0)} changes on ${groups.length} product${groups.length === 1 ? "" : "s"}`, text: text.join("\n"), html: html.join("") }, { dedupeKey: `competitors:${day}`, now });
-  if ((r as { state?: string }).state === "sent" || (r as { state?: string }).state === "queued") must(await db().from("competitor_runs").update({ emailed_at: iso(now) }).eq("day", day), "emailed");
+  const changes = groups.reduce((a, g) => a + g.alerts.length, 0);
+  const subject = groups.length
+    ? `Competitors: ${changes} changes on ${groups.length} product${groups.length === 1 ? "" : "s"}${defence.length ? `, ${defence.length} top-3 change${defence.length === 1 ? "" : "s"}` : ""}`
+    : `Competitors: ${defence.length} top-3 change${defence.length === 1 ? "" : "s"} on your top search terms`;
+  const r = await notify("competitors", { subject, text: text.join("\n"), html: html.join("") }, { dedupeKey: `competitors:${day}`, now });
+  if ((r as { state?: string }).state === "sent" || (r as { state?: string }).state === "queued") {
+    must(await db().from("competitor_runs").update({ emailed_at: iso(now) }).eq("day", day), "emailed");
+    if (defence.length) await markDefenceEmailed(defence.map((a) => a.id), now);
+  }
   return (r as { state?: string }).state ?? null;
 }
 

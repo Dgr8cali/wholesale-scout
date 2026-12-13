@@ -172,3 +172,20 @@ describe("the daily run", () => {
     expect(v.alerts.filter((a) => a.opportunity).map((a) => a.kind).sort()).toEqual(["out_of_stock", "price_up"]);
   });
 });
+
+describe("the digest carries Reverse ASIN's defence alerts (Step 7.7)", () => {
+  it("with nothing tracked, one email with the top-3 changes, then marked emailed and not sent again", async () => {
+    db.tables.competitor_tracked = [];
+    db.tables.kw_defence_alerts = [{ id: 1, asin: "B0H9ZKYYHZ", week_start: "2026-11-29", term: "pill box", kind: "entered", competitor_asin: "B08T6QJ44H", before: "not in the top 3", after: "#2 (22.0% of clicks)", seen_at: null, emailed_at: null }];
+    vi.mocked(notify).mockClear();
+    expect(await advanceCompetitors({ now: new Date("2026-12-13T07:30:00Z") })).toEqual({ state: "nothing tracked" });
+    expect(notify).toHaveBeenCalledTimes(1);
+    const [kind, msg] = vi.mocked(notify).mock.calls[0] as unknown as [string, { subject: string; text: string }];
+    expect(kind).toBe("competitors");
+    expect(msg.subject).toBe("Competitors: 1 top-3 change on your top search terms");
+    expect(msg.text).toContain('B08T6QJ44H entered the top 3 on "pill box": #2 (22.0% of clicks)');
+    expect(db.tables.kw_defence_alerts[0].emailed_at).toBeTruthy();
+    await advanceCompetitors({ now: new Date("2026-12-13T08:30:00Z") });
+    expect(notify).toHaveBeenCalledTimes(1);
+  });
+});

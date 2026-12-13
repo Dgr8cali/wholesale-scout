@@ -104,6 +104,23 @@ export const AMAZON_RULES: AmazonRule[] = [
     note: "Check each report type's retention in the Reports API docs.",
   },
   {
+    id: "ba.search-terms.fields", area: "Reports", rule: "Brand Analytics Amazon Search Terms report (GET_BRAND_ANALYTICS_SEARCH_TERMS_REPORT): fields", value: "dataByDepartmentAndSearchTerm: departmentName, searchTerm, searchFrequencyRank, clickedAsin, clickShareRank, clickShare, conversionShare; shares are fractions (×100 for %); Amazon's top 3 clicked ASINs per term; about 12 million items; JSON; can only be requested",
+    source: "Report type values: Analytics (updated 18 Nov 2026), Amazon Search Terms Report; schema sellingPartnerSearchTermsReport.json (clickShare: \"The fraction of clicks… Multiply the value by 100\"). Re-checked 13 Dec 2026: the Brand Analytics reports attributes page now redirects (301) to the report type values page; the field list is the same; clickedItemName (read if present) isn't in the documented list.",
+    sourceUrl: "https://developer-docs.amazon.com/sp-api/docs/brand-analytics-reports-attributes", checked: "2026-12-13", how: "docs", usedIn: "Keyword finder and Reverse ASIN: the streamed Top Search Terms read (rows kept for your terms, your ASINs and tracked competitors)", confirmed: "confirmed",
+    note: "The URL now redirects to https://developer-docs.amazon.com/sp-api/docs/report-type-values-analytics (served from developer-docs.amazon). Schema: https://github.com/amzn/selling-partner-api-models/blob/main/schemas/reports/sellingPartnerSearchTermsReport.json",
+  },
+  {
+    id: "ba.search-terms.periods", area: "Reports", rule: "Brand Analytics report periods: WEEK runs Sunday to Saturday", value: "reportPeriod DAY, WEEK, MONTH or QUARTER (Search Terms); for WEEK dataStartTime must be a Sunday and dataEndTime a Saturday; a request can't span two periods",
+    source: "Report type values: Analytics (updated 18 Nov 2026): \"dataStartTime must be a Sunday and dataEndTime must be a Saturday when reportPeriod=WEEK\"; \"Requests cannot span multiple reporting periods\". No publication time is stated for this report (the 48-hour Monday SLA on that page is for the vendor reports).",
+    sourceUrl: "https://developer-docs.amazon.com/sp-api/docs/report-type-values-analytics", checked: "2026-12-13", how: "docs", usedIn: "Keyword finder: weeks asked for (12-week backfill, then each week from 08:00 UK the Sunday after it closes; a week Amazon hasn't published yet is asked again a day later)", confirmed: "confirmed",
+  },
+  {
+    id: "api.reports", area: "SP-API", rule: "Reports API 2021-06-30 rate limits", value: "createReport 0.0167 requests/s, burst 15; getReport 2/s, burst 15; getReportDocument 0.0167/s, burst 15",
+    source: "createReport, getReport and getReportDocument references (updated 10 Sep 2026), Usage Plan tables.",
+    sourceUrl: "https://developer-docs.amazon.com/sp-api/reference/createreport", checked: "2026-12-13", how: "docs", usedIn: "Every report WS asks for (Brand Analytics, FBA, settlement); WS asks for one Brand Analytics report a watchdog tick and reads at most one Top Search Terms file at a time", confirmed: "confirmed",
+    note: "getReport: https://developer-docs.amazon.com/sp-api/reference/getreport; getReportDocument: https://developer-docs.amazon.com/sp-api/reference/getreportdocument",
+  },
+  {
     id: "api.pricing-competitive-summary", area: "SP-API", rule: "Product Pricing v2022-05-01 getCompetitiveSummary (batch)", value: "0.033 requests/s, burst 1; up to 20 ASINs a request; up to 20 lowest offers per input (no total offer count)",
     source: "getCompetitiveSummary reference (updated 10 Sep 2026): rate 0.033, burst 1; requests maxItems 20. Product Pricing rate limits page.",
     sourceUrl: "https://developer-docs.amazon.com/sp-api/docs/product-pricing-api-rate-limits", checked: "2026-12-13", how: "docs", usedIn: "Competitors: daily snapshot (featured offer, lowest offers, reference prices)", confirmed: "confirmed",

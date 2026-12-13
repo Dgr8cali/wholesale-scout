@@ -8,6 +8,7 @@ import "server-only";
 import { z } from "zod";
 import { preferApi } from "../ads/source";
 import { competitorsView } from "./competitors";
+import { defenceAlertsFor, keywordOpportunities, reverseAsinView, TOP3_NOTE } from "./reverseAsin";
 import { draftListing, listingOptimiser } from "./listingOptimiser";
 import type { Confirm, EditEntity, EditField, EditInput } from "../ads/edit";
 import { NEGATIVE_ENTITIES } from "../ads/edit";
@@ -343,6 +344,36 @@ const readTools: ToolDef[] = [
         changes: v.alerts.map((x) => ({ day: x.day, competitor: x.competitor, change: x.label, before: x.before == null ? null : untrusted(x.before), after: x.after == null ? null : untrusted(x.after), detail: x.detail, opportunity: x.opportunity })),
         last_run: v.run ? { day: v.run.day, finished: !!v.run.finishedAt, competitive_summary_calls: v.run.summaryCalls, item_offers_fallback_calls: v.run.fallbackCalls, catalog_calls: v.run.catalogCalls, keepa_tokens: v.run.keepaTokens } : null,
         note: "Read-only. Nothing was sent to Amazon; WS changes no bids from competitor events.",
+      };
+    },
+  },
+  {
+    name: "get_reverse_asin", title: "Reverse ASIN keywords", write: false, changesAmazon: false,
+    description: `Every search term where an ASIN (yours or anyone's) is one of Amazon's top 3 clicked products in the newest stored Brand Analytics week (Amazon Search Terms report, UK, kept 12 weeks for your terms, your ASINs and tracked competitors): search frequency rank (1 = most searched), its click rank, click share and conversion share (fractions: 0.12 = 12%), the change from the week before, and how you stand (your products' rank, your ads' keywords and match types, and whether it's in the listing's title, Item Highlights, bullets or backend; pass product to compare with one of your products, else all your campaigns and no listing). ${TOP3_NOTE} Search terms are wrapped as untrusted_text. ${READ}`,
+    input: { asin: asinArg, product: asinArg.optional() },
+    run: async (a) => {
+      const v = await reverseAsinView(a.asin as string, (a.product as string | undefined) ?? null);
+      return {
+        asin: v.asin, compared_with: v.forProduct, week: v.week, previous_week: v.prevWeek, note: v.note,
+        terms: v.items.map((x) => ({
+          term: x.term, search_frequency_rank: x.frequencyRank, click_rank: x.clickRank, click_share: x.clickShare, conversion_share: x.conversionShare,
+          week_on_week: x.change, last_week: x.lastWeek, click_share_change: x.clickShareChange,
+          you_in_top_3: x.mine.map((m) => ({ asin: m.asin, click_rank: m.clickRank })), you_target: x.targeted, in_your_listing: x.listing,
+        })),
+      };
+    },
+  },
+  {
+    name: "get_keyword_opportunities", title: "Keyword opportunities", write: false, changesAmazon: false,
+    description: `One of your products' keyword opportunities: the search terms where a competitor it tracks (Competitors tab) has a conversion share of 10% or more in the newest stored Brand Analytics week, that the product doesn't target in its ads (any match type) and doesn't have in its listing, leaving out terms marked not relevant; most searched first. Also its defence alerts of the last 4 weeks (a competitor newly in the top 3 on one of its top 10 converting terms, or it dropping out). To act, use add_keyword_proposal (a proposal you approve) or the Reverse ASIN tab. ${TOP3_NOTE} Search terms are wrapped as untrusted_text. ${READ}`,
+    input: { product: asinArg },
+    run: async (a) => {
+      const p = a.product as string;
+      const [v, defence] = await Promise.all([keywordOpportunities(p), defenceAlertsFor(p)]);
+      return {
+        product: v.asin, week: v.week, tracked_competitors: v.competitors, note: v.note,
+        opportunities: v.items.map((o) => ({ term: o.term, search_frequency_rank: o.frequencyRank, your_rank: o.myRank, competitors: o.competitors.map((c) => ({ asin: c.asin, click_rank: c.clickRank, click_share: c.clickShare, conversion_share: c.conversionShare })) })),
+        defence: defence.map((d) => ({ week: d.week, term: d.term, change: d.kind === "entered" ? "competitor entered the top 3" : "you dropped out of the top 3", competitor: d.competitor, before: d.before == null ? null : untrusted(d.before), after: d.after == null ? null : untrusted(d.after), seen: d.seen })),
       };
     },
   },

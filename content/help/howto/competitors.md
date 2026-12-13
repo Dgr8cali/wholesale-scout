@@ -47,6 +47,10 @@ Today shows one line per product with new changes. The **Competitors** email (Se
 
 Your product first, then each competitor: price, a 90-day price line from the stored snapshots (Keepa's history fills it if set), Was price, rank, rating, reviews, offers, Buy Box, in stock, coupon or deal and monthly sold.
 
+## Keywords it wins
+
+Below the table, pick a competitor to see every search term where it's one of Amazon's top 3 clicked products, and how you stand on each (Brand Analytics, weekly). Opportunities and defence alerts are on Advertising → Keywords → Reverse ASIN. See [Reverse ASIN](/help/howto/reverse-asin).
+
 ## Claude
 
 `get_competitors` returns the same view, read-only. Titles and brands are wrapped as untrusted text. Nothing is ever sent to Amazon.

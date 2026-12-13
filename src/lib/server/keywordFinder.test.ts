@@ -202,3 +202,111 @@ describe("the page's rows", () => {
     expect(by["cheap pill box"].mark).toBe("negative");
   });
 });
+
+describe("Top Search Terms for Reverse ASIN (Step 7.7)", () => {
+  const settled = (asin: string, now: Date) => Array.from({ length: 8 }, (_, i) => {
+    const d = new Date(Date.UTC(2026, 10, 29 - 7 * i)).toISOString().slice(0, 10);
+    return { report_id: `old${asin}${i}`, kind: "sqp", asin, week_start: d, status: "DONE", requested_at: now.toISOString(), checked_at: now.toISOString() };
+  });
+
+  it("a one-off backfill of 12 weeks, newest first, one request a tick, each a valid Sunday–Saturday week", async () => {
+    const f = fakeSp();
+    db.tables.ads_products = [{ asin: A, title: "Pill organiser" }];
+    db.tables.kw_reports = settled(A, NOW);
+    const asked: string[] = [];
+    for (let i = 0; i < 14; i++) {
+      const t = await advanceKeywordFinder({ now: later(i * 5), sp: f.sp, ads: noAds });
+      if (t.requested) asked.push(t.requested);
+    }
+    expect(asked).toHaveLength(12);
+    expect(asked[0]).toBe("top_terms 2026-11-29");
+    expect(asked[11]).toBe("top_terms 2026-09-13");
+    for (const c of f.created) {
+      expect(new Date(c.start).getUTCDay()).toBe(0);
+      expect(new Date(c.end).getUTCDay()).toBe(6);
+      expect(c.options).toEqual({ reportPeriod: "WEEK" });
+    }
+  });
+
+  it("the week that closed on Saturday is asked for from 08:00 UK on Sunday, not before", async () => {
+    db.tables.ads_products = [{ asin: A, title: "Pill organiser" }];
+    // Sunday 13 Dec 2026 (GMT): every SQP week settled, and the 12 older Top Search Terms weeks already held.
+    const sun = new Date("2026-12-13T07:59:00Z");
+    db.tables.kw_reports = [...settled(A, sun), ...Array.from({ length: 12 }, (_, i) => ({ report_id: `t${i}`, kind: "top_terms", asin: "", week_start: new Date(Date.UTC(2026, 10, 29 - 7 * i)).toISOString().slice(0, 10), status: "DONE", requested_at: sun.toISOString(), checked_at: sun.toISOString(), scanned: 1000 }))];
+    const f = fakeSp();
+    expect((await advanceKeywordFinder({ now: sun, sp: f.sp, ads: noAds })).requested).toBeNull();
+    expect((await advanceKeywordFinder({ now: new Date("2026-12-13T08:00:00Z"), sp: f.sp, ads: noAds })).requested).toBe("top_terms 2026-12-06");
+  });
+
+  it("keeps rows for tracked competitors' and your ASINs whatever the term; records the file's size and rows read; one file read at a time", async () => {
+    const f = fakeSp();
+    db.tables.ads_products = [{ asin: A, title: "Pill organiser" }];
+    db.tables.competitor_tracked = [{ asin: A, competitor_asin: "B0COMP0001" }];
+    db.tables.kw_reports = [
+      { report_id: "x1", kind: "top_terms", asin: "", week_start: "2026-11-29", status: "IN_QUEUE", requested_at: NOW.toISOString(), checked_at: null },
+      { report_id: "x2", kind: "top_terms", asin: "", week_start: "2026-11-22", status: "IN_QUEUE", requested_at: NOW.toISOString(), checked_at: null },
+    ];
+    f.status.set("x1", { status: "DONE", documentId: "d1" });
+    f.status.set("x2", { status: "DONE", documentId: "d2" });
+    const row = (term: string, rank: number, asin: string) => JSON.stringify({ departmentName: "Amazon.co.uk", searchTerm: term, searchFrequencyRank: 9, clickedAsin: asin, clickShareRank: rank, clickShare: 0.3, conversionShare: 0.2 });
+    const doc = `{"dataByDepartmentAndSearchTerm":[${[row("weekly pill case", 1, "B0COMP0001"), row("cat flap", 2, A), row("dog lead", 1, "B000000002")].join(",")}]}`;
+    f.streams.set("d1", doc); f.streams.set("d2", doc);
+    const jobs: Promise<unknown>[] = [];
+    await advanceKeywordFinder({ now: later(5), sp: f.sp, ads: noAds, background: (p) => jobs.push(p) });
+    // Only the first is being read; the second waits for it.
+    expect(db.tables.kw_reports.filter((r) => ["x1", "x2"].includes(r.report_id as string)).map((r) => r.status)).toEqual(["PROCESSING", "IN_QUEUE"]);
+    await Promise.all(jobs);
+    expect(db.tables.kw_reports.find((r) => r.report_id === "x1")).toMatchObject({ status: "DONE", rows: 2, scanned: 3, bytes: doc.length });
+    expect(db.tables.kw_top_terms.map((r) => `${r.search_term} ${r.clicked_asin}`).sort()).toEqual([`cat flap ${A}`, "weekly pill case B0COMP0001"]);
+    await advanceKeywordFinder({ now: later(10), sp: f.sp, ads: noAds, background: (p) => jobs.push(p) });
+    expect(db.tables.kw_reports.find((r) => r.report_id === "x2")!.status).toBe("PROCESSING");
+  });
+
+  it("a week that isn't a Sunday–Saturday week is never asked for", async () => {
+    const { assertWeek } = await import("../keywords/reverseAsin");
+    expect(() => assertWeek("2026-11-30", "2026-12-06")).toThrow();
+  });
+});
+
+describe("Amazon Ads suggestions for a competitor (the one-off test)", () => {
+  it("asks once with a tracked competitor's ASIN and keeps the answer; a refusal means the list is skipped", async () => {
+    db.tables.ads_products = [{ asin: A, title: "Pill organiser" }];
+    db.tables.competitor_tracked = [{ asin: A, competitor_asin: "B0COMP0001" }];
+    db.tables.kw_recommendations = [];
+    const { recsProbe, competitorRecs } = await import("./keywordFinder");
+    recs.fail = "Amazon 400: ASIN is not advertised by this advertiser";
+    await advanceKeywordFinder({ now: NOW, sp: null, ads });
+    expect(recs.calls).toContain("B0COMP0001");
+    expect(await recsProbe()).toMatchObject({ asin: "B0COMP0001", ok: false, error: expect.stringContaining("not advertised") });
+    const r = await competitorRecs("B0COMP0001");
+    expect(r).toMatchObject({ supported: false, recs: [] });
+    expect(r.why).toMatch(/only for your own advertised products/);
+    // Not asked again.
+    recs.calls = [];
+    await advanceKeywordFinder({ now: later(60 * 24 * 8), sp: null, ads });
+    expect(recs.calls.filter((a) => a === "B0COMP0001")).toEqual([]);
+  });
+
+  it("when Amazon answers for a competitor, its suggestions can be fetched and are kept", async () => {
+    db.tables.ads_products = [{ asin: A, title: "Pill organiser" }];
+    db.tables.competitor_tracked = [{ asin: A, competitor_asin: "B0COMP0001" }];
+    db.tables.kw_competitor_recs = [];
+    db.tables.kw_finder_state = [{ id: 1, competitor_recs_probe: { asin: "B0COMP0001", at: NOW.toISOString(), ok: true, count: 1, error: null, sample: ["pill organiser"] } }];
+    const { competitorRecs } = await import("./keywordFinder");
+    expect(await competitorRecs("B0COMP0001")).toMatchObject({ supported: true, recs: [] });
+  });
+});
+
+describe("weeks read before Step 7.7", () => {
+  it("a week stored with the old term-only filter (no rows-read count) is asked for once more; one with the count isn't", async () => {
+    const f = fakeSp();
+    db.tables.ads_products = [{ asin: A, title: "Pill organiser" }];
+    db.tables.kw_reports = [
+      ...Array.from({ length: 8 }, (_, i) => ({ report_id: `old${i}`, kind: "sqp", asin: A, week_start: new Date(Date.UTC(2026, 10, 29 - 7 * i)).toISOString().slice(0, 10), status: "DONE", requested_at: NOW.toISOString(), checked_at: NOW.toISOString() })),
+      { report_id: "t-old", kind: "top_terms", asin: "", week_start: "2026-11-29", status: "DONE", requested_at: NOW.toISOString(), checked_at: NOW.toISOString(), rows: 50, scanned: null },
+    ];
+    expect((await advanceKeywordFinder({ now: NOW, sp: f.sp, ads: noAds })).requested).toBe("top_terms 2026-11-29");
+    db.tables.kw_reports = db.tables.kw_reports.filter((r) => r.report_id !== "r1").map((r) => (r.report_id === "t-old" ? { ...r, scanned: 1000 } : r));
+    expect((await advanceKeywordFinder({ now: later(5), sp: f.sp, ads: noAds })).requested).toBe("top_terms 2026-11-22");
+  });
+});

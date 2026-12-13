@@ -68,6 +68,7 @@ export function parseSqp(json: unknown): SqpRow[] {
 
 export interface TopTermRow { searchTerm: string; frequencyRank: number | null; clickRank: number; asin: string; title: string | null; clickShare: number | null; conversionShare: number | null }
 
+// @amazon-rule ba.search-terms.fields
 const TERM_RE = /"searchTerm"\s*:\s*"((?:[^"\\]|\\.)*)"/;
 
 /**
@@ -84,10 +85,20 @@ export class TopTermsScanner {
   private start = -1;
   readonly rows: TopTermRow[] = [];
   scanned = 0;
-  constructor(private readonly wanted: Set<string>) {}
+  /** Characters read in all. */
+  chars = 0;
+  /** The most text held at once (the memory the scan needs: a chunk plus one unfinished row). */
+  maxBuffered = 0;
+  /**
+   * Keeps a row when its search term is wanted, or (Step 7.7) when the clicked ASIN is: yours or a
+   * competitor you track, so its terms show in Reverse ASIN whatever the term.
+   */
+  constructor(private readonly wanted: Set<string>, private readonly wantedAsins: Set<string> = new Set()) {}
 
   push(text: string) {
+    this.chars += text.length;
     this.buf += text;
+    if (this.buf.length > this.maxBuffered) this.maxBuffered = this.buf.length;
     const b = this.buf;
     for (let i = this.pos; i < b.length; i++) {
       const c = b.charCodeAt(i);
@@ -115,17 +126,28 @@ export class TopTermsScanner {
     this.scanned++;
     let term: string;
     try { term = JSON.parse(`"${m[1]}"`) as string; } catch { return; }
-    if (!this.wanted.has(normTerm(term))) return;
+    const termWanted = this.wanted.has(normTerm(term));
+    if (!termWanted && !this.asinWanted(s)) return;
     let r: Record<string, unknown>;
     try { r = JSON.parse(s) as Record<string, unknown>; } catch { return; }
     const rank = n(r.clickShareRank), asin = typeof r.clickedAsin === "string" ? r.clickedAsin.toUpperCase() : "";
+    if (!termWanted && !this.wantedAsins.has(asin)) return;
     if (!rank || rank < 1 || rank > 3 || !asin) return;
     this.rows.push({
       searchTerm: normTerm(term), frequencyRank: n(r.searchFrequencyRank), clickRank: rank, asin,
       title: typeof r.clickedItemName === "string" ? r.clickedItemName.slice(0, 300) : null, clickShare: n(r.clickShare), conversionShare: n(r.conversionShare),
     });
   }
+
+  /** A cheap look at the row's clickedAsin before parsing it whole. */
+  private asinWanted(s: string): boolean {
+    if (!this.wantedAsins.size) return false;
+    const m = ASIN_FIELD_RE.exec(s);
+    return !!m && this.wantedAsins.has(m[1].toUpperCase());
+  }
 }
+
+const ASIN_FIELD_RE = /"clickedAsin"\s*:\s*"([A-Za-z0-9]{10})"/;
 
 /* ===================== Amazon Ads keyword recommendations ===================== */
 

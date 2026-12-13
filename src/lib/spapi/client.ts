@@ -61,6 +61,7 @@ const RATE_LIMITS: Record<string, { rate: number; burst: number }> = {
   listingsPatch: { rate: 5, burst: 10 }, // patchListingsItem
   definitions: { rate: 5, burst: 10 }, // getDefinitionsProductType
   aplus: { rate: 10, burst: 10 }, // searchContentPublishRecords
+  // @amazon-rule api.reports
   createReport: { rate: 0.0167, burst: 15 },
   getReport: { rate: 2, burst: 15 },
   getReportDocument: { rate: 0.0167, burst: 15 },

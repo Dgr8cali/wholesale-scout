@@ -142,6 +142,16 @@ describe("the switches (everything off by default)", () => {
     expect(log().map((r) => r.proposal_id)).toEqual(["p-bid"]);
   });
 
+  it("Reverse ASIN's keyword proposals are never applied automatically, even with Harvest on Auto (Step 7.7)", async () => {
+    db.tables.ads_rules = [{ rule: "harvest", enabled: true, mode: "auto", thresholds: {} }, { rule: "bid_up", enabled: true, mode: "auto", thresholds: {} }];
+    db.tables.ads_proposals.push(proposal("p-rev", [{ kind: "create_keyword", campaignId: "C1", adGroupId: "AG1", text: "pill case", matchType: "Exact", bid: 0.5 }], { rule: "harvest", grp: "Reverse ASIN" }));
+    const a = amazon();
+    const run = (await runAuto(new Date(), { f: a.f, sleep: noSleep }))!;
+    expect(proposalOf(run, "p-rev")).toBeUndefined();
+    expect(prop("p-rev").status).toBe("open");
+    expect(log().map((r) => r.proposal_id)).toEqual(["p-bid"]);
+  });
+
   it("no rule set to Auto: skipped, nothing sent", async () => {
     for (const r of db.tables.ads_rules) r.mode = "propose";
     const a = amazon();

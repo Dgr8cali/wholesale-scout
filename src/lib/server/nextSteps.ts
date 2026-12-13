@@ -22,6 +22,7 @@ import { duplicateReceipts } from "./stockDuplicates";
 import { listingScores } from "./listingOptimiser";
 import { amazonWatchFacts } from "./amazonWatch";
 import { competitorFacts } from "./competitors";
+import { defenceFacts } from "./reverseAsin";
 import { watchSettings } from "./listingWatch";
 import { businessSettings } from "./business";
 import { listingScope, topFixes } from "../listing/optimiser";
@@ -94,6 +95,8 @@ export interface TodayFacts {
   /** Amazon changes not yet read, and rules due a re-check (Settings → Amazon → Rules we depend on). */
   /** Competitor changes not yet seen, one per product (Step 7.5). */
   competitors?: { asin: string; title: string | null; count: number; summary: string; opportunity: boolean }[];
+  /** Reverse ASIN defence alerts (Step 7.7): unseen, by product. */
+  defence?: { asin: string; title: string | null; count: number; summary: string }[];
   amazon?: { changes: { id: string; source: string; label: string; detectedAt: string; added: number; removed: number }[]; recheck: { id: string; rule: string }[] };
   /** Money → Profit → Reimbursements: open possible claims (absent before the migration). */
   money?: { reimb: { open: number; value: number; dueIn7: number; nearest: string | null } | null };
@@ -379,6 +382,17 @@ export function buildSteps(f: TodayFacts, now: Date): NextStep[] {
       why: `${r.why}${r.atRisk > 0 ? ` About ${gbp(r.atRisk)} of profit at risk.` : ""} WS never creates the shipment or the order.`,
       cta: { label: "Open the plan", href: "/stock/plan" }, help: { label: "Show me how", href: "/help/howto/stock-restock-plan" },
       fingerprint: `${r.status}:${r.send?.qty ?? ""}:${r.reorder?.qty ?? ""}`,
+    });
+  }
+
+  /* ---------- Reverse ASIN: defence ---------- */
+  for (const c of f.defence ?? []) {
+    out.push({
+      id: `ads:defence:${c.asin}`, workspace: "Ads", minutes: 5, priority: 2, since: nowIso,
+      title: `${plural(c.count, "top-3 change")} on ${c.title ? c.title.slice(0, 60) : c.asin}'s top search terms`,
+      why: `${c.summary[0]?.toUpperCase() ?? ""}${c.summary.slice(1)}. From Brand Analytics, week on week (Amazon's top 3 clicked products only).`,
+      cta: { label: "Open Reverse ASIN", href: `/ads/keywords?tab=reverse-asin&asin=${c.asin}` },
+      fingerprint: `${c.count}:${c.summary}`,
     });
   }
 
@@ -718,7 +732,8 @@ export async function gatherFacts(now = new Date()): Promise<{ facts: TodayFacts
   ]);
   const amazon = await safe(amazonWatchFacts(now), { changes: [], recheck: [] });
   const competitors = await safe(competitorFacts(now), []);
-  const facts: TodayFacts = { system, ads, stock, money: { reimb }, pl, wholesale: w.facts, listings, amazon, competitors };
+  const defence = await safe(defenceFacts(now), []);
+  const facts: TodayFacts = { system, ads, stock, money: { reimb }, pl, wholesale: w.facts, listings, amazon, competitors, defence };
   return {
     facts,
     numbers: {

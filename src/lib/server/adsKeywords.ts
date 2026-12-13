@@ -169,7 +169,8 @@ export async function bankAction(asin: string, action: "exact" | "negative" | "t
 /** Where an exact keyword came from: the keyword bank (bid from the target and conversion) or the keyword finder (Amazon's suggested bid). */
 export interface ExactOpts {
   /** "mcp": Claude asked (add_keyword_proposal): an open proposal for you to approve, never an approved one. */
-  origin: "bank" | "finder" | "mcp";
+  /** "reverse_asin": Reverse ASIN's opportunities (Step 7.7): open, in Propose mode, never applied automatically. */
+  origin: "bank" | "finder" | "mcp" | "reverse_asin";
   /** Amazon's suggested bid per term (normalised); a term without one gets the bank's bid. */
   bids?: Record<string, number | null>;
   /** Keep the bid inside these (the product's Apply floor and ceiling, else the account's). */
@@ -216,6 +217,8 @@ export async function queueExact(asin: string, texts: string[], opts: ExactOpts)
     const { bid, why } = exactBid(suggested, formula, opts.limits);
     const reason = opts.origin === "bank"
       ? `Added from the keyword bank. Bid ${formulaTxt}.`
+      : opts.origin === "reverse_asin"
+      ? `From Reverse ASIN: a tracked competitor converts on this term (Brand Analytics, ≥ 10% conversion share) and you neither target it nor have it in your listing. Bid ${gbp(bid)}: ${suggested != null ? `Amazon's suggested bid ${gbp(suggested)}` : formulaTxt}${why ? `, ${why}` : ""}. A proposal only: never applied automatically.`
       : opts.origin === "mcp"
       ? `Suggested by Claude (MCP). Bid ${gbp(bid)}: ${suggested != null ? "the bid asked for" : formulaTxt}${why ? `, ${why}` : ""}.`
       : `Added from the keyword finder. Bid ${gbp(bid)}: ${suggested != null ? `Amazon's suggested bid ${gbp(suggested)}` : `no suggested bid from Amazon, so ${formulaTxt}`}${why ? `, ${why}` : ""}.`;
@@ -223,8 +226,8 @@ export async function queueExact(asin: string, texts: string[], opts: ExactOpts)
       // The same key from the bank and the finder: a term is queued once, whichever page asked.
       rule: "harvest", key: `bank:exact:${a}:${t}`, asin: a, campaign: exact, destination: dest.to, label: t, current: "not targeted exact", proposed: `exact in ${exact.name} at ${gbp(bid)}`,
       reason, effect: "The term gets its own exact bid", changes: [{ kind: "create_keyword", campaignId: dest.to.campaignId, adGroupId: dest.adGroupId, text: t, matchType: "Exact", bid }],
-      clicks: st.clicks, orders: st.orders, grp: opts.origin === "bank" ? "keyword bank" : opts.origin === "mcp" ? "Claude (MCP)" : "keyword finder",
-      status: opts.origin === "mcp" ? "open" : "approved",
+      clicks: st.clicks, orders: st.orders, grp: opts.origin === "bank" ? "keyword bank" : opts.origin === "mcp" ? "Claude (MCP)" : opts.origin === "reverse_asin" ? "Reverse ASIN" : "keyword finder",
+      status: opts.origin === "mcp" || opts.origin === "reverse_asin" ? "open" : "approved",
     });
     if (ok) done++; else skipped.push(`"${t}" is already queued`);
   }

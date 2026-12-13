@@ -18,7 +18,7 @@ The box at the top says which sources are on and how fresh each is: the Brand An
 | **Amazon recommends** | Sponsored Products keyword recommendations for the ASIN: Amazon's rank and suggested bid (hover for the range and match type). | Weekly per product, or **Refresh recommendations** |
 | **Brand Analytics** | Search Query Performance for the ASIN's latest complete week (Sunday to Saturday): the query's searches that week, and impressions, clicks, cart adds and purchases, in all and yours, with your share. | Weekly; the last 8 weeks are fetched |
 
-**Top clicked** is Brand Analytics' Top Search Terms for the same week: the three ASINs most clicked for the search, with their share of its clicks and of its purchases (conversion share). Your own ASINs show as "(yours)". It's kept only for the searches that matter to your products (their Brand Analytics queries, ad search terms and Amazon's recommended keywords).
+**Top clicked** is Brand Analytics' Top Search Terms for the same week: the three ASINs most clicked for the search, with their share of its clicks and of its purchases (conversion share). Your own ASINs show as "(yours)". It's kept for the searches that matter to your products (their Brand Analytics queries, ad search terms, ads keywords, rank-tracked keywords and Amazon's recommended keywords) and, since Step 7.7, for any search where your ASIN or a tracked competitor is in the top 3, for 12 weeks: see [Reverse ASIN](/help/howto/reverse-asin).
 
 Brand Analytics needs Amazon Brand Registry. It covers all traffic, organic and paid; the ad columns cover only your ads.
 

@@ -4,6 +4,7 @@ import Link from "next/link";
 import { CheckIcon, PlusIcon, RefreshCwIcon, Trash2Icon, XIcon } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { toast } from "sonner";
+import { CompetitorKeywords } from "@/components/ads/ReverseAsin";
 import { Sparkline } from "@/components/results/Sparkline";
 import { Button } from "@/components/ui/button";
 import { SectionTitle } from "@/components/ui/info-tip";
@@ -101,6 +102,8 @@ export function CompetitorsPanel({ asin }: { asin: string }) {
           {tracked.length >= v.max && <span className="text-xs text-muted-foreground">{v.max} tracked: remove one to add another.</span>}
         </form>
       </div>
+
+      <CompetitorKeywords product={asin} competitors={tracked.map((r) => r.asin)} />
 
       <div className="panel space-y-2 p-4">
         <div className="flex flex-wrap items-center gap-2">

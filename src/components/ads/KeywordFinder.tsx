@@ -29,7 +29,8 @@ import { TextButton } from "@/components/ui/text-button";
 
 export interface FinderStatus {
   products: { asin: string; title: string | null }[];
-  ba: { weeks: { week: string; done: number; open: number; empty: number; failed: number }[]; topTerms: { week: string; status: string; rows: number | null; error: string | null } | null; error: string | null };
+  ba: { weeks: { week: string; done: number; open: number; empty: number; failed: number }[]; topTerms: { week: string; status: string; rows: number | null; error: string | null } | null; error: string | null;
+    topWeeks?: { week: string; status: string; rows: number | null; scanned: number | null; bytes: number | null; error: string | null }[] };
   recs: { fetched: Record<string, string>; error: string | null };
 }
 interface Finder {
