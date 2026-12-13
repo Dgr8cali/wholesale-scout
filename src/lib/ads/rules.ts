@@ -13,10 +13,14 @@ import { dailySignals, windowOf, type DailyRow, type DailySignals } from "./dail
 import { chooseRanges } from "./metrics";
 import { ngramTable, termHasGram, type GramTerm } from "./ngrams";
 import { normTerm, whitelistHit, type KeywordLists } from "./lists";
+import { trackedTerms } from "../keywords/visibility";
+import { limitBid, DEFAULT_LIMITS } from "./apply";
 import { conversionTxt, DEFAULT_SMOOTHING_K, priorConversion, smoothedConversion, type Prior } from "./smooth";
 
 export type RuleId = "harvest" | "negative" | "bid_down" | "bid_up" | "pause" | "placement" | "budget" | "revive"
-  | "ngram_negative" | "ngram_winner" | "stock_guard" | "ranked" | "slipping";
+  | "ngram_negative" | "ngram_winner" | "stock_guard" | "vis_strong" | "vis_slipping";
+/** Rules removed with the rank checker (Step 7.8b): their proposals stay in the history, read-only. */
+export type LegacyRuleId = "ranked" | "slipping";
 export type Confidence = "low" | "medium" | "high";
 export type RuleMode = "propose" | "auto";
 
@@ -144,27 +148,35 @@ export const RULES: RuleMeta[] = [
     lookback: null,
   },
   {
-    id: "ranked", label: "Ranked — ease off",
-    summary: "A keyword the product already ranks for organically, near the top, on the last few rank checks gets a lower bid: the ad pays for a slot it already holds.",
+    // @amazon-rule ba.sqp.fields
+    id: "vis_strong", label: "Strong organic visibility — ease off",
+    summary: "An exact keyword whose search the product already wins in Brand Analytics (Search Query Performance: your share of the search's impressions and of its purchases both at or over the thresholds, week after week) gets a lower bid: the ad pays for visibility the listing already has. Amazon doesn't share organic rank; this reads your shares. Weekly; a week with too few impressions for the search doesn't count.",
     thresholds: [
-      { key: "maxPosition", label: "Organic position at most", unit: "count", default: 8 },
-      { key: "checks", label: "On the last checks", unit: "count", default: 3 },
+      { key: "minImpressionShare", label: "Impression share at least", unit: "pct", default: 10 },
+      { key: "minPurchaseShare", label: "And purchase share at least", unit: "pct", default: 10 },
+      { key: "weeks", label: "Weeks running", unit: "count", default: 2 },
+      { key: "minQueryImpressions", label: "A week counts from (search's impressions)", unit: "count", default: 50 },
       { key: "step", label: "Lower by", unit: "pct", default: 20 },
     ],
-    lookback: 30,
+    lookback: null,
   },
   {
-    id: "slipping", label: "Slipping",
-    summary: "A keyword whose organic position fell sharply between two rank checks, while its ads sell under the target ACoS, gets a higher bid.",
+    id: "vis_slipping", label: "Visibility slipping",
+    summary: "On a pinned or top-10 search term (Brand Analytics, by searches), when your impression share falls well below its average of the weeks before, the keywords you bid on for that search get a higher bid, within the bid ceiling and the move limit. Held while the campaign is running out of budget. Weekly; a week with too few impressions for the search doesn't count.",
     thresholds: [
-      { key: "drop", label: "Places lost at least", unit: "count", default: 10 },
+      { key: "drop", label: "Impression share down at least", unit: "pct", default: 30 },
+      { key: "avgWeeks", label: "Against the average of the weeks before", unit: "count", default: 4 },
+      { key: "topTerms", label: "Top terms by searches (plus pinned)", unit: "count", default: 10 },
+      { key: "minQueryImpressions", label: "A week counts from (search's impressions)", unit: "count", default: 50 },
       { key: "step", label: "Raise by", unit: "pct", default: 10 },
     ],
-    lookback: 14,
+    lookback: null,
   },
 ];
 
-export const RULE_LABEL = Object.fromEntries(RULES.map((r) => [r.id, r.label])) as Record<RuleId, string>;
+export const LEGACY_RULE_LABEL: Record<LegacyRuleId, string> = { ranked: "Ranked — ease off (rank checks, removed)", slipping: "Slipping (rank checks, removed)" };
+/** Every rule's label, the removed rank rules' too (their old proposals are still listed). */
+export const RULE_LABEL = { ...Object.fromEntries(RULES.map((r) => [r.id, r.label])), ...LEGACY_RULE_LABEL } as Record<RuleId | LegacyRuleId, string>;
 export const RULE_IDS = RULES.map((r) => r.id);
 
 export interface RuleConfig { enabled: boolean; mode: RuleMode; thresholds: Record<string, number>; /** Its analysis window, days (null: none). */ lookbackDays: number | null }
@@ -213,11 +225,13 @@ export interface RuleProduct {
   lists?: KeywordLists;
   /**
    * TACoS mode: targetAcos above is the ACoS the target TACoS allows (target TACoS ÷ ad share of
-   * sales); this says so in the reasons, and Ranked eases off harder.
+   * sales); this says so in the reasons, and Strong organic visibility eases off harder.
    */
   tacos?: { targetTacos: number; adShare: number | null; capped: boolean } | null;
   /** Listing health says the listing, not the bids, is the problem: Bid up waits (the message says why). */
   listingProblem?: string | null;
+  /** Its bid limits (Apply's: the product's floor and ceiling, else the account's, and the largest move); DEFAULT_LIMITS when missing. */
+  limits?: { floor: number; ceiling: number; maxMovePct: number } | null;
   /** "Harvest into campaign": the Amazon campaign ID harvested terms go to; null picks the newest enabled Exact one. */
   harvestCampaignId?: string | null;
   /**
@@ -252,14 +266,24 @@ export interface RuleTerm extends Perf {
 }
 export interface RuleNegative { campaign: string; adGroupId: string | null; text: string; matchType: string }
 
+export interface VisWeekRow {
+  /** The week's Sunday. */ week: string; query: string; volume: number | null;
+  /** The search's impressions for every product. */ queryImpressions: number | null;
+  impressionsShare: number | null; purchasesShare: number | null; impressionsAsin: number | null;
+}
+export interface VisEvidence { week: string; impressionsShare: number | null; purchasesShare: number | null; queryImpressions: number | null }
+
 export interface RulesInput {
   products: Record<string, RuleProduct>;
   /** Each product's Ads goal (goals.ts runGoalRules); none or all Custom: the rules as they are. */
   goals?: Record<string, GoalInput> | null;
   campaigns: RuleCampaign[]; adGroups: RuleAdGroup[]; keywords: RuleKeyword[]; targets: RuleTarget[];
   placements: RulePlacement[]; terms: RuleTerm[]; negatives: RuleNegative[];
-  /** Organic rank checks per product and keyword (lower case), oldest first; position null = not in the top 48. */
-  ranks?: Record<string, Record<string, { position: number | null; checkedAt: string }[]>>;
+  /**
+   * Brand Analytics Search Query Performance per product (the visibility rules): one row per week and
+   * search, shares in % (0–100), and the product's pinned terms. A product missing here has no data.
+   */
+  visibility?: Record<string, { rows: VisWeekRow[]; pins: string[] }>;
   /** The range the entity figures cover (the latest bulk export). */
   range: { from: string; to: string } | null;
   today: string;
@@ -282,7 +306,9 @@ export interface Proposal {
   campaign: string; campaignName: string; campaignState: string | null;
   entity: { type: "keyword" | "target" | "search term" | "word" | "gram" | "placement" | "campaign" | "product"; label: string; campaignId: string | null; adGroupId: string | null; keywordId: string | null; targetId: string | null;
     /** Harvest and N-gram winner: the campaign the term goes to; null is "no destination" (nothing to export). */
-    destination?: HarvestDestination | null };
+    destination?: HarvestDestination | null;
+    /** The visibility rules: the search's shares by week, the evidence behind the change. */
+    evidence?: VisEvidence[] };
   current: string; proposed: string; reason: string; confidence: Confidence; effect: string | null;
   changes: BulkChange[];
   /** "word-level" negatives are listed apart from term-level ones. */
@@ -858,49 +884,96 @@ export function runRules(input: RulesInput, config: RulesConfig = DEFAULT_RULES)
     }
   }
 
-  /* ---- Organic rank (Rules 12 and 13) ---- */
-  const ranksFor = (asin: string | null, text: string, r: RuleId) => {
-    const since = new Date(Date.parse(`${input.today}T00:00:00Z`) - (lb(r) - 1) * DAY).toISOString().slice(0, 10);
-    return (asin ? input.ranks?.[asin]?.[text.trim().toLowerCase()] ?? [] : []).filter((h) => h.checkedAt.slice(0, 10) >= since);
-  };
-  const posTxt = (x: number | null) => (x == null ? "not in the top 48" : `#${x}`);
-  for (const k of input.keywords) {
-    const c = campaign.get(k.campaign);
-    if (!c?.campaignId || !c.asin || !live(k.state) || k.bid == null) continue;
-    if (!(input.ranks?.[c.asin]?.[k.text.trim().toLowerCase()] ?? []).length) continue;
-    const label = `${k.text} (${k.matchType.toLowerCase()})`;
-    const entity = { type: "keyword" as const, label, campaignId: c.campaignId, adGroupId: k.adGroupId, keywordId: k.keywordId, targetId: null };
-    if (on("ranked")) {
-      const t = th("ranked");
-      const tacos = input.products[c.asin]?.tacos;
-      // TACoS mode eases off harder: the organic slot is worth more than the ad's ACoS shows.
-      const step = tacos ? t.step * 1.25 : t.step;
-      const last = ranksFor(c.asin, k.text, "ranked").slice(-t.checks);
-      if (last.length === t.checks && last.every((h) => h.position != null && h.position <= t.maxPosition)) {
-        const bid = Math.max(0.02, round2(k.bid * (1 - step / 100)));
-        out.push({
-          ...base("ranked", c), key: `kw:${k.keywordId}`, entity, current: gbp(k.bid), proposed: gbp(bid),
-          reason: `Organic ${last.map((h) => posTxt(h.position)).join(", ")} for "${k.text}" on the last ${t.checks} rank checks: the product already holds a page-one slot. Ads: ${perfTxt(k)}.${tacos ? ` Lowered ${step}% (TACoS mode eases off harder than the usual ${t.step}%).` : ""}`,
-          confidence: confidence(k.clicks, k.orders), effect: `Up to ${step}% less per click on a search the listing wins organically`,
-          changes: [{ kind: "keyword_bid", campaignId: c.campaignId, adGroupId: k.adGroupId, keywordId: k.keywordId, bid }], clicks: k.clicks, orders: k.orders,
-        });
+  /* ---- Search visibility (Rules 12 and 13): Brand Analytics shares, weekly ---- */
+  if (on("vis_strong") || on("vis_slipping")) {
+    const shareTxt = (v: number | null) => (v == null ? "—" : `${v.toFixed(Math.abs(v) < 1 && v !== 0 ? 2 : 1)}%`);
+    const evTxt = (e: VisEvidence[]) => e.map((x) => `week of ${dayTxt(x.week)}: impressions ${shareTxt(x.impressionsShare)}, purchases ${shareTxt(x.purchasesShare)} (${(x.queryImpressions ?? 0).toLocaleString("en-GB")} impressions for the search)`).join("; ");
+    const ev = (r: VisWeekRow): VisEvidence => ({ week: r.week, impressionsShare: r.impressionsShare, purchasesShare: r.purchasesShare, queryImpressions: r.queryImpressions });
+    const addWeeks = (w: string, n: number) => new Date(Date.parse(`${w}T00:00:00Z`) + n * 7 * DAY).toISOString().slice(0, 10);
+    const advertised = [...new Set(input.keywords.filter((k) => live(k.state) && k.bid != null).map((k) => campaign.get(k.campaign)?.asin).filter((a): a is string => !!a))].sort();
+    for (const asin of advertised) {
+      const vis = input.visibility?.[asin];
+      const rows = vis?.rows ?? [];
+      if (!rows.length) {
+        for (const r of ["vis_strong", "vis_slipping"] as RuleId[]) if (on(r)) note(r, `${asin}: no Brand Analytics data (Search Query Performance has no rows for it): skipped`);
+        continue;
       }
-    }
-    const slipHist = ranksFor(c.asin, k.text, "slipping");
-    if (on("slipping") && slipHist.length >= 2) {
-      const t = th("slipping");
-      const [prev, last] = slipHist.slice(-2);
-      const lost = (last.position ?? 49) - (prev.position ?? 49);
-      const p = input.products[c.asin];
-      const a = acosOf(k);
-      if (lost >= t.drop && p && a != null && Number.isFinite(a) && a < p.targetAcos) {
-        const bid = round2(k.bid * (1 + t.step / 100));
+      const byWeek = new Map<string, Map<string, VisWeekRow>>();
+      for (const r of rows) {
+        const m = byWeek.get(r.week) ?? new Map<string, VisWeekRow>();
+        m.set(normTerm(r.query), r);
+        byWeek.set(r.week, m);
+      }
+      const latest = [...byWeek.keys()].sort().at(-1)!;
+      const rowOf = (w: string, q: string) => byWeek.get(w)?.get(q) ?? null;
+      const enough = (r: VisWeekRow | null, min: number) => !!r && (r.queryImpressions ?? 0) >= min;
+      const kwsFor = (q: string, exactOnly: boolean) => input.keywords.filter((k) => {
+        const c = campaign.get(k.campaign);
+        return c?.asin === asin && live(k.state) && k.bid != null && normTerm(k.text) === q && (!exactOnly || isExact(k.matchType));
+      });
+      const lim = input.products[asin]?.limits ?? DEFAULT_LIMITS;
+      const push = (rule: RuleId, k: RuleKeyword, want: number, reason: string, effect: string, evidence: VisEvidence[]) => {
+        const c = campaign.get(k.campaign)!;
+        if (unexportable(rule, c)) return;
+        const lb2 = limitBid(k.bid, want, lim);
+        if ("blocked" in lb2) { note(rule, `"${k.text}" (${k.matchType.toLowerCase()}): ${lb2.blocked}`); return; }
         out.push({
-          ...base("slipping", c), key: `kw:${k.keywordId}`, entity, current: gbp(k.bid), proposed: gbp(bid),
-          reason: `Organic rank for "${k.text}" fell from ${posTxt(prev.position)} to ${posTxt(last.position)} (${lost} places), while its ads sell at ${pct(a)} ACoS, under the ${pct(p.targetAcos, 0)} target: ${perfTxt(k)}.`,
-          confidence: confidence(k.clicks, k.orders), effect: "More ad visibility while organic rank recovers",
-          changes: [{ kind: "keyword_bid", campaignId: c.campaignId, adGroupId: k.adGroupId, keywordId: k.keywordId, bid }], clicks: k.clicks, orders: k.orders,
+          ...base(rule, c), key: `kw:${k.keywordId}`,
+          entity: { type: "keyword", label: `${k.text} (${k.matchType.toLowerCase()})`, campaignId: c.campaignId, adGroupId: k.adGroupId, keywordId: k.keywordId, targetId: null, evidence },
+          current: gbp(k.bid!), proposed: gbp(lb2.bid),
+          reason: `${reason}${lb2.note ? ` Bid limits: ${lb2.note}.` : ""} Ads: ${perfTxt(k)}.`,
+          confidence: confidence(k.clicks, k.orders), effect,
+          changes: [{ kind: "keyword_bid", campaignId: c.campaignId!, adGroupId: k.adGroupId, keywordId: k.keywordId, bid: lb2.bid }], clicks: k.clicks, orders: k.orders,
         });
+      };
+
+      if (on("vis_strong")) {
+        const t = th("vis_strong");
+        const n = Math.max(1, Math.round(t.weeks));
+        const weeks = Array.from({ length: n }, (_, i) => addWeeks(latest, i - n + 1));
+        const tacos = input.products[asin]?.tacos;
+        const step = tacos ? t.step * 1.25 : t.step;
+        const queries = new Set(input.keywords.filter((k) => isExact(k.matchType) && campaign.get(k.campaign)?.asin === asin).map((k) => normTerm(k.text)));
+        for (const q of queries) {
+          const hist = weeks.map((w) => rowOf(w, q));
+          if (hist.some((r) => !r)) continue;
+          if (hist.some((r) => !enough(r, t.minQueryImpressions))) { note("vis_strong", `${asin} "${q}": a week under ${t.minQueryImpressions} impressions for the search doesn't count`); continue; }
+          if (!hist.every((r) => (r!.impressionsShare ?? 0) >= t.minImpressionShare && (r!.purchasesShare ?? 0) >= t.minPurchaseShare)) continue;
+          const evidence = hist.map((r) => ev(r!));
+          for (const k of kwsFor(q, true)) {
+            push("vis_strong", k, Math.max(0.02, round2(k.bid! * (1 - step / 100))),
+              `Brand Analytics: for "${q}" your impression share and purchase share were both at or over ${t.minImpressionShare}% and ${t.minPurchaseShare}% for ${plural(n, "week")} running (${evTxt(evidence)}). The listing already wins this search, so the exact keyword's bid is lowered ${step}%${tacos ? ` (TACoS mode eases off harder than the usual ${t.step}%)` : ""}.`,
+              `Up to ${step}% less per click on a search the listing already wins`, evidence);
+          }
+        }
+      }
+
+      if (on("vis_slipping")) {
+        const t = th("vis_slipping");
+        const cur = [...(byWeek.get(latest)?.values() ?? [])];
+        const terms = trackedTerms(cur.map((r) => ({ ...r, clicksShare: null, purchasesAsin: null })), vis?.pins ?? [], Math.max(1, Math.round(t.topTerms)));
+        for (const q of terms) {
+          const now = rowOf(latest, q);
+          if (!now || now.impressionsShare == null) continue;
+          if (!enough(now, t.minQueryImpressions)) { note("vis_slipping", `${asin} "${q}": the week of ${dayTxt(latest)} had under ${t.minQueryImpressions} impressions for the search: not acted on`); continue; }
+          const before = Array.from({ length: Math.max(1, Math.round(t.avgWeeks)) }, (_, i) => rowOf(addWeeks(latest, -(i + 1)), q))
+            .filter((r): r is VisWeekRow => enough(r, t.minQueryImpressions) && r!.impressionsShare != null).reverse();
+          if (before.length < 2) continue;
+          const avg = before.reduce((a, r) => a + r.impressionsShare!, 0) / before.length;
+          if (!(avg > 0) || now.impressionsShare > avg * (1 - t.drop / 100)) continue;
+          const down = Math.round((1 - now.impressionsShare / avg) * 100);
+          const kws = kwsFor(q, false);
+          if (!kws.length) { note("vis_slipping", `${asin} "${q}": impression share down ${down}% but no live keyword bids on it`); continue; }
+          const evidence = [...before, now].map(ev);
+          for (const k of kws) {
+            const c = campaign.get(k.campaign)!;
+            const limited = signalsOver(c, 14)?.budgetLimitedDays ?? 0;
+            if (limited >= bt.hitDays) { note("vis_slipping", `"${k.text}": ${c.name} ran out of budget on ${limited} of the last 14 days; a higher bid would only spend it sooner (see Budget)`); continue; }
+            push("vis_slipping", k, round2(k.bid! * (1 + t.step / 100)),
+              `Brand Analytics: your impression share on "${q}" fell to ${shareTxt(now.impressionsShare)} in the week of ${dayTxt(latest)}, ${down}% under its ${before.length}-week average of ${shareTxt(avg)} (${evTxt(evidence)}). Raised ${t.step}%, within the bid ceiling and move limit.`,
+              "More ad visibility while organic visibility recovers", evidence);
+          }
+        }
       }
     }
   }
@@ -931,7 +1004,7 @@ export function runRules(input: RulesInput, config: RulesConfig = DEFAULT_RULES)
   }
 
   /* ---- One change per entity; stock and launch weeks come first ---- */
-  const BID_PRIORITY: RuleId[] = ["pause", "bid_down", "ranked", "slipping", "bid_up", "revive"];
+  const BID_PRIORITY: RuleId[] = ["pause", "bid_down", "vis_strong", "vis_slipping", "bid_up", "revive"];
   const guarded = new Set(out.filter((p) => p.rule === "stock_guard").map((p) => p.campaign));
   const SAFE: RuleId[] = ["stock_guard", "harvest", "ngram_winner", "negative", "ngram_negative"];
   const launchWeeks = (asin: string | null) => {
@@ -957,14 +1030,14 @@ export function runRules(input: RulesInput, config: RulesConfig = DEFAULT_RULES)
   out.push(...kept, ...best.values());
 
   // TACoS mode: every rule that compares with the target says how it was set.
-  const TARGET_RULES: RuleId[] = ["harvest", "ngram_winner", "bid_down", "bid_up", "placement", "budget", "slipping"];
+  const TARGET_RULES: RuleId[] = ["harvest", "ngram_winner", "bid_down", "bid_up", "placement", "budget"];
   for (const x of out) {
     const pr = x.asin ? input.products[x.asin] : null;
     if (!pr?.tacos || !TARGET_RULES.includes(x.rule)) continue;
     const tc = pr.tacos;
     x.reason += ` TACoS mode: target TACoS ${pct(tc.targetTacos, 0)}${tc.adShare ? ` ÷ ${pct(tc.adShare, 0)} ad share of sales = ${pct(pr.targetAcos, 0)} ACoS allowed${tc.capped ? " (capped at 100%)" : ""}` : " (no split of ad and organic sales yet: used as the ACoS target)"}.`;
   }
-  for (const x of out) if (x.rule === "ranked" && x.asin && input.products[x.asin]?.tacos && !/TACoS mode/.test(x.reason)) x.reason += " TACoS mode.";
+  for (const x of out) if (x.rule === "vis_strong" && x.asin && input.products[x.asin]?.tacos && !/TACoS mode/.test(x.reason)) x.reason += " TACoS mode.";
 
   out.sort((a, b) => (a.asin ?? "~").localeCompare(b.asin ?? "~") || RULE_ORDER[a.rule] - RULE_ORDER[b.rule] || CONF_ORDER[a.confidence] - CONF_ORDER[b.confidence] || b.clicks - a.clicks);
   return { proposals: out, notes };

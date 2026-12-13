@@ -12,5 +12,5 @@ Use **product page → Keywords → Visibility** instead: your weekly share of s
 ## What stays
 
 - Checks already saved stay in the database. The keyword bank's **Last rank check** column shows the latest one.
-- The **Ranked — ease off** and **Slipping** rules ([Ads: rules and proposals](/help/howto/ads-rules-and-proposals)) only use checks from their lookback (30 days for Ranked, 14 for Slipping). No new checks come in, so they stop proposing anything once the last check is older than that.
+- The **Ranked — ease off** and **Slipping** rules were replaced in Step 7.8b by **Strong organic visibility — ease off** and **Visibility slipping**, which read your Brand Analytics shares instead ([Ads: rules and proposals](/help/howto/ads-rules-and-proposals)). Old proposals from the rank rules keep their name in the history.
 - An older extension that still has **Check ranks** gets an error from the app ("Rank checks were removed"). Update the extension to 0.10.0.

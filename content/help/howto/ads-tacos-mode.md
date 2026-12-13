@@ -17,7 +17,7 @@ On the product's **Price, costs and target**: **Optimise for** → **TACoS**, an
 
 **Break-even TACoS** = margin ÷ price. The ads may take the whole margin of every unit sold, organic and ad, before the product loses money, not just the margin on the units the ads sold. The panel shows the figure, and the units split.
 
-The rules still see each keyword's ACoS, so TACoS mode turns the target TACoS into the ACoS it allows: target TACoS ÷ the ad share of sales (ad sales ÷ all sales), capped at 100%. At a 20% target TACoS with half the sales from ads, keywords may run at 40% ACoS. The product's target on its product page, its search-term chips and the bid rules all use that, and each reason ends "TACoS mode: target TACoS 20% ÷ 50% ad share of sales = 40% ACoS allowed". **Ranked — ease off** lowers bids 25% instead of 20%: an organic page-one slot is worth more in this mode.
+The rules still see each keyword's ACoS, so TACoS mode turns the target TACoS into the ACoS it allows: target TACoS ÷ the ad share of sales (ad sales ÷ all sales), capped at 100%. At a 20% target TACoS with half the sales from ads, keywords may run at 40% ACoS. The product's target on its product page, its search-term chips and the bid rules all use that, and each reason ends "TACoS mode: target TACoS 20% ÷ 50% ad share of sales = 40% ACoS allowed". **Strong organic visibility — ease off** lowers bids 25% instead of 20%: a search the listing already wins is worth more in this mode.
 
 ## Listing health
 

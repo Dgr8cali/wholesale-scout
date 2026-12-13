@@ -55,6 +55,10 @@ Alerts need both weeks to be in. Weeks fetched in the first 13-week backfill rai
 
 The **Visibility** email ([Email notifications](/help/howto/email-notifications)) is weekly and **off by default**. When it's on, it sends each product's score, the change, and the week's alerts, once a week when the week's data is in.
 
+## Rules that use it
+
+Two Ads rules read these shares every week: **Strong organic visibility — ease off** (lowers an exact keyword's bid when you already win its search) and **Visibility slipping** (raises the bid when a pinned or top-10 term's impression share drops 30% or more under its 4-week average). See [Ads: rules and proposals](/help/howto/ads-rules-and-proposals).
+
 ## Claude
 
 The MCP tool `get_visibility(product)` returns the same view as the page. It only reads data.

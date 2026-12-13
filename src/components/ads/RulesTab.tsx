@@ -85,7 +85,7 @@ function RuleCard({ meta, cfg, changed, dry, running, onEdit, onSave, onReset }:
       </div>
       <div className="grid grid-cols-2 gap-x-3 gap-y-2 sm:grid-cols-3">
         {meta.lookback != null && (
-          <label className="space-y-1" title="The days of data this rule reads, to the latest import: search terms from the imports in the window, daily rows in it, rank checks in it">
+          <label className="space-y-1" title="The days of data this rule reads, to the latest import: search terms from the imports in the window, daily rows in it">
             <span className="field-label">Looks back over</span>
             <NativeSelect className="w-full" value={String(cfg.lookbackDays ?? meta.lookback)} onChange={(e) => onEdit({ lookbackDays: Number(e.target.value) })}>
               {LOOKBACKS.map((d) => <NativeSelectOption key={d} value={d}>{d} days{d === meta.lookback ? " (default)" : ""}</NativeSelectOption>)}

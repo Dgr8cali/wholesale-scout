@@ -6,6 +6,7 @@ import "server-only";
  * here sends anything to Amazon.
  */
 import { normTerm } from "../ads/lists";
+import type { VisWeekRow } from "../ads/rules";
 import { ukDate } from "../adsapi/reports";
 import { recentWeeks } from "../keywords/finder";
 import { inListing, type InListing, type ListingText } from "../keywords/reverseAsin";
@@ -36,6 +37,27 @@ const toVis = (r: SqpRaw): VisRow => ({
 
 async function sqpRows(asin: string, from: string): Promise<VisRow[]> {
   return (await selectAll<SqpRaw>("kw_sqp_weekly", SQP_COLS, ["week_start", "query"], (q) => q.eq("asin", asin).gte("week_start", from)).catch(() => [] as SqpRaw[])).map(toVis);
+}
+
+/**
+ * The visibility rules' input (Step 7.8b): each product's stored SQP rows over the last `weeks` weeks
+ * (with the search's own impressions, so a thin week is left alone) and its pins. A product with no
+ * rows is left out: the rules say "no Brand Analytics data" for it.
+ */
+export async function visibilityInput(asins: string[], weeks = 9, now = new Date()): Promise<Record<string, { rows: VisWeekRow[]; pins: string[] }>> {
+  const list = [...new Set(asins.map((a) => a.toUpperCase()))];
+  if (!list.length) return {};
+  const from = addDays(ukDate(now), -7 * (weeks + 1));
+  const rows: (SqpRaw & { impressions_total: number | null })[] = [];
+  for (const c of chunks(list, 50)) rows.push(...(await selectAll<SqpRaw & { impressions_total: number | null }>("kw_sqp_weekly", `${SQP_COLS}, impressions_total`, ["asin", "week_start", "query"], (q) => q.in("asin", c).gte("week_start", from)).catch(() => [])));
+  const pins = await selectAll<{ asin: string; term: string }>("kw_visibility_pins", "asin, term", ["asin", "term"], (q) => q.in("asin", list)).catch(() => [] as { asin: string; term: string }[]);
+  const out: Record<string, { rows: VisWeekRow[]; pins: string[] }> = {};
+  for (const r of rows) {
+    const v = toVis(r);
+    (out[r.asin] ??= { rows: [], pins: [] }).rows.push({ week: v.week, query: v.query, volume: v.volume, queryImpressions: num(r.impressions_total), impressionsShare: v.impressionsShare, purchasesShare: v.purchasesShare, impressionsAsin: v.impressionsAsin });
+  }
+  for (const p of pins) if (out[p.asin]) out[p.asin].pins.push(p.term);
+  return out;
 }
 
 export async function pinsOf(asin: string): Promise<string[]> {

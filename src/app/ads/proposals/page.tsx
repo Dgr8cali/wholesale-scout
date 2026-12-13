@@ -16,7 +16,7 @@ import { useTab } from "@/lib/ui/useTab";
 import { PageHeader } from "@/components/ui/page-header";
 import { StatusChip, type Tone } from "@/components/ui/status-chip";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
-import { RULE_IDS, RULE_LABEL, type Confidence, type RuleId } from "@/lib/ads/rules";
+import { RULE_IDS, RULE_LABEL, type Confidence, type LegacyRuleId, type RuleId, type VisEvidence } from "@/lib/ads/rules";
 import type { HarvestDestination } from "@/lib/ads/destination";
 import { ProductPicker, useAdsProduct } from "@/components/ads/ProductPicker";
 import { AdTypeTag } from "@/components/ads/AdTypeBits";
@@ -24,9 +24,12 @@ import { api } from "@/lib/ui/client";
 import type { NgramData } from "@/components/ads/NgramsTab";
 import { TableSkeleton } from "@/components/ui/skeletons";
 
+/** A removed rule (its old approved proposals) sorts last. */
+const ruleOrder = (r: RuleId | LegacyRuleId) => { const i = RULE_IDS.indexOf(r as RuleId); return i < 0 ? RULE_IDS.length : i; };
+
 interface Row {
-  id: string; rule: RuleId; asin: string | null; campaign: string | null; campaign_name: string | null; campaign_state: string | null;
-  entity: { type: string; label: string; keywordId: string | null; targetId: string | null; adGroupId: string | null; campaignId: string | null; destination?: HarvestDestination | null };
+  id: string; rule: RuleId | LegacyRuleId; asin: string | null; campaign: string | null; campaign_name: string | null; campaign_state: string | null;
+  entity: { type: string; label: string; keywordId: string | null; targetId: string | null; adGroupId: string | null; campaignId: string | null; destination?: HarvestDestination | null; evidence?: VisEvidence[] };
   current_value: string | null; proposed_value: string | null; reason: string; confidence: Confidence; effect: string | null; grp: string | null;
   clicks: number; orders: number; status: "open" | "approved";
   /** SB and SD proposals carry their ad type on each change: sent by Apply now only (no bulk sheet, never auto). */
@@ -78,7 +81,7 @@ function AdsProposals() {
 
   const shown = useMemo(() => (data?.proposals ?? []).filter((p) => (!pick || p.asin === pick) && (!rule || p.rule === rule) && (!conf || p.confidence === conf) && (!campaign || p.campaign === campaign)), [data, pick, rule, conf, campaign]);
   // Product, then the rules' order, then the most confident first.
-  const rows = useMemo(() => [...shown].sort((a, b) => (a.asin ?? "").localeCompare(b.asin ?? "") || RULE_IDS.indexOf(a.rule) - RULE_IDS.indexOf(b.rule) || CONF_RANK[b.confidence] - CONF_RANK[a.confidence]), [shown]);
+  const rows = useMemo(() => [...shown].sort((a, b) => (a.asin ?? "").localeCompare(b.asin ?? "") || ruleOrder(a.rule) - ruleOrder(b.rule) || CONF_RANK[b.confidence] - CONF_RANK[a.confidence]), [shown]);
 
   if (error) return <ErrorState title="Couldn't load the proposals" message={error} />;
   if (!data) return <TableSkeleton rows={8} columns={7} />;
@@ -158,10 +161,10 @@ function AdsProposals() {
         </div>
       ),
     },
-    { id: "rule", header: "Rule", sortValue: (p) => RULE_IDS.indexOf(p.rule), cell: (p) => <span className="whitespace-nowrap">{RULE_LABEL[p.rule]}{p.grp === "word-level" && <span className="block text-meta text-muted-foreground">word-level</span>}</span> },
+    { id: "rule", header: "Rule", sortValue: (p) => ruleOrder(p.rule), cell: (p) => <span className="whitespace-nowrap">{RULE_LABEL[p.rule]}{p.grp === "word-level" && <span className="block text-meta text-muted-foreground">word-level</span>}</span> },
     { id: "change", header: "Change", mobile: 1, sortValue: (p) => p.proposed_value, cell: (p) => <><span className="whitespace-nowrap"><span className="text-muted-foreground">{p.current_value}</span> → {noDestination(p) ? <StatusChip tone="warn">No destination</StatusChip> : <b>{p.proposed_value}</b>}</span>
       {p.entity.destination && <span className="block text-meta text-muted-foreground">Goes to <b className="text-foreground">{p.entity.destination.name}</b> ({p.entity.destination.by === "you" ? "set by you" : "automatic"})</span>}</> },
-    { id: "reason", header: "Reason", sortValue: (p) => p.reason, className: "min-w-[18rem]", cell: (p) => <><p>{p.reason}</p>{p.effect && <p className="text-meta text-muted-foreground">{p.effect}</p>}</> },
+    { id: "reason", header: "Reason", sortValue: (p) => p.reason, className: "min-w-[18rem]", cell: (p) => <><p>{p.reason}</p>{p.entity.evidence?.length ? <Evidence rows={p.entity.evidence} /> : null}{p.effect && <p className="text-meta text-muted-foreground">{p.effect}</p>}</> },
     { id: "confidence", header: "Confidence", mobile: 2, sortValue: (p) => CONF_RANK[p.confidence], cell: (p) => <StatusChip tone={CONF_TONE[p.confidence]} title="Low under 10 clicks, medium 10–29, high from 30 clicks or 3 orders">{p.confidence}</StatusChip> },
     {
       id: "act", header: <span className="sr-only">Actions</span>, mobile: 3, className: "text-right whitespace-nowrap",
@@ -299,5 +302,19 @@ function NgramCard({ d }: { d: NgramData }) {
         </span>
       ))}</div>
     </section>
+  );
+}
+
+/** The visibility rules' evidence: the search's shares by week (Brand Analytics). */
+function Evidence({ rows }: { rows: VisEvidence[] }) {
+  const f = (v: number | null) => (v == null ? "—" : `${v.toFixed(Math.abs(v) < 1 && v !== 0 ? 2 : 1)}%`);
+  return (
+    <table className="mt-1 text-meta tabular-nums">
+      <caption className="sr-only">Your shares of the search, by week</caption>
+      <thead><tr className="text-muted-foreground"><th scope="col" className="pr-3 text-left font-normal">Week of</th><th scope="col" className="pr-3 text-right font-normal">Impressions</th><th scope="col" className="pr-3 text-right font-normal">Purchases</th><th scope="col" className="text-right font-normal">Search impr.</th></tr></thead>
+      <tbody>{rows.map((r) => (
+        <tr key={r.week}><td className="pr-3">{new Date(`${r.week}T00:00:00Z`).toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: "UTC" })}</td><td className="pr-3 text-right">{f(r.impressionsShare)}</td><td className="pr-3 text-right">{f(r.purchasesShare)}</td><td className="text-right">{(r.queryImpressions ?? 0).toLocaleString("en-GB")}</td></tr>
+      ))}</tbody>
+    </table>
   );
 }

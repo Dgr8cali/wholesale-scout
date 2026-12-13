@@ -119,15 +119,15 @@ describe("the rules: windows, lists, TACoS, listing health", () => {
     expect(bl.changes).toEqual([{ kind: "create_negative", campaignId: "111", adGroupId: null, text: "free", matchType: "Negative phrase" }]);
   });
 
-  it("4. TACoS mode: the reasons say so, and Ranked eases off 25%", () => {
+  it("4. TACoS mode: the reasons say so, and Strong organic visibility eases off 25%", () => {
     const tacos = { targetTacos: 0.2, adShare: 0.5, capped: false };
     const r = runRules(input({ products: { B000000001: { asin: "B000000001", price: 20, targetAcos: 0.4, sku: "SKU1", tacos } }, keywords: [kw({ clicks: 30, cost: 15, orders: 1, sales: 20 })] }));
     const down = r.proposals.find((p) => p.rule === "bid_down")!;
     expect(down.reason).toMatch(/TACoS mode: target TACoS 20% ÷ 50% ad share of sales = 40% ACoS allowed\.$/);
-    const ranks = { B000000001: { kw: [5, 3, 8].map((position, i) => ({ position, checkedAt: `2026-09-2${i}` })) } };
-    const ranked = runRules(input({ products: { B000000001: { asin: "B000000001", price: 20, targetAcos: 0.4, sku: "SKU1", tacos } }, keywords: [kw({ clicks: 5, cost: 1, orders: 1, sales: 20 })], ranks })).proposals[0];
-    expect(ranked).toMatchObject({ rule: "ranked", current: "£0.50", proposed: "£0.38" }); // −25%, not −20%
-    expect(ranked.reason).toMatch(/Lowered 25% \(TACoS mode eases off harder than the usual 20%\)/);
+    const rows = [["2026-09-13", 12, 11], ["2026-09-20", 15, 14]].map(([week, imp, pur]) => ({ week: week as string, query: "kw", volume: 1000, queryImpressions: 5000, impressionsShare: imp as number, purchasesShare: pur as number, impressionsAsin: 100 }));
+    const eased = runRules(input({ products: { B000000001: { asin: "B000000001", price: 20, targetAcos: 0.4, sku: "SKU1", tacos } }, keywords: [kw({ matchType: "Exact", clicks: 5, cost: 1, orders: 1, sales: 20 })], visibility: { B000000001: { rows, pins: [] } } })).proposals[0];
+    expect(eased).toMatchObject({ rule: "vis_strong", current: "£0.50", proposed: "£0.38" }); // −25%, not −20%
+    expect(eased.reason).toMatch(/lowered 25% \(TACoS mode eases off harder than the usual 20%\)/);
   });
 
   it("5. a listing problem holds Bid up back, and says so", () => {

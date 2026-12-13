@@ -27,7 +27,7 @@ export const GOAL_ABOUT: Record<Goal, string> = {
 };
 export const isGoal = (v: unknown): v is Goal => typeof v === "string" && (GOALS as readonly string[]).includes(v);
 
-/** The rules a goal switches on or off. The rest (Revive, Stock guard, Ranked, Slipping) keep their own settings. */
+/** The rules a goal switches on or off. The rest (Revive, Stock guard and the two visibility rules) keep their own settings. */
 export const GOAL_RULES = ["harvest", "ngram_winner", "bid_up", "bid_down", "placement", "negative", "ngram_negative", "pause", "budget"] as const satisfies readonly RuleId[];
 export type GoalRule = (typeof GOAL_RULES)[number];
 
@@ -345,7 +345,7 @@ export function runGoalRules(input: RulesInput, config: RulesConfig, goals: Reco
   return { proposals, notes };
 }
 
-const GOAL_ORDER: RuleId[] = ["harvest", "negative", "bid_down", "bid_up", "pause", "placement", "budget", "revive", "ngram_negative", "ngram_winner", "stock_guard", "ranked", "slipping"];
+const GOAL_ORDER: RuleId[] = ["harvest", "negative", "bid_down", "bid_up", "pause", "placement", "budget", "revive", "ngram_negative", "ngram_winner", "stock_guard", "vis_strong", "vis_slipping"];
 
 /** The goal a launch plan's phase maps to: weeks 1–7 Launch, steady state Grow. */
 export const PHASE_GOAL: Record<"launch" | "steady", Goal> = { launch: "launch", steady: "grow" };

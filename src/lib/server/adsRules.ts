@@ -10,7 +10,8 @@ import { assertGoalAllowed, resolveGoals } from "./adsGoals";
 import { applySettings, limitsFrom } from "./adsApply";
 import { changesAdType, tagAdType, type AdType } from "../ads/adType";
 import { listsByAsin } from "./adsKeywords";
-import { createBatch, entityState, guardsByAsin, launchPlans, rankHistory, stockByAsin } from "./adsOps";
+import { createBatch, entityState, guardsByAsin, launchPlans, stockByAsin } from "./adsOps";
+import { visibilityInput } from "./visibility";
 import { chunks, db, must, selectAll } from "./db";
 
 /* ===================== rule settings ===================== */
@@ -70,8 +71,9 @@ async function rulesInput(goalOverride?: { asin: string; goal: Goal }): Promise<
     history.set(k, [...(history.get(k) ?? []), { from: r.date_from as string, to: r.date_to as string, impressions: n(r.impressions), orders: Number(r.orders) }]);
   }
 
-  // Stock (days of cover), stock-guard values to restore, launch plans and rank checks.
-  const [stock, guards, plans, ranks, lists, settings] = await Promise.all([stockByAsin(dash.asins.map((a) => a.asin)), guardsByAsin(), launchPlans(), rankHistory(), listsByAsin(dash.asins.map((a) => a.asin)), adsSettings()]);
+  // Stock (days of cover), stock-guard values to restore, launch plans, Brand Analytics visibility and the bid limits.
+  const [stock, guards, plans, visibility, lists, settings, apply] = await Promise.all([stockByAsin(dash.asins.map((a) => a.asin)), guardsByAsin(), launchPlans(), visibilityInput(dash.asins.map((a) => a.asin)), listsByAsin(dash.asins.map((a) => a.asin)), adsSettings(), applySettings()]);
+  const limitOf = limitsFrom(apply);
   const products: RulesInput["products"] = {};
   for (const a of dash.asins) {
     const sku = ads.find((p) => p.asin === a.asin && !/archived/i.test(p.state ?? ""))?.sku ?? null;
@@ -84,6 +86,7 @@ async function rulesInput(goalOverride?: { asin: string; goal: Goal }): Promise<
       tacos: i?.acosForTacos && i.targetTacos != null ? { targetTacos: i.targetTacos, adShare: i.acosForTacos.adShare, capped: i.acosForTacos.capped } : null,
       harvestCampaignId: a.harvestCampaignId,
       listingProblem: i?.health.status === "problem" ? i.health.message : null,
+      limits: (({ floor, ceiling, maxMovePct }) => ({ floor, ceiling, maxMovePct }))(limitOf(a.asin)),
     };
   }
 
@@ -124,7 +127,7 @@ async function rulesInput(goalOverride?: { asin: string; goal: Goal }): Promise<
     placements: (placements as Record<string, unknown>[]).map((p) => ({ campaign: p.campaign as string, placement: p.placement as string, percentage: n(p.percentage), ...perf(p) })),
     terms: [...terms.values()],
     negatives: (negatives as Record<string, unknown>[]).map((x) => ({ campaign: x.campaign as string, adGroupId: x.ad_group_id as string | null, text: x.keyword_text as string, matchType: x.match_type as string })),
-    ranks: Object.fromEntries(Object.entries(ranks).map(([asin, ks]) => [asin, Object.fromEntries(Object.entries(ks).map(([k, hs]) => [k, hs.map((h) => ({ position: h.position, checkedAt: h.checkedAt }))]))])),
+    visibility,
     range, today: new Date().toISOString().slice(0, 10),
     // Per import range, so each rule counts only the ranges in its window.
     termRows: (all.terms as Record<string, unknown>[]).map((r) => ({

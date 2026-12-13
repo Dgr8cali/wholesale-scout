@@ -186,15 +186,96 @@ describe("rules on made-up data", () => {
     expect(guard({ ...pill, fulfillable: 16, fbaUnitsPerDay: 2, fbaDaysOfCover: 8 })).toMatchObject({ rule: "stock_guard", proposed: expect.stringMatching(/^budget −/) });
   });
 
-  it("Rules 12 and 13: ranked eases off, slipping raises; one bid change per keyword", () => {
-    const ranks = (ps: (number | null)[]) => ({ B000000001: { kw: ps.map((position, i) => ({ position, checkedAt: `2026-09-2${i}` })) } });
-    const ranked = runRules(input({ keywords: [kw({ clicks: 5, cost: 1, orders: 1, sales: 20 })], ranks: ranks([5, 3, 8]) })).proposals;
-    expect(ranked).toMatchObject([{ rule: "ranked", current: "£0.50", proposed: "£0.40" }]);
-    const slip = runRules(input({ keywords: [kw({ clicks: 5, cost: 1, orders: 1, sales: 20 })], ranks: ranks([4, 15]) })).proposals;
-    expect(slip).toMatchObject([{ rule: "slipping", proposed: "£0.55" }]);
-    expect(slip[0].reason).toMatch(/fell from #4 to #15 \(11 places\)/);
-    // Bid down outranks ranked on the same keyword.
-    const both = runRules(input({ keywords: [kw({ clicks: 12, cost: 6 })], ranks: ranks([2, 2, 2]) })).proposals;
+  /** SQP rows for one search: one per week (Sundays from 2026-08-23), shares in %. */
+  const vis = (query: string, weeks: [number, number, number?][], pins: string[] = []) => ({
+    B000000001: {
+      pins,
+      rows: weeks.map(([imp, pur, total], i) => ({
+        week: new Date(Date.UTC(2026, 7, 23) + i * 7 * 86_400_000).toISOString().slice(0, 10), query, volume: 1000,
+        queryImpressions: total ?? 5000, impressionsShare: imp, purchasesShare: pur, impressionsAsin: imp * 50,
+      })),
+    },
+  });
+  const exact = (o: Record<string, unknown> = {}) => kw({ text: "pill box", matchType: "Exact", clicks: 5, cost: 1, orders: 1, sales: 20, ...o });
+
+  it("Rule 12: strong organic visibility eases off an exact keyword after 2 weeks at both thresholds", () => {
+    const r = runRules(input({ keywords: [exact()], visibility: vis("pill box", [[5, 2], [12, 11], [15, 14]]) }));
+    expect(r.proposals).toMatchObject([{ rule: "vis_strong", current: "£0.50", proposed: "£0.40" }]);
+    const p = r.proposals[0];
+    expect(p.entity.evidence).toEqual([
+      { week: "2026-08-30", impressionsShare: 12, purchasesShare: 11, queryImpressions: 5000 },
+      { week: "2026-09-06", impressionsShare: 15, purchasesShare: 14, queryImpressions: 5000 },
+    ]);
+    expect(p.reason).toMatch(/both at or over 10% and 10% for 2 weeks running \(week of 30 Aug: impressions 12\.0%, purchases 11\.0%/);
+    // One week under a threshold (purchases 9%): nothing.
+    expect(runRules(input({ keywords: [exact()], visibility: vis("pill box", [[12, 9], [15, 14]]) })).proposals).toEqual([]);
+    // Only one week held: not 2 running.
+    expect(runRules(input({ keywords: [exact()], visibility: vis("pill box", [[15, 14]]) })).proposals).toEqual([]);
+    // A broad keyword on the same search isn't touched.
+    expect(runRules(input({ keywords: [exact({ matchType: "Broad" })], visibility: vis("pill box", [[12, 11], [15, 14]]) })).proposals).toEqual([]);
+    // Thresholds are editable.
+    const cfg = mergeRules({ vis_strong: { thresholds: { minImpressionShare: 20 } } });
+    expect(runRules(input({ keywords: [exact()], visibility: vis("pill box", [[12, 11], [15, 14]]) }), cfg).proposals).toEqual([]);
+  });
+
+  it("Rule 12 respects the bid floor and the move limit", () => {
+    const limits = { floor: 0.45, ceiling: 0.8, maxMovePct: 25 };
+    const r = runRules(input({ products: { B000000001: { asin: "B000000001", price: 20, targetAcos: 0.3, sku: "SKU1", limits } }, keywords: [exact()], visibility: vis("pill box", [[12, 11], [15, 14]]) }));
+    expect(r.proposals[0]).toMatchObject({ rule: "vis_strong", proposed: "£0.45" });
+    expect(r.proposals[0].reason).toMatch(/Bid limits: £0\.45 \(£0\.45 floor\) instead of £0\.40/);
+    // Already at the floor: blocked, with a note.
+    const atFloor = runRules(input({ products: { B000000001: { asin: "B000000001", price: 20, targetAcos: 0.3, sku: "SKU1", limits } }, keywords: [exact({ bid: 0.45 })], visibility: vis("pill box", [[12, 11], [15, 14]]) }));
+    expect(atFloor.proposals).toEqual([]);
+    expect(atFloor.notes.vis_strong?.join(" ")).toMatch(/can't move towards/);
+  });
+
+  it("Rule 13: visibility slipping raises the bid when impression share is 30% under its 4-week average", () => {
+    // 4 weeks at 10% then 7%: exactly 30% down.
+    const r = runRules(input({ keywords: [exact({ matchType: "Phrase" })], visibility: vis("pill box", [[10, 0], [10, 0], [10, 0], [10, 0], [7, 0]]) }));
+    expect(r.proposals).toMatchObject([{ rule: "vis_slipping", current: "£0.50", proposed: "£0.55" }]);
+    expect(r.proposals[0].entity.evidence).toHaveLength(5);
+    expect(r.proposals[0].reason).toMatch(/fell to 7\.0% in the week of 20 Sept, 30% under its 4-week average of 10\.0%/);
+    // 29% down: nothing.
+    expect(runRules(input({ keywords: [exact()], visibility: vis("pill box", [[10, 0], [10, 0], [10, 0], [10, 0], [7.1, 0]]) })).proposals).toEqual([]);
+    // Capped by the ceiling.
+    const limits = { floor: 0.2, ceiling: 0.52, maxMovePct: 25 };
+    const capped = runRules(input({ products: { B000000001: { asin: "B000000001", price: 20, targetAcos: 0.3, sku: "SKU1", limits } }, keywords: [exact()], visibility: vis("pill box", [[10, 0], [10, 0], [10, 0], [10, 0], [5, 0]]) }));
+    expect(capped.proposals[0]).toMatchObject({ proposed: "£0.52" });
+  });
+
+  it("Rule 13: only pinned or top-10 terms, and not while the campaign runs out of budget", () => {
+    // 11 bigger searches push "pill box" out of the top 10, unless it's pinned.
+    const big = Array.from({ length: 11 }, (_, i) => ({ week: "2026-09-20", query: `big ${i}`, volume: 9000, queryImpressions: 5000, impressionsShare: 5, purchasesShare: 0, impressionsAsin: 250 }));
+    const base = vis("pill box", [[10, 0], [10, 0], [10, 0], [10, 0], [5, 0]]);
+    const crowded = { B000000001: { ...base.B000000001, rows: [...base.B000000001.rows, ...big] } };
+    expect(runRules(input({ keywords: [exact()], visibility: crowded })).proposals).toEqual([]);
+    expect(runRules(input({ keywords: [exact()], visibility: { B000000001: { ...crowded.B000000001, pins: ["Pill Box"] } } })).proposals).toMatchObject([{ rule: "vis_slipping" }]);
+    // Out of budget 4 of the last 7 days: held, with a note.
+    const daily = Array.from({ length: 7 }, (_, i) => ({ date: `2026-09-${24 + i}`, impressions: 500, clicks: 20, cost: i < 4 ? 10 : 5, orders: 2, sales: 40 }));
+    const held = runRules(input({ campaigns: [camp({ daily })], keywords: [exact()], visibility: base }), mergeRules({ budget: { enabled: false } }));
+    expect(held.proposals.filter((p) => p.rule === "vis_slipping")).toEqual([]);
+    expect(held.notes.vis_slipping?.join(" ")).toMatch(/ran out of budget on 4 of the last 14 days/);
+  });
+
+  it("both: skip a product with no SQP data, and never act on a week under 50 impressions for the search", () => {
+    const none = runRules(input({ keywords: [exact()] }));
+    expect(none.proposals).toEqual([]);
+    expect(none.notes.vis_strong).toEqual(["B000000001: no Brand Analytics data (Search Query Performance has no rows for it): skipped"]);
+    expect(none.notes.vis_slipping).toEqual(["B000000001: no Brand Analytics data (Search Query Performance has no rows for it): skipped"]);
+    // Strong: the latest week had 49 impressions for the search.
+    const thinStrong = runRules(input({ keywords: [exact()], visibility: vis("pill box", [[12, 11, 5000], [15, 14, 49]]) }));
+    expect(thinStrong.proposals).toEqual([]);
+    expect(thinStrong.notes.vis_strong?.[0]).toMatch(/under 50 impressions/);
+    // Slipping: the drop week had 49.
+    const thinSlip = runRules(input({ keywords: [exact()], visibility: vis("pill box", [[10, 0], [10, 0], [10, 0], [10, 0], [5, 0, 49]]) }));
+    expect(thinSlip.proposals).toEqual([]);
+    expect(thinSlip.notes.vis_slipping?.[0]).toMatch(/under 50 impressions for the search: not acted on/);
+    // Thin earlier weeks don't count towards the average (here only 1 left: no average, nothing).
+    expect(runRules(input({ keywords: [exact()], visibility: vis("pill box", [[10, 0, 10], [10, 0, 10], [10, 0, 10], [10, 0], [5, 0]]) })).proposals).toEqual([]);
+  });
+
+  it("bid down outranks the visibility rules on the same keyword", () => {
+    const both = runRules(input({ keywords: [exact({ clicks: 12, cost: 6, orders: 0, sales: 0 })], visibility: vis("pill box", [[12, 11], [15, 14]]) })).proposals;
     expect(both.map((p) => p.rule)).toEqual(["bid_down"]);
   });
 

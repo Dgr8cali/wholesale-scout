@@ -163,7 +163,8 @@ const LAUNCH_ACTION: Record<string, string> = {
 
 const RULE_WORDS: Record<string, string> = {
   bid_down: "bid-down", bid_up: "bid-up", negative: "negative", harvest: "harvest", pause: "pause", placement: "placement change", budget: "budget change",
-  revive: "revive", ngram_negative: "n-gram negative", ngram_winner: "n-gram winner", stock_guard: "stock guard", ranked: "rank keyword", slipping: "slipping keyword",
+  revive: "revive", ngram_negative: "n-gram negative", ngram_winner: "n-gram winner", stock_guard: "stock guard", vis_strong: "visibility ease-off", vis_slipping: "visibility slipping",
+  ranked: "rank keyword", slipping: "slipping keyword",
 };
 
 /**

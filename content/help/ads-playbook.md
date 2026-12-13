@@ -70,7 +70,8 @@ The four campaigns (three for the 2-pack):
 | **Placement** | Approve. It only raises a placement that's both better than its campaign and itself near the target. |
 | **N-gram negative / winner** | Read the examples in the reason ("cat" in "cat car seat belt", "cat harness belt"…): one word wasting across several terms. Check the word can't be part of a good term, then approve. See [N-grams](/ads/keywords?tab=ngrams). |
 | **Stock guard** | Approve: it slows the ads before stock runs out, and proposes restoring the old values once stock is back. |
-| **Ranked — ease off** | Approve once organic rank is page one: the ad pays for a slot the listing already holds. |
+| **Strong organic visibility — ease off** | Approve when the shares by week on the proposal are steady: you already win that search, so the ad pays for visibility you'd get anyway. |
+| **Visibility slipping** | Check the listing and ad change markers on the Visibility sparkline first: if a listing change caused the drop, fix that rather than paying more. |
 
 **Confidence** is high from 30 clicks or 3 orders, medium from 10 clicks, low under 10. Low-confidence bid changes can wait a week.
 
