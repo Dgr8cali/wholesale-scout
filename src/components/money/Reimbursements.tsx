@@ -88,7 +88,7 @@ export function Reimbursements() {
     setBusy("refresh");
     try {
       const r = await api<{ started: boolean; pass: string | null; reason?: string }>("/api/reimbursements/refresh", { method: "POST" });
-      if (r.started) toast.success(r.pass === "backfill" ? "Reading 18 months of reports: it carries on in the background (about a report a minute)" : "Reading the recent weeks: it carries on in the background");
+      if (r.started) toast.success(r.pass === "backfill" ? "Reading 18 months of reports: it carries on in the background (about an hour)" : "Reading the recent weeks: it carries on in the background");
       else toast.info(r.reason ?? "Already running");
       await load();
     } catch (e) { toast.error((e as Error).message); } finally { setBusy(null); }
@@ -146,7 +146,7 @@ export function Reimbursements() {
       <div role="status" className="flex flex-wrap items-start justify-between gap-3 text-sm text-muted-foreground">
         <div className="space-y-1">
           {!data.configured && <p className="text-danger">SP-API isn&apos;t set up on the server (SPAPI_*): nothing can be read.</p>}
-          {s.pass && <p>Reading Amazon&apos;s reports ({s.pass === "backfill" ? "the last 18 months" : "the recent weeks"}): {s.queue.requested} with Amazon, {s.queue.queued} to ask for. It carries on in the background, about a report a minute.</p>}
+          {s.pass && <p>Reading Amazon&apos;s reports ({s.pass === "backfill" ? "the last 18 months" : "the recent weeks"}): {s.queue.requested} with Amazon, {s.queue.queued} to ask for. It carries on in the background, a few reports every 5 minutes.</p>}
           {!s.pass && <p>{s.lastFinishedAt ? <>Last read {when(s.lastFinishedAt)}. The next from 05:45 UK.</> : "Not read yet: the first read (18 months) starts on its own within a minute or two, or press Refresh now."}</p>}
           {s.lastError && <p className="text-danger">Last error: {s.lastError}</p>}
           {missing.map(([k, v]) => <p key={k} className="text-warn-ink">{SOURCE[k] ?? k}: not available ({v}).{k === "inbound" ? " The inbound shortfall check doesn't run." : ""}</p>)}

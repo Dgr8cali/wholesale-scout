@@ -42,7 +42,7 @@ export const GET = handle(async (req: NextRequest) => {
   const autoApply = await advanceAutoApply().catch((e: Error) => ({ error: e.message.slice(0, 200) }));
   // Profit: SP-API Finances, read-only: the 180-day backfill a window a tick, then the last 14 days again from 06:50 UK.
   const profit = await advanceProfit().catch((e: Error) => ({ error: e.message.slice(0, 200) }));
-  // FBA reimbursement finder, read-only: the 18-month backfill, then the daily re-read from 05:45 UK (one report request a tick), then the checks.
+  // FBA reimbursement finder, read-only: the 18-month backfill, then the daily re-read from 05:45 UK (three report requests a tick at most), then the checks.
   const reimbursements = await advanceReimbursements().catch((e: Error) => ({ error: e.message.slice(0, 200) }));
   // Review tracker: once a day after the review-request run (from 10:30 UK), one batched Keepa call for ratings.
   const reviewTracker = await advanceReviewTracker().catch((e: Error) => ({ error: e.message.slice(0, 200) }));

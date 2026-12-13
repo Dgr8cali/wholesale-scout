@@ -85,11 +85,11 @@ describe("the report windows", () => {
 });
 
 describe("the pull", () => {
-  it("backfills one report request a tick, stores rows once (re-read windows don't double them), pulls inbound, finds the claims", async () => {
+  it("backfills (three report requests a tick at most), stores rows once (re-read windows don't double them), pulls inbound, finds the claims", async () => {
     const sp = fakeSp();
     const first = await advanceReimbursements({ now: NOW, sp });
     expect(first.state).toBe("running");
-    expect(sp.createReport).toHaveBeenCalledTimes(1);
+    expect(sp.createReport).toHaveBeenCalledTimes(3);
     const { last } = await runPass(sp);
     expect(last.state).toBe("finished");
     expect(sp.createReport).toHaveBeenCalledTimes(30);

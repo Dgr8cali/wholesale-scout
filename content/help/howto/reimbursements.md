@@ -15,7 +15,7 @@ order: 10
 - **Refunds**: Profit's financial events (the last 180 days).
 - **Inbound shipments** (Fulfillment Inbound API): units shipped per shipment, when Amazon allows the app to read them. If it doesn't, the page says so and the inbound check doesn't run.
 
-The first read covers the last 18 months, about one report a minute in the background. After that, every morning from 05:45 UK the recent weeks are read again. Rows are stored once, keyed on Amazon's own IDs, so reading a window again never doubles them. **Refresh now** starts a read at once.
+The first read covers the last 18 months, a few reports every 5 minutes in the background (about an hour). After that, every morning from 05:45 UK the recent weeks are read again. Rows are stored once, keyed on Amazon's own IDs, so reading a window again never doubles them. **Refresh now** starts a read at once.
 
 ## The checks
 

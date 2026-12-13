@@ -7,9 +7,9 @@ import "server-only";
  * mark it Filed; WS marks it Reimbursed when a matching reimbursement appears. Nothing is ever sent
  * to Amazon but report requests and reads.
  *
- * advanceReimbursements every minute (the watchdog): the first pass backfills 18 months, then a
- * daily pass from 05:45 UK re-reads the recent weeks. One createReport a tick (Amazon allows about
- * one a minute, shared with the other report pulls).
+ * advanceReimbursements on each watchdog tick (every 5 minutes): the first pass backfills 18 months, then a
+ * daily pass from 05:45 UK re-reads the recent weeks. Three createReport calls a tick at most (the
+ * watchdog ticks every 5 minutes; Amazon allows about one a minute, shared with the other report pulls).
  */
 import { ukDate, ukMinutes } from "../adsapi/reports";
 import { CLAIM_LABEL, CLAIM_TYPES, caseText, mergeReimbSettings, reconcile, runChecks, type Candidate, type ClaimRow, type ClaimStatus, type ClaimType, type Evidence, type InboundShipment, type ReimbSettings } from "../reimb/checks";
@@ -26,6 +26,8 @@ export const DAILY_AT = 5 * 60 + 45;
 /** The weekly email (Monday) waits until 08:00 UK, after the daily pass. */
 export const WEEKLY_AT = 8 * 60;
 const LEASE_MS = 5 * 60_000;
+/** createReport calls a tick (the watchdog ticks every 5 minutes). */
+export const REQUESTS_PER_TICK = 3;
 /** A report Amazon hasn't finished in this long is given up (the next pass asks again). */
 const REPORT_TIMEOUT_MS = 3 * 3_600_000;
 const iso = (d: Date) => d.toISOString();
@@ -141,27 +143,30 @@ async function stepQueue(sp: SpApiClient, s: ReimbSync, now: Date): Promise<{ re
       must(await d.from("reimb_reports").update({ status: "failed", error: "Amazon couldn't generate the report (FATAL)", done_at: iso(now) }).eq("id", r.id), "report queue");
     }
   }
-  const next = open.find((x) => x.status === "queued");
-  if (next) {
+  // A few requests a tick: the watchdog runs every 5 minutes and Amazon allows about one a minute (burst 15), shared with the other report pulls.
+  let tries = 0;
+  for (const next of open.filter((x) => x.status === "queued")) {
+    if (tries >= REQUESTS_PER_TICK) break;
     if (s.unavailable[next.kind]) {
-      must(await d.from("reimb_reports").update({ status: "failed", error: s.unavailable[next.kind], done_at: iso(now) }).eq("kind", next.kind).eq("status", "queued"), "report queue");
-    } else {
-      try {
-        const id = await sp.createReport(REPORT[next.kind].type, new Date(next.window_start), new Date(next.window_end));
-        must(await d.from("reimb_reports").update({ status: "requested", report_id: id, requested_at: iso(now) }).eq("id", next.id), "report queue");
-        requested++;
-      } catch (e) {
-        if (isSpTokenRejected(e)) throw e;
-        if (isForbidden(e)) {
-          const why = `Amazon refused ${REPORT[next.kind].type}: ${msg(e).slice(0, 200)}`;
-          await patch({ unavailable: { ...s.unavailable, [next.kind]: why } });
-          s.unavailable[next.kind] = why;
-          must(await d.from("reimb_reports").update({ status: "failed", error: why, done_at: iso(now) }).eq("kind", next.kind).eq("status", "queued"), "report queue");
-        } else if (e instanceof SpApiError && e.status === 429) {
-          // Throttled (the other report pulls share the limit): try again next tick.
-        } else {
-          must(await d.from("reimb_reports").update({ status: "failed", error: msg(e), done_at: iso(now) }).eq("id", next.id), "report queue");
-        }
+      must(await d.from("reimb_reports").update({ status: "failed", error: s.unavailable[next.kind], done_at: iso(now) }).eq("id", next.id), "report queue");
+      continue;
+    }
+    tries++;
+    try {
+      const id = await sp.createReport(REPORT[next.kind].type, new Date(next.window_start), new Date(next.window_end));
+      must(await d.from("reimb_reports").update({ status: "requested", report_id: id, requested_at: iso(now) }).eq("id", next.id), "report queue");
+      requested++;
+    } catch (e) {
+      if (isSpTokenRejected(e)) throw e;
+      if (isForbidden(e)) {
+        const why = `Amazon refused ${REPORT[next.kind].type}: ${msg(e).slice(0, 200)}`;
+        await patch({ unavailable: { ...s.unavailable, [next.kind]: why } });
+        s.unavailable[next.kind] = why;
+        must(await d.from("reimb_reports").update({ status: "failed", error: why, done_at: iso(now) }).eq("id", next.id), "report queue");
+      } else if (e instanceof SpApiError && e.status === 429) {
+        break; // Throttled (the other report pulls share the limit): the rest next tick.
+      } else {
+        must(await d.from("reimb_reports").update({ status: "failed", error: msg(e), done_at: iso(now) }).eq("id", next.id), "report queue");
       }
     }
   }
