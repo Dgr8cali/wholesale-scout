@@ -17,6 +17,7 @@ function facts(over: { [K in keyof TodayFacts]?: Partial<NonNullable<TodayFacts[
     system: { ...base.system, ...over.system }, ads: { ...base.ads, ...over.ads }, stock: { ...base.stock, ...over.stock },
     pl: { ...base.pl, ...over.pl }, wholesale: { ...base.wholesale, ...over.wholesale },
     ...(over.money ? { money: { reimb: null, ...over.money } } : {}),
+    ...(over.listings ? { listings: over.listings as TodayFacts["listings"] } : {}),
   };
 }
 const ids = (s: NextStep[]) => s.map((x) => x.id);
@@ -143,12 +144,22 @@ describe("Stock rules", () => {
     expect(one(f, "stock:restock:i2").title).toBe("Reorder Dog Car Seat Belt Harness (216 units)");
     expect(one(f, "stock:restock:asin:B0X").title).toBe("Tetra AlguMin is out of stock");
   });
+  it("own-brand listings: one line each for an Amazon issue or a score under 60", () => {
+    const f = facts({ listings: [
+      { asin: "B0H9ZH3RV5", title: "Dog Car Seat Belt Harness", score: 72, errors: 1, warnings: 0, fix: "Upload a replacement image." },
+      { asin: "B0HM8FBX3T", title: "Dog Seat Belt for Car", score: 48, errors: 0, warnings: 0, fix: "Move \"dog seat belt\" right after the brand name." },
+    ] });
+    expect(one(f, "listing:opt:B0H9ZH3RV5")).toMatchObject({ priority: 1, title: "Fix 1 listing issue on Dog Car Seat Belt Harness", cta: { href: "/products/B0H9ZH3RV5?tab=listing" } });
+    expect(one(f, "listing:opt:B0H9ZH3RV5").why).toBe("Amazon reports 1 error on the listing. Listing score 72 of 100. First: Upload a replacement image.");
+    expect(one(f, "listing:opt:B0HM8FBX3T")).toMatchObject({ priority: 2, title: "Improve the listing for Dog Seat Belt for Car (score 48)" });
+  });
   it("a possible duplicate receipt: one line with a one-click Remove the manual copy", () => {
-    const f = facts({ stock: { restock: [], duplicates: [{ manualId: "m1", name: "Biotene Mouth Spray 3 Pack", sku: "BIO", supplier: "Allstarhealth", quantity: 30, manualDate: "2026-10-09", trackerDate: "2026-10-09" }] } });
+    const f = facts({ stock: { restock: [], duplicates: [{ manualId: "m1", name: "Biotene Mouth Spray 3 Pack", sku: "BIO", supplier: "Allstarhealth", quantity: 30, manualDate: "2026-10-09", trackerDate: "2026-10-09", correction: { id: "adj1", quantity: -30, date: "2026-12-13" } }] } });
     const s = one(f, "stock:dup:m1");
     expect(s).toMatchObject({ priority: 1, workspace: "Stock", title: "Possible duplicate receipt: Biotene Mouth Spray 3 Pack", cta: { href: "/stock/movements" },
-      action: { label: "Remove the manual copy", href: "/api/stock/duplicates", json: { manualId: "m1" } } });
-    expect(s.why).toBe("30 units received by hand on 9 Oct and 30 from the Tracker on 9 Oct, both from Allstarhealth. If it was one delivery, remove the manual copy (an adjustment you can undo).");
+      actions: [{ label: "Remove the manual copy", href: "/api/stock/duplicates", json: { manualId: "m1" } },
+        { label: "Already corrected (-30 on 13 Dec)", href: "/api/stock/duplicates/link", json: { manualId: "m1", adjustmentId: "adj1" } }] });
+    expect(s.why).toBe("30 units received by hand on 9 Oct and 30 from the Tracker on 9 Oct, both from Allstarhealth. If it was one delivery, remove the manual copy (an adjustment you can undo), or mark it already corrected.");
   });
 });
 

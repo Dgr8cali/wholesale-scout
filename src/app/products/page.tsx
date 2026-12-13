@@ -87,6 +87,16 @@ const columns = (range: DateRange, guard: GuardThresholds): DataColumn<MyProduct
     ),
   },
   {
+    id: "optimise", header: "Optimise", numeric: true, sortValue: (r) => r.listing?.score ?? null,
+    cell: (r) => r.listing?.score == null ? <span className="text-muted-foreground">—</span> : (
+      <Link href={`/products/${r.asin}?tab=listing`} className="inline-flex items-center gap-1" title={r.listing.editable ? "Your own brand: open the listing optimiser" : "Wholesale: the audit is read-only (only the brand owner can change the content)"}>
+        <StatusChip tone={r.listing.score >= 80 ? "good" : r.listing.score >= 60 ? "warn" : "bad"}>{r.listing.score}</StatusChip>
+        {r.listing.issues > 0 && <span className="text-xs text-danger">{r.listing.issues} issue{r.listing.issues === 1 ? "" : "s"}</span>}
+        {!r.listing.editable && <span className="text-xs text-muted-foreground">read-only</span>}
+      </Link>
+    ),
+  },
+  {
     id: "alerts", header: "Open alerts", sortValue: (r) => r.openAlerts,
     cell: (r) => r.openAlerts ? <span className="text-xs" title={r.alertKinds.map((k) => ALERT_TITLE[k]).join(", ")}><StatusChip tone="bad">{r.openAlerts}</StatusChip> {[...new Set(r.alertKinds.map((k) => ALERT_TITLE[k]))].slice(0, 2).join(", ")}</span>
       : r.needsAttention ? <span className="text-xs text-warn-ink">{r.reasons.join(", ")}</span> : <span className="text-xs text-muted-foreground">none</span>,

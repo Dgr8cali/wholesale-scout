@@ -58,6 +58,9 @@ const RATE_LIMITS: Record<string, { rate: number; burst: number }> = {
   offersBatch: { rate: 0.1, burst: 1 }, // getItemOffersBatch (20 per request)
   listingsItem: { rate: 5, burst: 10 }, // getListingsItem
   catalogItem: { rate: 2, burst: 2 }, // getCatalogItem
+  listingsPatch: { rate: 5, burst: 10 }, // patchListingsItem
+  definitions: { rate: 5, burst: 10 }, // getDefinitionsProductType
+  aplus: { rate: 10, burst: 10 }, // searchContentPublishRecords
   createReport: { rate: 0.0167, burst: 15 },
   getReport: { rate: 2, burst: 15 },
   getReportDocument: { rate: 0.0167, burst: 15 },
@@ -182,7 +185,7 @@ export class SpApiClient {
   }
 
   /** Signed request with retries on 429 and 5xx (exponential backoff, 4 attempts). */
-  async request<T>(op: string, method: "GET" | "POST", path: string, opts: { query?: Record<string, string>; body?: unknown; /** No retry on a 429 (the caller backs off itself). */ failFast429?: boolean } = {}): Promise<T> {
+  async request<T>(op: string, method: "GET" | "POST" | "PATCH", path: string, opts: { query?: Record<string, string>; body?: unknown; /** No retry on a 429 (the caller backs off itself). */ failFast429?: boolean } = {}): Promise<T> {
     const url = new URL(path, this.config.endpoint);
     for (const [k, v] of Object.entries(opts.query ?? {})) url.searchParams.set(k, v);
 
@@ -700,11 +703,46 @@ export class SpApiClient {
     }
   }
 
-  /** One catalog item (getCatalogItem, read-only): summaries, attributes, images, classifications. Null on 404. */
+  /**
+   * Change your listing (patchListingsItem). VALIDATION_PREVIEW checks it with Amazon and changes
+   * nothing; without a mode it's the real submission. Only the Listing optimiser's Send to Amazon calls it.
+   */
+  async patchListingsItem(sku: string, body: unknown, opts: { mode?: "VALIDATION_PREVIEW" } = {}): Promise<{ sku?: string; status?: string; submissionId?: string; issues?: { code?: string; message?: string; severity?: string; attributeNames?: string[] }[] }> {
+    const seller = this.config.sellerId;
+    if (!seller) throw new Error("SPAPI_SELLER_ID isn't set");
+    return this.request("listingsPatch", "PATCH", `/listings/2021-08-01/items/${encodeURIComponent(seller)}/${encodeURIComponent(sku)}`, {
+      query: { marketplaceIds: this.config.marketplaceId, issueLocale: "en_GB", ...(opts.mode ? { mode: opts.mode } : {}) }, body,
+    });
+  }
+
+  /** A product type's JSON Schema (getDefinitionsProductType, then the schema document it links to). Read-only. */
+  async productTypeSchema(productType: string): Promise<{ schema: unknown; version: string | null }> {
+    const def = await this.request<{ schema?: { link?: { resource?: string } }; productTypeVersion?: { version?: string } }>("definitions", "GET", `/definitions/2020-09-01/productTypes/${encodeURIComponent(productType)}`, {
+      query: { marketplaceIds: this.config.marketplaceId, requirements: "LISTING", locale: "en_GB" },
+    });
+    const link = def.schema?.link?.resource;
+    if (!link) throw new Error(`No schema link for product type ${productType}`);
+    const res = await this.fetchImpl(link);
+    if (!res.ok) throw new SpApiError(`Product type schema ${productType}: ${res.status}`, res.status);
+    return { schema: await res.json(), version: def.productTypeVersion?.version ?? null };
+  }
+
+  /** Whether A+ content is published for an ASIN (searchContentPublishRecords); null when the account can't read A+ (403). */
+  async aplusPublished(asin: string): Promise<boolean | null> {
+    try {
+      const r = await this.request<{ publishRecordList?: unknown[] }>("aplus", "GET", "/aplus/2020-11-01/contentPublishRecords", { query: { marketplaceId: this.config.marketplaceId, asin } });
+      return (r.publishRecordList ?? []).length > 0;
+    } catch (e) {
+      if (e instanceof SpApiError && (e.status === 403 || e.status === 404 || e.status === 400)) return null;
+      throw e;
+    }
+  }
+
+  /** One catalog item (getCatalogItem, read-only): summaries, attributes, images, classifications, product types. Null on 404. */
   async catalogItem(asin: string): Promise<unknown | null> {
     try {
       return await this.request("catalogItem", "GET", `/catalog/2022-04-01/items/${encodeURIComponent(asin)}`, {
-        query: { marketplaceIds: this.config.marketplaceId, includedData: "summaries,attributes,images,classifications" },
+        query: { marketplaceIds: this.config.marketplaceId, includedData: "summaries,attributes,images,classifications,productTypes" },
       });
     } catch (e) {
       if (e instanceof SpApiError && e.status === 404) return null;

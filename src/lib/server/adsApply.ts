@@ -485,6 +485,7 @@ export async function undoChange(id: string, opts: Opts = {}): Promise<{ status:
   if (!row) throw new Error("No such change");
   if (row.rule === "dayparting_restore") return { status: "blocked", message: "A dayparting restore puts the base bid back and can't be undone: change the bid in Amazon Ads, or let dayparting's next window run", row: null };
   if (row.source === "launch") return { status: "blocked", message: "Part of a launch: archive the launch from Ads → Launch → Launches instead", row: null };
+  if ((row.entity_type as string) === "listing") return { status: "blocked", message: "A listing change: undo it on the product's Listing & Buy Box tab (it's checked with Amazon before it's sent)", row: null };
   // A goal change is WS only: the old goal back, nothing sent to Amazon (so the kill switch doesn't apply).
   if (row.rule === "goal") {
     const r = await (await import("./adsGoals")).undoGoal(row, { source: opts.source === "mcp" ? "mcp" : "manual" });

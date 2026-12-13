@@ -15,6 +15,7 @@ import { advanceKeywordFinder } from "@/lib/server/keywordFinder";
 import { advanceNotify } from "@/lib/server/notify";
 import { advanceListingWatch } from "@/lib/server/listingWatch";
 import { advanceListingGuard } from "@/lib/server/listingGuard";
+import { advanceListingOptimiser } from "@/lib/server/listingOptimiser";
 import { advanceDayparting } from "@/lib/server/daypart";
 import { advanceGoalPhases } from "@/lib/server/adsGoals";
 import { advanceRestock } from "@/lib/server/restock";
@@ -53,11 +54,12 @@ export const GET = handle(async (req: NextRequest) => {
   const listingWatch = await advanceListingWatch().catch((e: Error) => ({ error: e.message.slice(0, 200) }));
   // Listing guard: once a day from 07:30 UK, each ASIN's listing and catalog entry (read-only); content, status and issue alerts.
   const listingGuard = await advanceListingGuard().catch((e: Error) => ({ error: e.message.slice(0, 200) }));
+  const listingOptimiser = await advanceListingOptimiser().catch((e: Error) => ({ error: e.message.slice(0, 200) }));
   // Ads goals: a launch plan reaching a new phase proposes its goal (Launch, then Grow) once, in-app and by email; nothing is switched.
   const goals = await advanceGoalPhases().catch((e: Error) => ({ error: e.message.slice(0, 200) }));
   // Restock plan: once a day from 08:00 UK, the statuses saved and an email for the SKUs that turned "now" (WS's own data; nothing sent to Amazon).
   const restock = await advanceRestock().catch((e: Error) => ({ error: e.message.slice(0, 200) }));
   // Email notifications: failed sends retried (at most 3 times), and the daily digest at 18:00 UK when it's switched on.
   const notify = await advanceNotify().catch((e: Error) => ({ error: e.message.slice(0, 200) }));
-  return Response.json({ restarted: stalled, hunts, sync, ads, reviews, autoApply, profit, reimbursements, reviewTracker, keywordFinder, listingWatch, listingGuard, dayparting, goals, restock, notify });
+  return Response.json({ restarted: stalled, hunts, sync, ads, reviews, autoApply, profit, reimbursements, reviewTracker, keywordFinder, listingWatch, listingGuard, listingOptimiser, dayparting, goals, restock, notify });
 });

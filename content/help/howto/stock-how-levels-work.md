@@ -23,7 +23,7 @@ Self-ship and TikTok levels are the **sum of their movements**. Every change is 
 - **Adjustment**: a signed correction with a reason (stock count, damage, loss, sample).
 - **Transfer out / in**: between your own buckets (e.g. self-ship to TikTok FBT).
 
-**Possible duplicate**: a receipt typed by hand that matches a Tracker receipt on item, supplier and quantity within 14 days is flagged on **Movements** and on Today. **Remove the manual copy** records an adjustment of the same quantity with the reason "Duplicate receipt"; press **Undo** (or delete that adjustment) to put it back. WS never removes one on its own.
+**Possible duplicate**: a receipt typed by hand that matches a Tracker receipt on item, supplier and quantity within 14 days is flagged on **Movements** and on Today. **Remove the manual copy** records an adjustment of the same quantity with the reason "Duplicate receipt"; press **Undo** (or delete that adjustment) to put it back. **Already corrected** is for when you've already fixed it with an adjustment of your own: pick that adjustment (WS suggests one for the same quantity from the last 60 days) and WS links the two, so the flag clears on Movements and Today without moving any stock. Undo unlinks them. WS never removes one on its own.
 
 A bucket can't go below 0: a sale, transfer or negative adjustment larger than what's there is refused. **Movements** lists them all with filters and **Export CSV**.
 

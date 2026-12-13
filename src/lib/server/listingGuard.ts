@@ -15,6 +15,7 @@ import { appUrl } from "./email";
 import { buildAlertEmail } from "../alertEmail";
 import { activeAsins, titles, watchSettings } from "./listingWatch";
 import { notify, notifySystem } from "./notify";
+import { storeListingContent } from "./listingOptimiser";
 import { skuAsins } from "./profit";
 
 export const GUARD_AT = 7 * 60 + 30;
@@ -70,7 +71,10 @@ export function guardEmail(asin: string, title: string | null, a: GuardAlert) {
 export async function guardOne(sp: SpApiClient, asin: string, sku: string | null, now: Date): Promise<GuardAlert[]> {
   const [listing, catalog] = await Promise.all([sku ? sp.listingsItem(sku) : Promise.resolve(null), sp.catalogItem(asin)]);
   const snap = parseGuard({ asin, sku, checkedAt: iso(now), listing: listing as RawListing | null, catalog: catalog as RawCatalog | null, marketplaceId: sp.config.marketplaceId });
-  return recordGuard(snap, now);
+  const alerts = await recordGuard(snap, now);
+  // The listing optimiser's content and audit, from the same two reads (its failure never stops the guard).
+  await storeListingContent(sp, asin, sku, listing, catalog, now).catch(() => null);
+  return alerts;
 }
 
 export async function recordGuard(snap: GuardSnapshot, now: Date): Promise<GuardAlert[]> {

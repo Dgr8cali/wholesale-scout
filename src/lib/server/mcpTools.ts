@@ -7,6 +7,7 @@ import "server-only";
  */
 import { z } from "zod";
 import { preferApi } from "../ads/source";
+import { draftListing, listingOptimiser } from "./listingOptimiser";
 import type { Confirm, EditEntity, EditField, EditInput } from "../ads/edit";
 import { NEGATIVE_ENTITIES } from "../ads/edit";
 import { RULE_IDS, type RuleId } from "../ads/rules";
@@ -127,7 +128,7 @@ const stockView = (s: AsinStock | undefined) => s ? {
   total: s.total, units_per_day: s.perDay, days_of_cover: s.daysOfCover, fba_units_per_day: s.fbaPerDay, fba_days_of_cover: s.fbaDaysOfCover, fba_synced_at: s.fbaSyncedAt, in_stock_records: s.inStock,
 } : null;
 
-const undoable = (r: ChangeLogRow) => r.api_status === "applied" && !r.undone_by && !r.undo_of && r.source !== "launch" && r.rule !== "dayparting_restore" && r.source !== "dayparting";
+const undoable = (r: ChangeLogRow) => r.api_status === "applied" && !r.undone_by && !r.undo_of && r.source !== "launch" && (r.entity_type as string) !== "listing" && r.rule !== "dayparting_restore" && r.source !== "dayparting";
 const logRow = (r: ChangeLogRow) => ({
   id: r.id, applied_at: r.applied_at, source: r.source, rule: r.rule, asin: r.product_asin, run_id: r.run_id, entity_type: r.entity_type, entity_id: r.entity_id,
   field: r.field, old_value: r.old_value, new_value: r.new_value, api_status: r.api_status, api_error: r.api_error, undo_of: r.undo_of, undone_by: r.undone_by, undoable: undoable(r),
@@ -298,6 +299,41 @@ const readTools: ToolDef[] = [
         by_type: o.byType.map((b) => ({ type: b.type, open: b.open, value_gbp: b.value })),
         sync: { pass: o.sync.pass, last_read: o.sync.lastFinishedAt, unavailable: Object.keys(o.sync.unavailable), stored: o.sync.stats.stored ?? null },
         ...page(list, a.limit as number, a.offset as number),
+      };
+    },
+  },
+  {
+    name: "get_listing_audit", title: "Listing audit", write: false, changesAmazon: false,
+    description: `The listing optimiser's audit for one product (its page → Listing & Buy Box): a 0–100 score with itemised checks (title length against Amazon's limit for the product type from Product Type Definitions, the main keyword in the first 80 characters, banned characters and promotional words; 5 bullets within the limit, each opening with a benefit; backend search terms within the byte limit with no title repeats, ASINs or brand names; 7+ images, the main one 1000px+, Amazon's image issues; the top converting search terms (ads and Brand Analytics, 90 days) missing from the title, bullets and backend; Amazon's listing issues with the fix it asks for), each with plain-English fix text, the top fixes, the current content and whether WS may edit it (your own brand only; wholesale listings are read-only). Content is as last read from Amazon (daily). ${READ}`,
+    input: { asin: asinArg },
+    run: async (a) => {
+      const v = await listingOptimiser(a.asin as string);
+      if (!v.content) return { asin: a.asin, error: "No listing content yet: it's read with the listing guard each morning, or Refresh on the product page." };
+      return {
+        asin: v.asin, score: v.audit?.score ?? null, editable: v.scope.editable, scope: v.scope.why, read_at: v.content.fetchedAt,
+        product_type: v.content.productType, limits: v.limits ? { title_max_chars: v.limits.titleMax, bullet_max_chars: v.limits.bulletMax, bullets: v.limits.bulletCount, backend_max_bytes: v.limits.backendBytes, from: "Product Type Definitions" } : null,
+        content: { title: v.content.title, bullets: v.content.bullets, backend: v.content.backend, brand: v.content.brand, images: v.content.images.length, main_image_px: v.content.mainImagePx, aplus: v.content.aplus, browse_node: v.content.browseNode },
+        groups: v.audit?.groups.map((g) => ({ group: g.label, score: g.score, max: g.max, scored: g.decided })),
+        checks: v.audit?.checks.map((c) => ({ check: c.label, group: c.group, result: c.state, level: c.level, detail: c.detail, fix: c.fix || null })),
+        top_fixes: v.topFixes.map((c) => ({ check: c.label, fix: c.fix })),
+        keyword_coverage: v.audit?.coverage.map((r) => ({ term: r.term, impressions: r.impressions, clicks: r.clicks, purchases: r.purchases, in_title: r.inTitle, in_bullets: r.inBullets, in_backend: r.inBackend })),
+        amazon_issues: v.content.issues.map((i) => ({ code: i.code, severity: i.severity, message: i.message, attributes: i.attributes })),
+      };
+    },
+  },
+  {
+    name: "draft_listing", title: "Draft a listing", write: false, changesAmazon: false,
+    description: "Scout drafts a new title, bullets and backend search terms for one of your own-brand listings: keeps the brand and the listing's facts, works in the converting search terms it's missing, and passes the audit's checks (re-run on the draft and returned with it, with the fields that would change, old and new). Returns the draft only: it isn't saved and nothing goes to Amazon (sending is on the product page, with Amazon's validation preview first). Costs one or two AI calls.",
+    input: { asin: asinArg },
+    run: async (a) => {
+      const v = await listingOptimiser(a.asin as string);
+      if (!v.scope.editable) return { asin: a.asin, error: v.scope.why };
+      const r = await draftListing(a.asin as string, { save: false });
+      return {
+        asin: r.asin, draft: r.draft, notes: r.notes, score_now: r.before, score_with_draft: r.audit.score,
+        failing_checks_on_draft: r.audit.checks.filter((c) => c.state === "fail").map((c) => ({ check: c.label, detail: c.detail })),
+        changes: r.changes.map((c) => ({ field: c.label, old: c.old, new: c.new })), model: r.model, cost_gbp: r.costGbp,
+        note: "Nothing was saved or sent. To use it, open the product's Listing & Buy Box tab.",
       };
     },
   },

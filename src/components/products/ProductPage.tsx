@@ -13,6 +13,7 @@ import { RecentEdits } from "@/components/ads/DirectEdit";
 import { GoalPanel, type GoalSuggestion } from "@/components/ads/GoalBits";
 import { KeywordBank } from "@/components/ads/KeywordBank";
 import { ListingGuardPanel } from "@/components/ads/ListingGuardPanel";
+import { ListingOptimiser } from "@/components/products/ListingOptimiser";
 import { ListingKeywordsPanel } from "@/components/ads/ListingKeywordsPanel";
 import { ListingWatchPanel } from "@/components/ads/ListingWatchPanel";
 import { ReviewsPanel } from "@/components/ads/ReviewsPanel";
@@ -140,6 +141,7 @@ export function ProductPage({ asin }: { asin: string }) {
         </TabsContent>
 
         <TabsContent value="listing" className="space-y-5">
+          <ListingOptimiser asin={asin} />
           <ListingWatchPanel asin={asin} withSettings={!a} />
           <ListingGuardPanel asin={asin} />
         </TabsContent>

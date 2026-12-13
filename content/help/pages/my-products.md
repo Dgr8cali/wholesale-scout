@@ -30,7 +30,7 @@ Each product's page, at `/products/<ASIN>`, has a product switcher in its header
 - **Overview**: the key numbers, the goal, the launch plan, listing health, **Explain this product** and the product's next steps.
 - **Ads**: Sponsored Products, Brands and Display split, the campaigns, the keywords table with its edit pencils, placements and recent edits. See [Ads: direct edits](/help/howto/ads-direct-edits).
 - **Keywords**: the product's listing keywords, its [keyword bank](/help/howto/ads-keyword-bank) and its search terms, with links to the Keyword finder, N-grams and Negatives check.
-- **Listing & Buy Box**: [Listing watch](/help/howto/listing-watch) and [Listing guard](/help/howto/listing-guard).
+- **Listing & Buy Box**: [Listing optimiser](/help/howto/listing-optimiser), [Listing watch](/help/howto/listing-watch) and [Listing guard](/help/howto/listing-guard).
 - **Reviews**: rating, ratings count and review requests. See [Review requests](/help/howto/review-requests).
 - **Stock**: FBA sellable, reserved and inbound, and **Fetch stock**.
 - **Profit**: the product's slice of Profit.

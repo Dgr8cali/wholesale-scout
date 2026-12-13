@@ -10,6 +10,10 @@ import { db } from "./db";
 import { listingsOverview, type ListingRow } from "./listingWatch";
 import { profitResult } from "./profit";
 import { stockForAsins } from "./stock";
+import { listingScores } from "./listingOptimiser";
+import { watchSettings } from "./listingWatch";
+import { businessSettings } from "./business";
+import { listingScope } from "../listing/optimiser";
 
 /** One of my Amazon products, for All products: its listing, ads, stock, profit and alerts in one row. */
 export interface MyProductRow {
@@ -26,6 +30,8 @@ export interface MyProductRow {
   autoApply: boolean; autoApplyDays: number[] | null;
   /** A launch plan and no campaign data yet. */
   launching: boolean;
+  /** The listing optimiser's score (as last read), Amazon's open issues, and whether WS may edit it (own brand). */
+  listing: { score: number | null; issues: number; editable: boolean } | null;
 }
 
 const r2 = (n: number) => Math.round(n * 100) / 100;
@@ -56,7 +62,7 @@ export async function myProducts(now = new Date(), range: DateRange = presetRang
   const plans = new Set((await launchPlans()).map((p) => p.asin));
   const [listings, d] = await Promise.all([listingsOverview(now), adsDashboard([...plans])]);
   const asins = [...new Set([...listings.rows.map((r) => r.asin), ...d.asins.map((a) => a.asin), ...plans])];
-  const [stock, profit, guard] = await Promise.all([stockForAsins(asins), profitForRange(range, now), guardThresholds()]);
+  const [stock, profit, guard, scores, types, biz] = await Promise.all([stockForAsins(asins), profitForRange(range, now), guardThresholds(), listingScores().catch(() => new Map()), watchSettings(asins).catch(() => new Map()), businessSettings().catch(() => ({ myBrands: [] as string[] }))]);
   const listing = new Map(listings.rows.map((r) => [r.asin, r]));
   const ads = new Map(d.asins.map((a) => [a.asin, a]));
   const rows = asins.map((asin): MyProductRow => {
@@ -74,6 +80,11 @@ export async function myProducts(now = new Date(), range: DateRange = presetRang
       openAlerts: l?.openAlerts ?? 0, alertKinds: l?.alertKinds ?? [], needsAttention: l?.needsAttention ?? false, reasons: l?.reasons ?? [],
       autoApply: !!a?.autoApply, autoApplyDays: a?.autoApplyDays ?? null,
       launching: !a && plans.has(asin),
+      listing: (() => {
+        const sc = scores.get(asin);
+        if (!sc) return null;
+        return { score: sc.score, issues: sc.errors, editable: listingScope({ type: types.get(asin)?.type ?? "wholesale", brand: sc.brand, myBrands: biz.myBrands }).editable };
+      })(),
     };
   });
   rows.sort((x, y) => (y.ads?.spend ?? 0) - (x.ads?.spend ?? 0) || (y.stock?.total ?? 0) - (x.stock?.total ?? 0) || x.asin.localeCompare(y.asin));

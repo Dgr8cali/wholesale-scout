@@ -5,7 +5,7 @@ const order = (asin: string, date: string, sales: number, profit: number | null,
 
 vi.mock("./adsOps", () => ({ launchPlans: async () => [], guardThresholds: async () => ({ pauseDays: 3, slowDays: 10 }) }));
 vi.mock("./ads", () => ({ adsDashboard: async () => ({ asins: [], looks: {}, campaigns: [], archived: [], imports: 0 }) }));
-vi.mock("./listingWatch", () => ({ listingsOverview: async () => ({ rows: [{ asin: A, title: "Pill organiser" }, { asin: B, title: "Other" }], run: { lastFinishedAt: null, lastError: null } }) }));
+vi.mock("./listingWatch", () => ({ watchSettings: async () => new Map(), listingsOverview: async () => ({ rows: [{ asin: A, title: "Pill organiser" }, { asin: B, title: "Other" }], run: { lastFinishedAt: null, lastError: null } }) }));
 vi.mock("./stock", () => ({ stockForAsins: async () => new Map() }));
 vi.mock("./profit", () => ({
   profitResult: async () => ({

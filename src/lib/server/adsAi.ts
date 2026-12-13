@@ -60,7 +60,7 @@ function client(): MessagesClient {
 }
 
 /** What a call was for: the Ads features, and Private label's review summary. */
-export type AiFeature = "explain" | "review" | "targets" | "pl_reviews" | "pl_listing" | "ask_scout";
+export type AiFeature = "explain" | "review" | "targets" | "pl_reviews" | "pl_listing" | "ask_scout" | "listing_draft";
 
 export interface AiRun<T> {
   result: T; cached: boolean; model: string; at: string; costGbp: number; costUsd: number;

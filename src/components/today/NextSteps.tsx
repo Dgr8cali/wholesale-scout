@@ -18,11 +18,10 @@ const longDate = (day: string) => new Date(`${day}T12:00:00Z`).toLocaleDateStrin
 function StepCard({ n, step, onHide, onChange }: { n: number; step: NextStep; onHide: (s: NextStep, action: "snooze" | "dismiss") => void; onChange: () => void }) {
   const [busy, setBusy] = useState(false);
   // A one-click fix in WS (e.g. remove a duplicate receipt), with Undo when the reply names one.
-  const act = async () => {
-    if (!step.action) return;
+  const act = async (a: NonNullable<NextStep["actions"]>[number]) => {
     setBusy(true);
     try {
-      const r = await api<{ undo?: string; message?: string }>(step.action.href, { method: "POST", json: step.action.json });
+      const r = await api<{ undo?: string; message?: string }>(a.href, { method: "POST", json: a.json });
       onChange();
       toast.success(r.message ?? "Done", r.undo ? {
         action: { label: "Undo", onClick: () => api(r.undo!, { method: "DELETE" }).then(() => { toast.success("Undone"); onChange(); }).catch((e: Error) => toast.error(e.message)) },
@@ -43,8 +42,8 @@ function StepCard({ n, step, onHide, onChange }: { n: number; step: NextStep; on
         <h3 className="mt-1 text-base leading-snug font-semibold text-balance">{step.title}</h3>
         <p className="mt-1 text-sm text-muted-foreground">{step.why}</p>
         <div className="mt-3 flex flex-wrap items-center gap-x-2 gap-y-2">
-          {step.action && <Button size="sm" disabled={busy} onClick={act}>{step.action.label}</Button>}
-          <Button asChild size="sm" variant={step.action ? "secondary" : "default"}><Link href={step.cta.href}>{step.cta.label}</Link></Button>
+          {step.actions?.map((a, i) => <Button key={a.label} size="sm" variant={i ? "secondary" : "default"} disabled={busy} onClick={() => act(a)}>{a.label}</Button>)}
+          <Button asChild size="sm" variant={step.actions?.length ? "secondary" : "default"}><Link href={step.cta.href}>{step.cta.label}</Link></Button>
           {step.help && <Button asChild size="sm" variant="ghost"><Link href={step.help.href}>{step.help.label}</Link></Button>}
           <span className="ml-auto flex items-center gap-1">
             <Button size="sm" variant="ghost" onClick={() => onHide(step, "snooze")} aria-label={`Later: hide "${step.title}" for 24 hours`}><ClockIcon /> Later</Button>

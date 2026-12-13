@@ -19,6 +19,10 @@ import { listCandidates } from "./pl";
 import { stockLevels } from "./stock";
 import { restockNow } from "./restock";
 import { duplicateReceipts } from "./stockDuplicates";
+import { listingScores } from "./listingOptimiser";
+import { watchSettings } from "./listingWatch";
+import { businessSettings } from "./business";
+import { listingScope, topFixes } from "../listing/optimiser";
 import { TODAY_CACHE } from "./http";
 
 /**
@@ -46,8 +50,8 @@ export interface NextStep {
   since: string;
   cta: { label: string; href: string };
   help?: { label: string; href: string };
-  /** A one-click fix done in WS itself (POST `href` with `json`); the card offers Undo when the reply names an `undo` URL. */
-  action?: { label: string; href: string; json: Record<string, unknown> };
+  /** One-click fixes done in WS itself (POST `href` with `json`); the card offers Undo when the reply names an `undo` URL. */
+  actions?: { label: string; href: string; json: Record<string, unknown> }[];
   fingerprint: string;
   /** Steps sharing a group are alternatives: only the first one not hidden is shown. */
   group?: string;
@@ -81,8 +85,10 @@ export interface TodayFacts {
     /** The restock plan's SKUs to act on today: out of stock while selling, send now, reorder now. */
     restock: { key: string; itemId: string | null; name: string; sku: string; status: "out" | "send_now" | "reorder_now"; why: string; atRisk: number; send: { qty: number; by: string } | null; reorder: { qty: number; by: string; cash: number | null } | null }[];
     /** A manual receipt matching a Tracker receipt (item, supplier, quantity, within 14 days). */
-    duplicates?: { manualId: string; name: string; sku: string; supplier: string | null; quantity: number; manualDate: string; trackerDate: string }[];
+    duplicates?: { manualId: string; name: string; sku: string; supplier: string | null; quantity: number; manualDate: string; trackerDate: string; correction?: { id: string; quantity: number; date: string } | null }[];
   };
+  /** Own-brand listings with an Amazon listing issue or an optimiser score under 60 (absent before the migration). */
+  listings?: { asin: string; title: string | null; score: number | null; errors: number; warnings: number; fix: string | null }[];
   /** Money → Profit → Reimbursements: open possible claims (absent before the migration). */
   money?: { reimb: { open: number; value: number; dueIn7: number; nearest: string | null } | null };
   pl: {
@@ -329,13 +335,29 @@ export function buildSteps(f: TodayFacts, now: Date): NextStep[] {
       fingerprint: costs.map((x) => x.purchaseId).sort().join(","),
     });
   }
+  // Own-brand listings: Amazon's listing issues, or a weak optimiser score.
+  for (const l of f.listings ?? []) {
+    const name = shortName(l.title, l.asin);
+    const issues = l.errors + l.warnings;
+    out.push({
+      id: `listing:opt:${l.asin}`, workspace: "Ads", minutes: 15, priority: l.errors ? 1 : 2, since: nowIso,
+      title: issues ? `Fix ${plural(issues, "listing issue")} on ${name}` : `Improve the listing for ${name} (score ${l.score})`,
+      why: `${issues ? `Amazon reports ${[l.errors ? plural(l.errors, "error") : "", l.warnings ? plural(l.warnings, "warning") : ""].filter(Boolean).join(" and ")} on the listing. ` : ""}Listing score ${l.score ?? "not known"} of 100.${l.fix ? ` First: ${l.fix}` : ""}`,
+      cta: { label: "Open the listing", href: `/products/${l.asin}?tab=listing` },
+      fingerprint: `${l.score}:${l.errors}:${l.warnings}`,
+    });
+  }
+
   // Possible duplicate receipts: a manual copy of a Tracker receipt counts the delivery twice.
   for (const d of f.stock.duplicates ?? []) {
     out.push({
       id: `stock:dup:${d.manualId}`, workspace: "Stock", title: `Possible duplicate receipt: ${shortName(d.name, d.sku)}`, minutes: 2, priority: 1, since: `${d.manualDate}T00:00:00Z`,
-      why: `${plural(d.quantity, "unit")} received by hand on ${shortDate(d.manualDate)} and ${d.quantity} from the Tracker on ${shortDate(d.trackerDate)}${d.supplier ? `, both from ${d.supplier}` : ""}. If it was one delivery, remove the manual copy (an adjustment you can undo).`,
+      why: `${plural(d.quantity, "unit")} received by hand on ${shortDate(d.manualDate)} and ${d.quantity} from the Tracker on ${shortDate(d.trackerDate)}${d.supplier ? `, both from ${d.supplier}` : ""}. If it was one delivery, remove the manual copy (an adjustment you can undo), or mark it already corrected.`,
       cta: { label: "Open Movements", href: "/stock/movements" },
-      action: { label: "Remove the manual copy", href: "/api/stock/duplicates", json: { manualId: d.manualId } },
+      actions: [
+        { label: "Remove the manual copy", href: "/api/stock/duplicates", json: { manualId: d.manualId } },
+        ...(d.correction ? [{ label: `Already corrected (${d.correction.quantity} on ${shortDate(d.correction.date)})`, href: "/api/stock/duplicates/link", json: { manualId: d.manualId, adjustmentId: d.correction.id } }] : []),
+      ],
       fingerprint: `${d.quantity}:${d.manualDate}:${d.trackerDate}`,
     });
   }
@@ -521,6 +543,23 @@ async function adsFacts(): Promise<TodayFacts["ads"]> {
   };
 }
 
+/** Own-brand listings (on My brands and typed Own brand) with an Amazon issue or a score under 60. */
+export const LISTING_SCORE_TODAY = 60;
+async function listingFacts(): Promise<NonNullable<TodayFacts["listings"]>> {
+  const scores = await listingScores();
+  if (!scores.size) return [];
+  const asins = [...scores.keys()];
+  const [types, biz] = await Promise.all([watchSettings(asins), businessSettings()]);
+  return asins.flatMap((asin) => {
+    const s = scores.get(asin)!;
+    if (!listingScope({ type: types.get(asin)?.type ?? "wholesale", brand: s.brand, myBrands: biz.myBrands }).editable) return [];
+    const issues = s.audit?.checks.filter((c) => c.group === "issues" && c.state === "fail") ?? [];
+    const errors = issues.filter((c) => c.level === "error").length, warnings = issues.length - errors;
+    if (!issues.length && !(s.score != null && s.score < LISTING_SCORE_TODAY)) return [];
+    return [{ asin, title: s.title, score: s.score, errors, warnings, fix: s.audit ? topFixes(s.audit, 1)[0]?.fix ?? null : null }];
+  });
+}
+
 async function stockFacts(now: Date): Promise<TodayFacts["stock"]> {
   const [{ items }, purchases, restock, dups] = await Promise.all([
     stockLevels(),
@@ -538,7 +577,10 @@ async function stockFacts(now: Date): Promise<TodayFacts["stock"]> {
       supplier: p.supplier_name, units: p.units, orderedOn: p.ordered_on,
       landed: p.landed_gbp == null ? null : Number(p.landed_gbp), unitCost: p.unit_cost_gbp == null ? null : Number(p.unit_cost_gbp),
     }));
-  const duplicates = dups.map((d) => ({ manualId: d.manualId, name: d.name, sku: d.sku, supplier: d.supplier, quantity: d.quantity, manualDate: d.manualDate, trackerDate: d.trackerDate }));
+  const duplicates = dups.map((d) => {
+    const c = d.corrections.find((x) => x.id === d.suggestedCorrectionId);
+    return { manualId: d.manualId, name: d.name, sku: d.sku, supplier: d.supplier, quantity: d.quantity, manualDate: d.manualDate, trackerDate: d.trackerDate, correction: c ? { id: c.id, quantity: c.quantity, date: c.date } : null };
+  });
   return { missingCosts, restock: restock as TodayFacts["stock"]["restock"], duplicates };
 }
 
@@ -630,11 +672,11 @@ const EMPTY: TodayFacts = {
 };
 
 export async function gatherFacts(now = new Date()): Promise<{ facts: TodayFacts; numbers: TodayNumbers }> {
-  const [system, ads, stock, pl, w, spend, reimb] = await Promise.all([
+  const [system, ads, stock, pl, w, spend, reimb, listings] = await Promise.all([
     safe(systemFacts(), EMPTY.system), safe(adsFacts(), EMPTY.ads), safe(stockFacts(now), EMPTY.stock), safe(plFacts(), EMPTY.pl),
-    safe(wholesaleFacts(), { facts: EMPTY.wholesale, awaiting: 0 }), safe(adSpendWeek(now), null), safe(reimbFacts(now), null),
+    safe(wholesaleFacts(), { facts: EMPTY.wholesale, awaiting: 0 }), safe(adSpendWeek(now), null), safe(reimbFacts(now), null), safe(listingFacts(), []),
   ]);
-  const facts: TodayFacts = { system, ads, stock, money: { reimb }, pl, wholesale: w.facts };
+  const facts: TodayFacts = { system, ads, stock, money: { reimb }, pl, wholesale: w.facts, listings };
   return {
     facts,
     numbers: {

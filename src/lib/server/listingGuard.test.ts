@@ -54,7 +54,8 @@ describe("the daily listing guard", () => {
   it("reads every ASIN of yours once a day from 07:30 UK, then compares", async () => {
     expect(await tick(AT(7, 0))).toEqual({ state: "idle" });
     expect(await tick(AT(7, 30))).toMatchObject({ state: "checked", asins: 2, alerts: 0, left: 0 });
-    expect(calls.sort()).toEqual([`/catalog/2022-04-01/items/${A}`, `/catalog/2022-04-01/items/${W}`, "/listings/2021-08-01/items/MYSELLER/SKU-A", "/listings/2021-08-01/items/MYSELLER/SKU-W"]);
+    // The listing optimiser stores its content from the same reads (plus A+ publish records).
+    expect(calls.filter((c) => !c.startsWith("/aplus/")).sort()).toEqual([`/catalog/2022-04-01/items/${A}`, `/catalog/2022-04-01/items/${W}`, "/listings/2021-08-01/items/MYSELLER/SKU-A", "/listings/2021-08-01/items/MYSELLER/SKU-W"]);
     expect(await tick(AT(9))).toEqual({ state: "idle" }); // once a day
 
     // Next day: someone retitles your own-brand listing and swaps its image; the wholesale one is suppressed.

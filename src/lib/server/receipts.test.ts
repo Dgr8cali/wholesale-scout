@@ -10,7 +10,7 @@ vi.mock("../keepa/client", () => ({ getKeepa: () => null }));
 import { stockByAsin } from "./adsOps";
 import { restockPlan } from "./restock";
 import { receiveDefault, receivePurchase, stockAsins, stockForAsins, stockLevels } from "./stock";
-import { duplicateReceipts, removeManualCopy } from "./stockDuplicates";
+import { duplicateReceipts, linkCorrection, removeManualCopy, unlinkCorrection } from "./stockDuplicates";
 import { deleteMovement } from "./stockEdit";
 
 const BIO = "B00IC4XC6K", HARNESS = "B0H9ZH3RV5";
@@ -94,6 +94,41 @@ describe("(b) the duplicate guard", () => {
     await deleteMovement(adj.id);
     expect((await duplicateReceipts()).map((d) => d.manualId)).toEqual(["man"]);
     expect((await stockLevels()).items.find((i) => i.item.id === "bio")!.levels.home).toBe(60);
+  });
+
+  it("Already corrected: prefills the same-quantity adjustment, links it, clears the flag; Undo brings it back", async () => {
+    db.tables.stock_movements.push(
+      { id: "fix", item_id: "bio", bucket: "home", quantity: -30, kind: "adjustment", date: day(1), reason: "Stock count", sale_id: null, purchase_id: null, supplier_id: null, cancels_id: null },
+      { id: "other", item_id: "bio", bucket: "home", quantity: -5, kind: "adjustment", date: day(3), reason: "Damaged", sale_id: null, purchase_id: null, supplier_id: null, cancels_id: null },
+      { id: "plus", item_id: "bio", bucket: "home", quantity: 4, kind: "adjustment", date: day(2), reason: "Found", sale_id: null, purchase_id: null, supplier_id: null, cancels_id: null },
+    );
+    const [dup] = await duplicateReceipts();
+    expect(dup.corrections.map((c) => c.id)).toEqual(["fix", "other"]); // newest first; stock-in adjustments left out
+    expect(dup.suggestedCorrectionId).toBe("fix");
+    const before = (await stockLevels()).items.find((i) => i.item.id === "bio")!.levels.home;
+    await linkCorrection("man", "fix");
+    expect(db.tables.stock_movements.find((m) => m.id === "fix")).toMatchObject({ cancels_id: "man", quantity: -30 });
+    expect(await duplicateReceipts()).toEqual([]);
+    expect((await stockLevels()).items.find((i) => i.item.id === "bio")!.levels.home).toBe(before); // nothing moved
+    expect(db.tables.stock_audit.at(-1)!.summary).toMatch(/Linked the adjustment of -30/);
+    await unlinkCorrection("fix");
+    expect((await duplicateReceipts()).map((d) => d.manualId)).toEqual(["man"]);
+  });
+
+  it("Already corrected refuses another item's adjustment, a stock-in one, or one already linked", async () => {
+    db.tables.stock_movements.push(
+      { id: "har-adj", item_id: "har", bucket: "home", quantity: -30, kind: "adjustment", date: day(1), sale_id: null, purchase_id: null, supplier_id: null, cancels_id: null },
+      { id: "plus", item_id: "bio", bucket: "home", quantity: 30, kind: "adjustment", date: day(1), sale_id: null, purchase_id: null, supplier_id: null, cancels_id: null },
+      { id: "used", item_id: "bio", bucket: "home", quantity: -30, kind: "adjustment", date: day(1), sale_id: null, purchase_id: null, supplier_id: null, cancels_id: "elsewhere" },
+    );
+    await expect(linkCorrection("man", "har-adj")).rejects.toThrow(/another item/);
+    await expect(linkCorrection("man", "plus")).rejects.toThrow(/took stock out/);
+    await expect(linkCorrection("man", "used")).rejects.toThrow(/already corrects/);
+  });
+
+  it("an adjustment of another quantity isn't prefilled, and one older than 60 days from both today and the receipt isn't either", async () => {
+    db.tables.stock_movements.push({ id: "big", item_id: "bio", bucket: "home", quantity: -60, kind: "adjustment", date: day(1), sale_id: null, purchase_id: null, supplier_id: null, cancels_id: null });
+    expect((await duplicateReceipts())[0]).toMatchObject({ suggestedCorrectionId: null, corrections: [expect.objectContaining({ id: "big" })] });
   });
 
   it("never takes the bucket below 0", async () => {
