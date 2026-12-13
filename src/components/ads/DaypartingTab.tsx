@@ -4,6 +4,7 @@ import { FileUpIcon } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { toast } from "sonner";
 import { DaypartEngine } from "@/components/ads/Dayparting";
+import { Button } from "@/components/ui/button";
 import { ErrorState } from "@/components/States";
 import { DataTable, type DataColumn } from "@/components/ui/data-table";
 import { FileDrop } from "@/components/ui/file-drop";
@@ -19,13 +20,29 @@ const STATUS: Record<HourlyImport["status"], { label: string; tone: "good" | "ba
   imported: { label: "Imported", tone: "good" }, failed: { label: "Failed", tone: "bad" }, skipped: { label: "Skipped", tone: "neutral" },
 };
 
-const COLS: DataColumn<HourlyImport>[] = [
+/** When an emailed report's signed link stops working: "until 15 Dec 12:28", or "expired 15 Dec 12:28". */
+function linkExpiry(r: HourlyImport) {
+  if (!r.link_expires_at) return null;
+  const t = new Date(r.link_expires_at);
+  const at = t.toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", timeZone: "Europe/London" });
+  return t.getTime() > Date.now() ? <span className="text-xs text-muted-foreground">Link works until {at}</span> : <span className="text-xs text-warn-ink">Link expired {at}</span>;
+}
+
+const cols = (reprocess: (r: HourlyImport) => void, busyId: string | null): DataColumn<HourlyImport>[] => [
   { id: "at", header: "Received", mobile: "title", sortValue: (r) => r.received_at, cell: (r) => when(r.received_at) },
   { id: "source", header: "From", mobile: 1, cell: (r) => (r.source === "email" ? "Report email" : "Upload") },
   { id: "status", header: "Result", mobile: 2, cell: (r) => <StatusChip tone={STATUS[r.status].tone}>{STATUS[r.status].label}</StatusChip> },
   { id: "range", header: "Days", cell: (r) => (r.date_from ? `${day(r.date_from)} – ${day(r.date_to)}` : "—") },
   { id: "rows", header: "Rows", numeric: true, cell: (r) => r.rows },
-  { id: "note", header: "Note", cell: (r) => <span className="text-xs text-muted-foreground">{r.error ?? r.file_name ?? ""}</span> },
+  { id: "note", header: "Note", cell: (r) => (
+    <div className="space-y-0.5">
+      <span className="text-xs text-muted-foreground">{r.error ?? r.file_name ?? ""}</span>
+      {r.status !== "imported" && <div>{linkExpiry(r)}</div>}
+    </div>
+  ) },
+  { id: "act", header: "", cell: (r) => (r.source === "email" && r.email_id && r.status !== "imported"
+    ? <Button size="sm" variant="outline" disabled={busyId !== null} onClick={() => reprocess(r)} title="Read the email again and retry the import">{busyId === r.id ? "Reprocessing…" : "Reprocess"}</Button>
+    : null) },
 ];
 
 /**
@@ -48,6 +65,21 @@ function HourlyData() {
   const [busy, setBusy] = useState(false);
   const load = useCallback(() => api<HourlyStatus>("/api/ads/hourly").then((r) => { setErr(null); setS(r); }, (e: Error) => setErr(e.message)), []);
   useEffect(() => { load(); }, [load]);
+
+  const [reprocessing, setReprocessing] = useState<string | null>(null);
+  const reprocess = async (r: HourlyImport) => {
+    setReprocessing(r.id);
+    try {
+      const x = await api<{ status: string; detail: string }>("/api/ads/hourly/reprocess", { method: "POST", json: { importId: r.id } });
+      if (x.status === "imported") toast.success(`Imported: ${x.detail}`);
+      else toast.error(`Still ${x.status}: ${x.detail}`);
+    } catch (e) {
+      toast.error((e as Error).message);
+    } finally {
+      setReprocessing(null);
+      load();
+    }
+  };
 
   const upload = async (files: FileList) => {
     const f = files[0];
@@ -87,7 +119,7 @@ function HourlyData() {
             hint={`For a backfill, or a day the email didn't come. Columns: ${HOURLY_COLUMNS_HINT}. Re-uploading the same days replaces them.`} />
           <section aria-labelledby="hourly-imports" className="space-y-2">
             <h2 id="hourly-imports" className="text-base font-semibold">Latest imports</h2>
-            <DataTable rows={s.imports} columns={COLS} getRowId={(r) => r.id} paged={false} empty={{ title: "No hourly report imported yet", description: "Upload one above, or set up the report email." }} />
+            <DataTable rows={s.imports} columns={cols(reprocess, reprocessing)} getRowId={(r) => r.id} paged={false} empty={{ title: "No hourly report imported yet", description: "Upload one above, or set up the report email." }} />
           </section>
         </>
       )}

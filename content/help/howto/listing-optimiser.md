@@ -23,7 +23,7 @@ Amazon's limits come from **Product Type Definitions** for the listing's product
 | Main keyword | Your top converting search term is in the first 80 characters (what mobile shows) |
 | Banned characters, promotional words | None of `! $ ? _ { } ^ ¬ ¦ ~ # < > *` outside the brand; no "best", "free", "sale", "guaranteed"… |
 | Bullets | 5 of them, each within Amazon's limit, each opening with a benefit rather than a spec or the brand |
-| Backend | Within Amazon's byte limit (over it, Amazon ignores the lot); no title words, ASINs, or brand names (yours or others') |
+| Backend | Within Amazon's byte limit for the product type (over it, Amazon ignores the lot); a warning past 250 bytes, as Amazon UK indexes only about the first 250; no title words, ASINs, or brand names (yours or others') |
 | Images | 7 or more; the main one at least 1000px on its longest side; no image issues from Amazon. You upload images yourself. |
 | Keyword coverage | The top converting search terms of the last 90 days (your ads' search terms and Brand Analytics Search Query Performance), each in the title, bullets or backend. Impressions, clicks and purchases are shown per term. |
 | Listing issues | Amazon reports no errors or warnings; each one is listed with its severity and Amazon's own fix text |
@@ -36,7 +36,7 @@ Drafts and sending are for **your own brand**: the listing's brand is on **Setti
 
 ## Draft with Scout
 
-Scout writes a new title, bullets and backend that keep your brand first and the listing's facts (it adds none), work in the converting terms it's missing, and fit Amazon's limits. WS then trims anything over a limit and cleans the backend (no title words, brands, ASINs or repeats). The checks re-run on the draft (one more try if any fail), shown with the old and new side by side. Edit any field inline: the checks re-run as you type. **Save draft** keeps it.
+Scout writes a new title, bullets and backend that keep your brand first and the listing's facts (it adds none), work in the converting terms it's missing, and fit Amazon's limits. WS then trims anything over a limit and cleans the backend (no title words, brands, ASINs or repeats, and at most 249 bytes). The byte count shows next to the backend field. The checks re-run on the draft (one more try if any fail), shown with the old and new side by side. Edit any field inline: the checks re-run as you type. **Save draft** keeps it.
 
 ## Send to Amazon
 

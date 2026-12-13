@@ -12,7 +12,7 @@ import "server-only";
  */
 import { ukDate } from "../adsapi/reports";
 import {
-  applyOf, auditListing, buildPatch, brandKey, fieldChanges, fieldValues, listingScope, parseListingContent, parsePtdLimits, parseSalesTraffic, sqpShare, termStats, topFixes, undoOf, withText,
+  applyOf, auditListing, BACKEND_DRAFT_BYTES, buildPatch, brandKey, fieldChanges, fieldValues, listingScope, parseListingContent, parsePtdLimits, parseSalesTraffic, sqpShare, termStats, topFixes, undoOf, withText,
   type Audit, type AuditCheck, type FieldChange, type ListingContent, type ListingText, type PtdLimits, type RawCatalogItem, type RawListingItem, type TermStat, type TrafficWindow,
 } from "../listing/optimiser";
 import { bytes } from "../pl/listing";
@@ -245,7 +245,9 @@ export function tidyDraft(d: ListingText, x: { brand: string | null; limits: Ptd
   title = fit(title, x.limits?.titleMax ?? null);
   const want = x.limits?.bulletCount ?? null;
   const bullets = d.bullets.map((b) => fit(b, x.limits?.bulletMax ?? null)).filter(Boolean).slice(0, want ?? undefined);
-  return { title, bullets, backend: cleanBackend(d.backend, title, x.brands, x.limits?.backendBytes ?? null) };
+  // Within PTD's hard limit and what Amazon UK indexes (BACKEND_DRAFT_BYTES), whichever is smaller.
+  const ptd = x.limits?.backendBytes ?? null;
+  return { title, bullets, backend: cleanBackend(d.backend, title, x.brands, ptd == null ? BACKEND_DRAFT_BYTES : Math.min(ptd, BACKEND_DRAFT_BYTES)) };
 }
 
 const DRAFT_GROUPS = new Set(["title", "bullets", "backend", "keywords"]);
@@ -264,7 +266,7 @@ export async function draftListing(asin: string, opts: { save?: boolean; force?:
   const context = {
     brand: content.brand, productType: content.productType,
     current: { title: content.title, bullets: content.bullets, description: content.description, backend: content.backend },
-    limits: { titleMaxCharacters: limits?.titleMax ?? null, bulletMaxCharacters: limits?.bulletMax ?? null, bullets: limits?.bulletCount ?? null, backendMaxBytes: limits?.backendBytes ?? null },
+    limits: { titleMaxCharacters: limits?.titleMax ?? null, bulletMaxCharacters: limits?.bulletMax ?? null, bullets: limits?.bulletCount ?? null, backendMaxBytes: Math.min(limits?.backendBytes ?? BACKEND_DRAFT_BYTES, BACKEND_DRAFT_BYTES) },
     mainKeyword: audit.mainKeyword, missingConvertingTerms: missing, topTerms: terms.filter((t) => t.purchases > 0).slice(0, 15).map((t) => ({ term: t.term, purchases: t.purchases })),
     failingChecks: audit.checks.filter((c) => c.state === "fail" && DRAFT_GROUPS.has(c.group)).map((c) => ({ check: c.label, detail: c.detail })),
     brandsNotAllowedInBackend: [...brands.own, ...brands.competitors].slice(0, 200),
@@ -273,7 +275,7 @@ export async function draftListing(asin: string, opts: { save?: boolean; force?:
     `Rewrite this Amazon listing's title, bullets and backend search terms (product type ${content.productType ?? "unknown"}).`,
     `Title: starts with the brand "${content.brand ?? ""}", then the main keyword${audit.mainKeyword ? ` ("${audit.mainKeyword}")` : ""} within the first 80 characters, then what it is and the key details; within the title limit; no promotional words (best, free, sale, guaranteed…) and none of ! $ ? _ { } ^ ¬ ¦ ~ # < > *.`,
     `Bullets: ${limits?.bulletCount ? Math.min(5, limits.bulletCount) : 5}, each opening with the benefit in a few capitalised words and a colon, then the fact that proves it; each within the bullet limit.`,
-    "Backend: words buyers search that aren't in the title (synonyms, other spellings, uses), space-separated, no brands, no ASINs, no repeats, within the byte limit.",
+    `Backend: words buyers search that aren't in the title (synonyms, other spellings, uses), space-separated, no brands, no ASINs, no repeats, at most ${BACKEND_DRAFT_BYTES} bytes (Amazon UK indexes about the first ${BACKEND_DRAFT_BYTES + 1}), most important first.`,
     "Work the missing converting terms in where they read naturally (title or bullets first, otherwise the backend). Keep every fact from the current listing and add none.",
     extra,
   ].filter(Boolean).join("\n");

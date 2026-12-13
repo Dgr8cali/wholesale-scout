@@ -7,7 +7,7 @@ import { FakeDb } from "./fakeDb";
 vi.mock("./notify", () => ({ notify: vi.fn(async () => ({ state: "sent" })), notifySystem: vi.fn() }));
 vi.mock("../spapi/client", async (orig) => ({ ...(await orig<typeof import("../spapi/client")>()), getSpApi: () => null }));
 
-import { listingOptimiser, previewPush, storeListingContent, submitPush, undoPush } from "./listingOptimiser";
+import { cleanBackend, listingOptimiser, previewPush, storeListingContent, submitPush, tidyDraft, undoPush } from "./listingOptimiser";
 
 const MP = "A1F83G8C2ARO7P", ASIN = "B0H9ZH3RV5", SKU = "PET-CAR-HARNESS";
 const TITLE = "MTIMEDCARE Dog Car Harness with Seat Belt Clip, Adjustable Padded Vest for Small and Medium Dogs";
@@ -73,8 +73,14 @@ describe("content and limits", () => {
   });
 
   it("no limit is hardcoded: the audit's source has no Amazon character or byte limit in it", () => {
-    const src = readFileSync(join(__dirname, "../listing/optimiser.ts"), "utf8");
+    // The only byte figures allowed are the two named ones for what Amazon UK indexes (a warning and the draft's
+    // cap), never the hard limit: that is PTD's backendBytes.
+    const all = readFileSync(join(__dirname, "../listing/optimiser.ts"), "utf8");
+    expect(all).toContain("export const BACKEND_INDEXED_BYTES = 250;");
+    expect(all).toContain("export const BACKEND_DRAFT_BYTES = 249;");
+    const src = all.replace("export const BACKEND_INDEXED_BYTES = 250;", "").replace("export const BACKEND_DRAFT_BYTES = 249;", "");
     for (const n of ["200", "249", "250", "500", "1000 characters", "2000"]) expect(src).not.toContain(` ${n}`);
+    expect(all).toMatch(/b > L\.backendBytes \? "fail"/);
   });
 });
 
@@ -146,5 +152,20 @@ describe("Send to Amazon", () => {
     const p = await previewPush(ASIN, draft, { sp });
     await storeListingContent(sp, ASIN, SKU, listingRaw("Someone else's title"), catalogRaw);
     await expect(submitPush(p.id, { sp })).rejects.toThrow(/changed on Amazon since this preview/);
+  });
+});
+
+describe("Draft with Scout keeps backend terms to 249 bytes (Step 7.4a)", () => {
+  const backend = Array.from({ length: 80 }, (_, i) => `word${i}`).join(" ");
+  it("PTD allows 2000, the draft still stops at 249; a smaller PTD limit wins", () => {
+    const limits = { productType: "ANIMAL_HARNESS", titleMax: 200, bulletMax: 700, bulletCount: 5, backendBytes: 2000, descriptionMax: 2000 };
+    const d = tidyDraft({ title: "KALOOCARE Dog Seat Belt", bullets: ["SAFE: yes."], backend }, { brand: "KALOOCARE", limits, brands: [] });
+    expect(Buffer.byteLength(d.backend, "utf8")).toBeLessThanOrEqual(249);
+    expect(Buffer.byteLength(d.backend, "utf8")).toBeGreaterThan(240);
+    const small = tidyDraft({ title: "KALOOCARE Dog", bullets: [], backend }, { brand: "KALOOCARE", limits: { ...limits, backendBytes: 100 }, brands: [] });
+    expect(Buffer.byteLength(small.backend, "utf8")).toBeLessThanOrEqual(100);
+    const none = tidyDraft({ title: "KALOOCARE Dog", bullets: [], backend }, { brand: "KALOOCARE", limits: null, brands: [] });
+    expect(Buffer.byteLength(none.backend, "utf8")).toBeLessThanOrEqual(249);
+    expect(cleanBackend("a b c", "", [], null)).toBe("a b c");
   });
 });

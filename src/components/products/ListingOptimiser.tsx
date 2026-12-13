@@ -9,7 +9,7 @@ import { SectionTitle } from "@/components/ui/info-tip";
 import { StatusChip } from "@/components/ui/status-chip";
 import { Textarea } from "@/components/ui/textarea";
 import { bytes } from "@/lib/pl/listing";
-import { wordDiff, type Audit, type AuditCheck, type FieldChange, type ListingText } from "@/lib/listing/optimiser";
+import { BACKEND_INDEXED_BYTES, wordDiff, type Audit, type AuditCheck, type FieldChange, type ListingText } from "@/lib/listing/optimiser";
 import type { ListingChangeView, ListingOptimiserView } from "@/lib/server/listingOptimiser";
 import { api } from "@/lib/ui/client";
 
@@ -52,6 +52,16 @@ function Diff({ a, b }: { a: string; b: string }) {
       <p className="rounded-md bg-muted/40 p-2 text-sm"><span className="sr-only">Now: </span>{parts.filter((p) => p.kind !== "add").map((p, i) => <span key={i} className={p.kind === "del" ? "bg-danger-soft line-through" : ""}>{p.text}</span>)}</p>
       <p className="rounded-md bg-muted/40 p-2 text-sm"><span className="sr-only">Draft: </span>{parts.filter((p) => p.kind !== "del").map((p, i) => <span key={i} className={p.kind === "add" ? "bg-success-soft" : ""}>{p.text}</span>)}</p>
     </div>
+  );
+}
+
+/** The backend's bytes against PTD's hard limit, and a warning past what Amazon UK indexes. */
+function BackendBytes({ value, max }: { value: number; max: number | null }) {
+  return (
+    <span className="flex items-center gap-2">
+      {value > BACKEND_INDEXED_BYTES && <span className="text-xs text-warn-ink">over the ~{BACKEND_INDEXED_BYTES} Amazon UK indexes</span>}
+      <Counter value={value} max={max} unit="bytes" />
+    </span>
   );
 }
 
@@ -227,7 +237,7 @@ export function ListingOptimiser({ asin }: { asin: string }) {
           <p className="font-medium">On Amazon now</p>
           <p><span className="text-muted-foreground">Title:</span> {c.title ?? "—"}</p>
           <ol className="list-decimal space-y-1 pl-5">{c.bullets.map((b, i) => <li key={i}>{b}</li>)}</ol>
-          <p><span className="text-muted-foreground">Backend:</span> {c.backend ?? "—"}</p>
+          <p><span className="text-muted-foreground">Backend:</span> {c.backend ?? "—"}{c.backend ? <span className={`num ml-2 text-xs ${bytes(c.backend) > BACKEND_INDEXED_BYTES ? "text-warn-ink" : "text-muted-foreground"}`}>({bytes(c.backend)} bytes{L?.backendBytes ? ` of ${L.backendBytes}` : ""})</span> : null}</p>
           <p className="text-muted-foreground">{c.images.length} image{c.images.length === 1 ? "" : "s"} · main {c.mainImagePx ?? "?"}px · A+ {c.aplus == null ? "not known" : c.aplus ? "published" : "none"} · {c.browseNode ?? "browse node not known"} · brand {c.brand ?? "—"}</p>
           <p className="text-xs text-muted-foreground">You upload images yourself in Seller Central.</p>
         </section>
@@ -263,7 +273,7 @@ export function ListingOptimiser({ asin }: { asin: string }) {
                 </div>
               ))}
               <label className="block space-y-1 text-sm">
-                <span className="flex justify-between"><span className="font-medium">Backend search terms</span><Counter value={bytes(draft.backend)} max={L?.backendBytes ?? null} unit="bytes" /></span>
+                <span className="flex justify-between"><span className="font-medium">Backend search terms</span><BackendBytes value={bytes(draft.backend)} max={L?.backendBytes ?? null} /></span>
                 <Textarea value={draft.backend} rows={3} onChange={(e) => setField({ backend: e.target.value })} />
               </label>
               <Diff a={current.backend} b={draft.backend} />

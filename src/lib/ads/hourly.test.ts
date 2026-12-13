@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { hourOf, isReportUrl, parseHourlyReport, reportLinkFromEmail } from "./hourly";
+import { hourOf, isReportUrl, parseHourlyReport, reportLinkExpiry, reportLinkFromEmail, senderAddress, unwrapTracker } from "./hourly";
 
 /** Rows from the real 11 Dec 2026 scheduled report (Amazon Ads console, Campaign template with Hour). */
 const REAL = readFileSync(join(__dirname, "__fixtures__/hourly-report.csv"), "utf8");
@@ -62,7 +62,34 @@ describe("the report link in Amazon's email", () => {
     expect(reportLinkFromEmail('<a href="https://evil.example/report.csv">x</a>', "https://decorated-reports-prod-dub.s3.eu-west-1.amazonaws.com.evil.example/a.csv")).toBeNull();
     expect(isReportUrl(S3.replace("https", "http"))).toBe(false);
     expect(isReportUrl("https://user:pw@decorated-reports-prod-dub.s3.eu-west-1.amazonaws.com/a.csv")).toBe(false);
-    expect(isReportUrl("https://decorated-reports-prod-dub.s3.eu-west-1.amazonaws.com/a.exe")).toBe(false);
+    expect(isReportUrl("https://decorated-reports-prod-dub.s3.us-east-1.amazonaws.com/a.csv")).toBe(false);
+    expect(isReportUrl("https://decorated-reports-prod-dub.s3.eu-west-1.amazonaws.com:8443/a.csv")).toBe(false);
     expect(isReportUrl("https://other-bucket.s3.eu-west-1.amazonaws.com/a.csv")).toBe(false);
+  });
+});
+
+describe("Amazon's real report email (Step 7.4a): HTML only, link behind the click tracker", () => {
+  const HTML = readFileSync(join(__dirname, "__fixtures__/report-email.html"), "utf8");
+  it("unwraps the tracker in the HTML when the text part is empty, and prefers the Download report link", () => {
+    const link = reportLinkFromEmail(HTML, "");
+    expect(link).toMatch(/^https:\/\/decorated-reports-prod-dub\.s3\.eu-west-1\.amazonaws\.com\/2026\/12\/13\/.+\/AdPilotPro_hourly_SP\.csv\?reportId=/);
+    expect(new URL(link!).searchParams.get("X-Amz-Credential")).toBe("FAKEKEY/20261213/eu-west-1/s3/aws4_request");
+    expect(reportLinkExpiry(link!)).toBe("2026-12-15T12:28:00.000Z");
+  });
+  it("a link encoded twice is decoded until it's a URL; an untracked link passes as it is", () => {
+    const s3 = "https://decorated-reports-prod-dub.s3.eu-west-1.amazonaws.com/a/b.csv?X-Amz-Expires=60";
+    expect(unwrapTracker(`https://eu.r.ads.amazon.com/CL0/${encodeURIComponent(encodeURIComponent(s3))}/1/abc=1`)).toBe(s3);
+    expect(unwrapTracker(s3)).toBe(s3);
+    expect(reportLinkFromEmail(`<a href="${s3}">Download report</a>`, null)).toBe(s3);
+  });
+  it("a tracked link to any other host is rejected; an email without a report link gives none", () => {
+    const evil = `https://eu.r.ads.amazon.com/CL0/${encodeURIComponent("https://decorated-reports-prod-dub.s3.eu-west-1.amazonaws.com.evil.example/a.csv")}/1/x=1`;
+    expect(reportLinkFromEmail(`<a href="${evil}">Download report</a><a href="https://eu.r.ads.amazon.com/CL0/${encodeURIComponent("https://evil.example/r.csv")}/1/y=1">x</a>`, "")).toBeNull();
+    expect(reportLinkFromEmail("<p>Your report failed.</p>", "")).toBeNull();
+  });
+  it("the sender's bare address", () => {
+    expect(senderAddress("Amazon Ads <no-reply@ads.amazon.com>")).toBe("no-reply@ads.amazon.com");
+    expect(senderAddress("NO-REPLY@ads.amazon.com")).toBe("no-reply@ads.amazon.com");
+    expect(senderAddress("Evil <no-reply@ads.amazon.com.evil.example>")).toBe("no-reply@ads.amazon.com.evil.example");
   });
 });

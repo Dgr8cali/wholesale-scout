@@ -144,6 +144,12 @@ export const IMAGES_WANTED = 7;
 export const MAIN_IMAGE_PX = 1000;
 /** Top converting terms checked for coverage. */
 export const COVERAGE_TERMS = 10;
+/**
+ * Backend search terms: Product Type Definitions' maximum stays the hard limit, but Amazon UK indexes only about the
+ * first BACKEND_INDEXED_BYTES, so past that is a warning, and a Scout draft keeps under it. Guidance, not a PTD limit.
+ */
+export const BACKEND_INDEXED_BYTES = 250;
+export const BACKEND_DRAFT_BYTES = 249;
 
 /** Characters Amazon's title policy doesn't allow (outside the brand name). */
 export const TITLE_BANNED_CHARS = ["!", "$", "?", "_", "{", "}", "^", "¬", "¦", "~", "#", "<", ">", "*"];
@@ -259,6 +265,9 @@ export function auditListing(x: AuditInput): Audit {
     else add({ id: "backend_bytes", group: "backend", label: "Backend size", state: b > L.backendBytes ? "fail" : "pass", level: "error",
       detail: b > L.backendBytes ? `${b} bytes, over Amazon's ${L.backendBytes} for ${L.productType}: Amazon ignores the lot when it's over.` : `${b} of ${L.backendBytes} bytes (${L.productType}).`,
       fix: b > L.backendBytes ? `Cut it to ${L.backendBytes} bytes: drop words already in the title and repeats.` : "" });
+    add({ id: "backend_indexed", group: "backend", label: "Within what Amazon indexes", state: b > BACKEND_INDEXED_BYTES ? "fail" : "pass", level: "warn",
+      detail: b > BACKEND_INDEXED_BYTES ? `${b} bytes: Amazon UK indexes about the first ${BACKEND_INDEXED_BYTES} bytes, so the words after that may not be searched.` : `${b} bytes, within the ${BACKEND_INDEXED_BYTES} or so Amazon UK indexes.`,
+      fix: b > BACKEND_INDEXED_BYTES ? `Put the terms that matter most first and cut to under ${BACKEND_INDEXED_BYTES} bytes.` : "" });
     const tw = words(title);
     const repeats = [...new Set(words(backend).filter((w) => !STOP.has(w) && has(tw, w)))];
     add({ id: "backend_repeats", group: "backend", label: "No title words repeated", state: repeats.length ? "fail" : "pass", level: "warn",

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  auditListing, buildPatch, fieldChanges, keywordCoverage, listingScope, MAIN_IMAGE_PX, parseListingContent, parsePtdLimits, parseSalesTraffic, sqpShare, termStats, topFixes, undoOf, wordDiff, withText,
+  auditListing, BACKEND_INDEXED_BYTES, buildPatch, fieldChanges, keywordCoverage, listingScope, MAIN_IMAGE_PX, parseListingContent, parsePtdLimits, parseSalesTraffic, sqpShare, termStats, topFixes, undoOf, wordDiff, withText,
   type AuditInput, type ListingContent, type PtdLimits, type TermStat,
 } from "./optimiser";
 
@@ -204,5 +204,17 @@ describe("terms and results", () => {
     const json = { salesAndTrafficByAsin: [{ childAsin: "B0X", salesByAsin: { unitsOrdered: 12 }, trafficByAsin: { sessions: 300, pageViews: 420, buyBoxPercentage: 98 } }] };
     expect(parseSalesTraffic(json, "B0X", "2027-01-01", "2027-01-14")).toEqual({ from: "2027-01-01", to: "2027-01-14", sessions: 300, pageViews: 420, units: 12, conversion: 4, buyBoxPct: 98 });
     expect(sqpShare([{ week_start: "2027-01-03", impressions_asin: 50, impressions_total: 1000 }, { week_start: "2026-12-01", impressions_asin: 1, impressions_total: 1 }], "2027-01-01", "2027-01-14")).toBe(5);
+  });
+});
+
+describe("backend: PTD's hard limit, and a warning past what Amazon UK indexes (Step 7.4a)", () => {
+  const long = Array.from({ length: 60 }, (_, i) => `term${i}`).join(" "); // 409 bytes
+  it("over 250 bytes but within PTD's limit: a warning, not an error; PTD's limit still decides the error", () => {
+    const big: PtdLimits = { ...LIMITS, backendBytes: 2000 };
+    expect(check(input({ backend: long }, big), "backend_indexed")).toMatchObject({ state: "fail", level: "warn", detail: expect.stringMatching(/^409 bytes: Amazon UK indexes about the first 250 bytes/) });
+    expect(check(input({ backend: long }, big), "backend_bytes")).toMatchObject({ state: "pass", detail: "409 of 2000 bytes (PET_SUPPLIES)." });
+    expect(check(input({ backend: long }, LIMITS), "backend_bytes")).toMatchObject({ state: "fail", level: "error" });
+    expect(check(input({ backend: "x".repeat(BACKEND_INDEXED_BYTES) }, big), "backend_indexed").state).toBe("pass");
+    expect(check(input({ backend: "x".repeat(BACKEND_INDEXED_BYTES + 1) }, big), "backend_indexed").state).toBe("fail");
   });
 });

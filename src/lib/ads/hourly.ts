@@ -113,23 +113,69 @@ export function parseHourlyReport(text: string): ParsedHourly {
 
 const round2 = (n: number) => Math.round(n * 100) / 100;
 
+/** The only sender whose email WS will take a report link from. */
+export const REPORT_SENDER = "no-reply@ads.amazon.com";
+
+/** The bare address of a From header ("Amazon Ads <no-reply@ads.amazon.com>" → "no-reply@ads.amazon.com"). */
+export function senderAddress(from: string | null | undefined): string {
+  const m = /<([^<>]+)>\s*$/.exec(from ?? "");
+  return (m ? m[1] : from ?? "").trim().toLowerCase();
+}
+
+const entities = (s: string) => s.replace(/&amp;/gi, "&").replace(/&#x2F;/gi, "/").replace(/&#47;/g, "/").replace(/&quot;/gi, '"');
+
 /**
- * The CSV link in Amazon's "Your report is ready" email. Only Amazon's report bucket is accepted
- * (decorated-reports-*.s3.*.amazonaws.com, https), so a forged email can't make WS fetch anything else.
+ * Amazon's click tracker: https://eu.r.ads.amazon.com/CL0/<the link, URL-encoded>/1/<message id>/<hash>=<n>.
+ * Takes the encoded segment after /CL0/ and decodes it once, again while it still starts with https%3A
+ * (encoded twice). Anything else is returned as it is.
+ */
+export function unwrapTracker(url: string): string {
+  const i = url.indexOf("/CL0/");
+  if (i < 0) return url;
+  let seg = url.slice(i + 5).split("/")[0];
+  try {
+    seg = decodeURIComponent(seg);
+    for (let n = 0; n < 3 && /^https%3A/i.test(seg); n++) seg = decodeURIComponent(seg);
+  } catch {
+    return url;
+  }
+  return seg;
+}
+
+/**
+ * The CSV link in Amazon's "Your report is ready" email. Reads the HTML's links (the text part may be empty), unwraps
+ * Amazon's click tracker, and keeps only Amazon's report bucket (isReportUrl), so a forged email can't make WS fetch
+ * anything else. The link labelled "Download report" wins; then the first other report link, then the text part's.
  */
 export function reportLinkFromEmail(html: string | null | undefined, text: string | null | undefined): string | null {
-  const body = `${html ?? ""}\n${text ?? ""}`.replace(/&amp;/g, "&");
-  for (const m of body.matchAll(/https:\/\/[^\s"'<>()]+/g)) {
-    const url = m[0].replace(/[.,;]+$/, "");
-    if (isReportUrl(url)) return url;
+  const found: { url: string; label: string }[] = [];
+  for (const m of (html ?? "").matchAll(/<a\b[^>]*?\bhref\s*=\s*(["'])(.*?)\1[^>]*>([\s\S]*?)<\/a>/gi)) {
+    found.push({ url: unwrapTracker(entities(m[2]).trim()), label: entities(m[3].replace(/<[^>]*>/g, " ")).replace(/\s+/g, " ").trim() });
   }
-  return null;
+  for (const m of `${entities(html ?? "")}\n${text ?? ""}`.matchAll(/https:\/\/[^\s"'<>()]+/g)) {
+    found.push({ url: unwrapTracker(m[0].replace(/[.,;]+$/, "")), label: "" });
+  }
+  const ok = found.filter((f) => isReportUrl(f.url));
+  return (ok.find((f) => /download report/i.test(f.label)) ?? ok[0])?.url ?? null;
+}
+
+/** When a signed report link stops working (X-Amz-Date + X-Amz-Expires), or null if it doesn't say. */
+export function reportLinkExpiry(url: string): string | null {
+  try {
+    const q = new URL(url).searchParams;
+    const d = /^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})Z$/.exec(q.get("X-Amz-Date") ?? "");
+    const secs = Number(q.get("X-Amz-Expires"));
+    if (!d || !Number.isFinite(secs) || secs <= 0) return null;
+    return new Date(Date.UTC(+d[1], +d[2] - 1, +d[3], +d[4], +d[5], +d[6]) + secs * 1000).toISOString();
+  } catch {
+    return null;
+  }
 }
 
 export function isReportUrl(url: string): boolean {
   try {
     const u = new URL(url);
-    return u.protocol === "https:" && /^decorated-reports-[a-z0-9-]+\.s3\.[a-z0-9-]+\.amazonaws\.com$/.test(u.hostname) && /\.csv$/i.test(u.pathname) && !u.username && !u.password;
+    return u.protocol === "https:" && /^decorated-reports-[a-z0-9-]+\.s3\.eu-west-1\.amazonaws\.com$/.test(u.hostname) && !u.port && !u.username && !u.password;
   } catch {
     return false;
   }

@@ -67,4 +67,6 @@ The app receives email through **Resend**:
 2. Resend → **Webhooks → Add webhook**: URL `https://ws.dgr8cali.co.uk/api/inbound/resend`, event **email.received**. Copy its signing secret (`whsec_…`).
 3. On the server, in `~/wholesale-scout/.env`: `RESEND_INBOUND_SECRET=whsec_…`. `RESEND_API_KEY` must be allowed to read received emails (a full-access key). Then `make deploy`.
 
-Only signed webhook calls are accepted, and only a link to Amazon's own report storage is downloaded; any other email is listed as Skipped. Amazon's link lasts 48 hours.
+Only signed webhook calls are accepted, only email from no-reply@ads.amazon.com is read, and only a link to Amazon's own report storage (decorated-reports, eu-west-1) is downloaded; any other email is listed as Skipped. Amazon's email may have no plain-text part and puts its link behind its click tracker: the app reads the HTML, unwraps the tracker and takes the **Download report** link. Amazon's link lasts 48 hours.
+
+**Reprocess** (on a Skipped or Failed row in Latest imports) reads the email again and retries. The row shows when the link stops working; after that, download the report from the Amazon Ads console and upload it instead.
