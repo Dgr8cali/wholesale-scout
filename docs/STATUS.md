@@ -691,7 +691,7 @@ Step 7.2. Migration 20261231000100.
   `reimb_ledger`, `reimb_reimbursements`, `reimb_returns`, `reimb_inbound`, `reimb_claims`, `reimb_settings`. `lib/server/reimb.ts`:
   `advanceReimbursements` (watchdog, every minute, leased): the first pass backfills 18 months (ledger in month windows,
   reimbursements and returns in quarters, newest first), then a daily pass from 05:45 UK (ledger 14 days, the others 60);
-  three createReport calls a tick at most (the watchdog ticks every 5 minutes), a 429 from Amazon fails fast (no in-call retries) and backs off that report type 30 minutes (the others carry on) with Amazon's message in `last_error`, requested reports polled and stored, CANCELLED = no rows, given up after 3 hours; a 403 on a report or
+  three createReport calls a tick at most (the watchdog ticks every 5 minutes), a 429 from Amazon fails fast (no in-call retries) and backs off that report type 30 minutes (the others carry on) with Amazon's message in `last_error`, requested reports polled and stored (the checks run as soon as new rows are in, inbound read once a pass, so claims show while the oldest windows still wait), CANCELLED = no rows, given up after 3 hours; a 403 on a report or
   on Fulfillment Inbound v2024-03-20 is recorded in `reimb_sync.unavailable` and that source skipped. Raw rows are upserted on a
   key from Amazon's IDs (`lib/reimb/parse.ts`: reimbursement ID + SKU/order/reason; returns by license plate number; ledger rows by
   content with #n for identical ones), so a re-read never doubles them. The customer's comments are never read. Inbound plans

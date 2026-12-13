@@ -155,12 +155,17 @@ describe("the pull", () => {
     expect(s.stats.throttled).toEqual({ ledger: "2026-12-15T06:30:00.000Z" });
     await advanceReimbursements({ now: new Date("2026-12-15T06:20:00Z"), sp });
     expect(types().filter((t) => t === "GET_LEDGER_DETAIL_VIEW_DATA")).toHaveLength(1);
+    // Claims are worked out from what's in while the pass still waits on the ledger; inbound read once a pass.
+    expect(db.tables.reimb_sync[0]).toMatchObject({ pass: "backfill", stats: { computedAt: "2026-12-15T06:20:00.000Z" } });
+    expect(db.tables.reimb_inbound).toHaveLength(1);
     throttled = false;
     await advanceReimbursements({ now: new Date("2026-12-15T06:31:00Z"), sp });
     expect(types().filter((t) => t === "GET_LEDGER_DETAIL_VIEW_DATA").length).toBeGreaterThan(1);
     expect(db.tables.reimb_sync[0]).toMatchObject({ last_error: null });
     const { last } = await runPass(sp, new Date("2026-12-15T06:36:00Z"));
     expect(last.state).toBe("finished");
+    expect(sp.inboundPlans).toHaveBeenCalledTimes(1);
+    expect((await reimbOverview(NOW)).claims.some((c) => c.type === "lost_damaged")).toBe(true);
   });
 
   it("CANCELLED (no data) counts as 0 rows; a report Amazon never finishes is given up after 3 hours", async () => {

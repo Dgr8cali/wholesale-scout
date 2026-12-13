@@ -54,6 +54,9 @@ export interface ReimbStats {
   stored?: Record<string, number>;
   claims?: { claims: number; waiting: number; expired: number; settled: number };
   computedAt?: string;
+  /** Inbound shipments read at (once a pass) and how many. */
+  inboundPulledAt?: string;
+  inboundRows?: number;
   /** Amazon throttled createReport for a report kind: no new request of that kind before this time. */
   throttled?: Partial<Record<ReportKind, string>>;
 }
@@ -299,10 +302,12 @@ async function startPass(pass: "backfill" | "daily", now: Date) {
   await patch({ pass, pass_started_at: iso(now), last_error: null });
 }
 
-async function finishPass(sp: SpApiClient, s: ReimbSync, now: Date) {
+/** Inbound shipments (once a pass) then the checks: at the end of a pass, and while one runs whenever new rows came in. */
+async function inboundAndClaims(sp: SpApiClient, s: ReimbSync, now: Date): Promise<{ inbound: number; counts: ReimbStats["claims"] }> {
   const unavailable = { ...s.unavailable };
   let inbound = 0;
-  if (!unavailable.inbound) {
+  const pulledThisPass = !!s.stats.inboundPulledAt && !!s.pass_started_at && s.stats.inboundPulledAt >= s.pass_started_at;
+  if (!unavailable.inbound && !pulledThisPass) {
     try { inbound = await pullInbound(sp, new Date(now.getTime() - BACKFILL_DAYS * DAY)); }
     catch (e) {
       if (isSpTokenRejected(e)) throw e;
@@ -310,15 +315,22 @@ async function finishPass(sp: SpApiClient, s: ReimbSync, now: Date) {
       else console.warn(`[reimb] inbound: ${msg(e)}`);
     }
   }
-  if (unavailable.inbound !== s.unavailable.inbound) await patch({ unavailable });
+  if (unavailable.inbound !== s.unavailable.inbound) { await patch({ unavailable }); s.unavailable = unavailable; }
   const r = await recomputeClaims(now);
+  s.stats = { ...s.stats, claims: r.counts, computedAt: iso(now), ...(pulledThisPass ? {} : { inboundPulledAt: iso(now), inboundRows: inbound }) };
+  return { inbound: pulledThisPass ? s.stats.inboundRows ?? 0 : inbound, counts: r.counts };
+}
+
+async function finishPass(sp: SpApiClient, s: ReimbSync, now: Date) {
+  const r = await inboundAndClaims(sp, s, now);
+  const inbound = r.inbound;
   const passRows = must(await db().from("reimb_reports").select("kind, rows").eq("pass", s.pass ?? "").eq("status", "done").gte("done_at", s.pass_started_at ?? iso(new Date(0))), "report queue") as { kind: string; rows: number | null }[];
   const lastPass: Record<string, number> = { ledger: 0, reimbursements: 0, returns: 0, inbound };
   for (const x of passRows) lastPass[x.kind] = (lastPass[x.kind] ?? 0) + (x.rows ?? 0);
   const count = async (t: string) => { const c = await db().from(t).select("*", { count: "exact", head: true }); return c.count ?? 0; };
   const stored = { ledger: await count("reimb_ledger"), reimbursements: await count("reimb_reimbursements"), returns: await count("reimb_returns"), inbound: await count("reimb_inbound") };
   await patch({
-    pass: null, last_pass_finished_at: iso(now), last_error: null, stats: { lastPass, stored, claims: r.counts, computedAt: iso(now) },
+    pass: null, last_pass_finished_at: iso(now), last_error: null, stats: { lastPass, stored, claims: r.counts, computedAt: iso(now), inboundPulledAt: s.stats.inboundPulledAt },
     ...(s.pass === "backfill" ? { backfilled_at: iso(now), last_daily_on: ukDate(now) } : { last_daily_on: ukDate(now) }),
   });
   // Old queue rows: kept 30 days for the status panel.
@@ -342,7 +354,15 @@ export async function advanceReimbursements(opts: Opts = {}): Promise<{ state: R
       s = await state();
     }
     const q = await stepQueue(sp, s, now);
-    if (q.open) return { state: "running", requested: q.requested, stored: q.stored };
+    if (q.open) {
+      // Claims as soon as data is in (the oldest windows only refine the netting): when rows came in, or none computed this pass yet.
+      const computedThisPass = !!s.stats.computedAt && !!s.pass_started_at && s.stats.computedAt >= s.pass_started_at;
+      if (q.stored > 0 || !computedThisPass) {
+        await inboundAndClaims(sp, s, now);
+        await patch({ stats: s.stats });
+      }
+      return { state: "running", requested: q.requested, stored: q.stored };
+    }
     await finishPass(sp, s, now);
     return { state: "finished", stored: q.stored };
   } catch (e) {
