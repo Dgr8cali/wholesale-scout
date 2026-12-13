@@ -10,16 +10,17 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { api } from "@/lib/ui/client";
 import { useDirty } from "@/lib/ui/useDirty";
 
-interface S { lowStockDefault: number; coverTargetDays: number; leadBufferDays: number }
+interface S { lowStockDefault: number; coverTargetDays: number; leadBufferDays: number; restockSafetyDays: number; restockTargetDays: number; supplierTransitDays: number; fbaTransitDays: number; fbaCheckinDays: number }
+const KEYS: (keyof S)[] = ["lowStockDefault", "coverTargetDays", "leadBufferDays", "restockSafetyDays", "restockTargetDays", "supplierTransitDays", "fbaTransitDays", "fbaCheckinDays"];
 
-/** The Stock workspace's settings: the low-stock default, the days of cover to order for, the reorder buffer. */
+/** The Stock workspace's settings: the low-stock default, Reorder's cover and buffer, and the restock plan's safety stock, target cover and default lead times. */
 export function StockSettingsTab() {
   const [v, setV] = useState<Record<keyof S, string> | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const { dirty, settle } = useDirty(v);
   const fill = (s: S) => {
-    const x = { lowStockDefault: String(s.lowStockDefault), coverTargetDays: String(s.coverTargetDays), leadBufferDays: String(s.leadBufferDays) };
+    const x = Object.fromEntries(KEYS.map((k) => [k, String(s[k])])) as Record<keyof S, string>;
     setV(x);
     settle(x);
   };
@@ -33,7 +34,7 @@ export function StockSettingsTab() {
   const save = async () => {
     setBusy(true);
     try {
-      const r = await api<{ settings: S }>("/api/stock/settings", { method: "PUT", json: { lowStockDefault: Number(v.lowStockDefault), coverTargetDays: Number(v.coverTargetDays), leadBufferDays: Number(v.leadBufferDays) } });
+      const r = await api<{ settings: S }>("/api/stock/settings", { method: "PUT", json: Object.fromEntries(KEYS.map((k) => [k, Number(v[k])])) });
       fill(r.settings);
       toast.success("Stock settings saved");
     } catch (e) {
@@ -61,6 +62,16 @@ export function StockSettingsTab() {
         {field("lowStockDefault", "Low-stock default (units)", "An item is low at or under this when it has no level of its own. Default 10")}
         {field("coverTargetDays", "Days of cover to order", "Reorder's suggested quantity: this many days of sales. Default 30")}
         {field("leadBufferDays", "Reorder lead-time buffer (days)", "Reorder point = (lead time + this) × units a day. Default 7")}
+      </div>
+      <div className="space-y-1 border-t pt-4">
+        <SectionTitle title={<>Restock plan</>}>Restock and purchases → Plan. A product&apos;s own lead times win over its supplier&apos;s, and both over these.</SectionTitle>
+      </div>
+      <div className="grid gap-4 sm:grid-cols-3">
+        {field("restockSafetyDays", "Safety stock (days)", "Extra days of sales kept in hand before a send or reorder is due. Default 14")}
+        {field("restockTargetDays", "Target cover (days)", "A send or reorder brings cover up to this. Default 60")}
+        {field("supplierTransitDays", "Supplier to home (days)", "Transit after the supplier's lead time. Default 0")}
+        {field("fbaTransitDays", "Home to FBA (days)", "Carrier time to Amazon's warehouse. Default 3")}
+        {field("fbaCheckinDays", "FBA check-in (days)", "From delivery until Amazon can sell it. Default 7")}
       </div>
     </section>
   );

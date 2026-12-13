@@ -24,10 +24,11 @@ Amazon's own sales come from the orders sync, so they're never typed in either. 
 | **Movements** | The ledger: every receipt, sale, return, adjustment and transfer, filtered by item, bucket, kind and dates, with each receipt's order (a link when its page is known) and supplier, and **Export CSV**. Each row can be edited or deleted; **Audit log** lists every edit and delete |
 | **Sales** | Sales outside Amazon (eBay, TikTok Shop, your website, in person), each with its cost and profit at the moment it was recorded, filtered by channel |
 | **Purchases** | Every purchase, however it was recorded (here, a product page, the Plan, Reorder), with Purchases's prediction-vs-actual columns: image, item, supplier, status, quantity, unit cost (and the price in its currency), total, order number (a link when its page is known) with tracking, ordered and expected dates. **Open** shows what's on order (with its landed total), **All** everything. Each row has **Receive** (open orders), **Edit** and **Delete** (open orders only). **Record a new order** adds one |
+| **Plan** (Restock and purchases) | The restock plan, per SKU: when to send stock from home to FBA and when to reorder from the supplier, how many and by when, the cash a reorder needs, overstock, and £ at risk. **Add to purchase**, **Order planner**, **Mark sent to FBA** and **Lead times**; see [Restock plan](/help/howto/stock-restock-plan) |
 | **Reorder** | When each item needs ordering again and how many: the reorder point, the suggested quantity, and **due** / **soon** / **ok**. **Create purchase** opens the order form ready filled |
 | **Import** | From StockPilot (its raw table export) or a CSV of items, previewed before anything is written: [Stock: importing from StockPilot](/help/howto/stock-importing-from-stockpilot) |
 
-**Settings → Stock** holds the low-stock default (10 units), the days of cover a reorder buys (30) and the reorder lead-time buffer (7 days). On [Today](/help/pages/home), **To reorder** counts the items due, and each item due or soon due is a step.
+**Settings → Stock** holds the low-stock default (10 units), the days of cover a reorder buys (30), the reorder lead-time buffer (7 days), and the restock plan's safety stock (14 days), target cover (60 days) and default lead times (supplier → home 0, home → FBA 3, FBA check-in 7 days). On [Today](/help/pages/home), **Restock now** counts the SKUs to act on now (send now, reorder now, out of stock while selling), and each is a step.
 
 ## Purchases: from ordered to received
 

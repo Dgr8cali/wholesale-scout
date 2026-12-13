@@ -30,6 +30,8 @@ import type { McpAuth } from "./mcpAuth";
 import { profitResult } from "./profit";
 import { reimbOverview } from "./reimb";
 import { CLAIM_TYPES } from "../reimb/checks";
+import { restockPlan } from "./restock";
+import { RESTOCK_STATUSES, STATUS_LABEL } from "../stock/restock";
 import { reviewOverview } from "./reviewRequests";
 import { stockForAsins, type AsinStock } from "./stock";
 import { redact } from "./secrets";
@@ -296,6 +298,33 @@ const readTools: ToolDef[] = [
         by_type: o.byType.map((b) => ({ type: b.type, open: b.open, value_gbp: b.value })),
         sync: { pass: o.sync.pass, last_read: o.sync.lastFinishedAt, unavailable: Object.keys(o.sync.unavailable), stored: o.sync.stats.stored ?? null },
         ...page(list, a.limit as number, a.offset as number),
+      };
+    },
+  },
+  {
+    name: "get_restock_plan", title: "Restock plan", write: false, changesAmazon: false,
+    description: `The restock plan (Stock → Restock and purchases → Plan), per SKU by urgency then £ at risk: status (out of stock while selling, send now, reorder now, send soon, reorder soon, overstock, ok, no sales), units a day (14/30/90-day weighted, all channels; FBA alongside) with the sold-out days left out of the rate, stock by place, total and FBA days of cover, the send to FBA (qty, send-by date) and the supplier reorder (qty, order-by date, cash), overstock with FBA storage a month, £ at risk, lead times and where each comes from. WS never creates a shipment or an order: the seller does. ${READ}`,
+    input: { status: z.enum([...RESTOCK_STATUSES, "all"]).default("all"), limit: limitArg(50, 200), offset: offsetArg },
+    run: async (a, ctx) => {
+      const p = await restockPlan(ctx.now ?? new Date());
+      const rows = p.rows.filter((r) => a.status === "all" || r.plan.status === a.status).map((r) => ({
+        sku: r.sku, asin: r.asin, name: r.name, status: r.plan.status, status_label: STATUS_LABEL[r.plan.status], why: r.plan.why,
+        units_per_day: r.rate.perDay, fba_units_per_day: Math.max(r.rate.fba14, r.rate.fba30), sold_out_days_excluded: r.rate.excludedDays,
+        stock: { fba_sellable: r.stock.fbaSellable, fba_reserved: r.stock.fbaReserved, fba_inbound: r.stock.fbaInbound, marked_sent: r.pendingToFba, home: r.stock.home, tiktok_fbt: r.stock.tiktokFbt, on_order: r.onOrder },
+        total_cover_days: r.plan.totalCoverDays, fba_cover_days: r.plan.fbaCoverDays,
+        send_to_fba: r.plan.send ? { qty: r.plan.send.qty, send_by: r.plan.send.sendBy, capped_by_home_stock: r.plan.send.capped } : null,
+        reorder: r.plan.reorder ? { qty: r.plan.reorder.qty, order_by: r.plan.reorder.orderBy, cash_gbp: r.plan.reorder.cash, full_lead_days: r.plan.reorder.fullLeadDays } : null,
+        overstock: r.plan.overstock ? { fba_units: r.plan.overstock.fbaUnits, storage_gbp_month: r.plan.overstock.storageMonth } : null,
+        at_risk_gbp: r.plan.atRisk, profit_per_unit_gbp: r.profitPerUnit, unit_cost_gbp: r.unitCost,
+        lead_times: { supplier_days: r.lead.supplierDays, supplier_to_home_days: r.lead.transitDays, home_to_fba_days: r.lead.fbaTransitDays, fba_checkin_days: r.lead.checkinDays, from: r.lead.from },
+        case_pack: r.casePack, moq: r.moq, supplier: r.supplier?.name ?? null,
+      }));
+      return {
+        today: p.today, counts: p.counts,
+        settings: { safety_days: p.settings.restockSafetyDays, target_cover_days: p.settings.restockTargetDays },
+        storage: { per_unit_month_gbp: p.storage.perUnit, month: p.storage.month, peak: p.storage.peak, note: p.storage.note },
+        sold_out_days_from: p.ledgerTo ? `Amazon's inventory ledger, to ${p.ledgerTo}` : null,
+        ...page(rows, a.limit as number, a.offset as number),
       };
     },
   },

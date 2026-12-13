@@ -35,7 +35,7 @@ describe("navigation", () => {
     expect(tabs("Wholesale")).toEqual(["Runs", "New run", "Sourced products", "Shortlist", "Sellers", "Brands", "Order planner"]);
     expect(tabs("Private label")).toEqual(["Pipeline", "Candidates", "Niches"]);
     expect(tabs("Suppliers")).toEqual(["Suppliers", "Find suppliers"]);
-    expect(tabs("Restock and purchases")).toEqual(["Reorder", "Purchases"]);
+    expect(tabs("Restock and purchases")).toEqual(["Plan", "Reorder", "Purchases"]);
     expect(tabs("Records")).toEqual(["Movements", "Sales", "Import"]);
   });
 

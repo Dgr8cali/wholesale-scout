@@ -9,6 +9,7 @@ import { allRows, chunks, db, must, selectAll } from "./db";
 import { getKeepa } from "../keepa/client";
 import { getSpApi } from "../spapi/client";
 import { COVER_DAYS, FBA_FAST_DAYS, cover, coverStock } from "../stock/cover";
+import { DEFAULT_RESTOCK } from "../stock/restock";
 
 const DAY = 86_400_000;
 const today = () => new Date().toLocaleDateString("en-CA", { timeZone: "Europe/London" });
@@ -18,19 +19,30 @@ const now = () => new Date().toISOString();
 
 /* ===================== settings ===================== */
 
-export interface StockSettings { lowStockDefault: number; coverTargetDays: number; leadBufferDays: number }
-export const DEFAULT_STOCK_SETTINGS: StockSettings = { lowStockDefault: 10, coverTargetDays: 30, leadBufferDays: 7 };
+export interface StockSettings {
+  lowStockDefault: number; coverTargetDays: number; leadBufferDays: number;
+  /** The restock plan (Restock and purchases → Plan): safety and target days, and the lead-time defaults. */
+  restockSafetyDays: number; restockTargetDays: number; supplierTransitDays: number; fbaTransitDays: number; fbaCheckinDays: number;
+}
+export const DEFAULT_STOCK_SETTINGS: StockSettings = {
+  lowStockDefault: 10, coverTargetDays: 30, leadBufferDays: 7,
+  restockSafetyDays: DEFAULT_RESTOCK.safetyDays, restockTargetDays: DEFAULT_RESTOCK.targetDays, supplierTransitDays: DEFAULT_RESTOCK.supplierTransitDays,
+  fbaTransitDays: DEFAULT_RESTOCK.fbaTransitDays, fbaCheckinDays: DEFAULT_RESTOCK.fbaCheckinDays,
+};
 
 export async function stockSettings(): Promise<StockSettings> {
   const res = await db().from("stock_settings").select("key, value");
   if (res.error) return DEFAULT_STOCK_SETTINGS;
   const v = Object.fromEntries((res.data as { key: string; value: number }[]).map((r) => [r.key, Number(r.value)]));
-  return { lowStockDefault: v.lowStockDefault ?? 10, coverTargetDays: v.coverTargetDays ?? 30, leadBufferDays: v.leadBufferDays ?? 7 };
+  return Object.fromEntries((Object.keys(DEFAULT_STOCK_SETTINGS) as (keyof StockSettings)[]).map((k) => [k, Number.isFinite(v[k]) ? v[k] : DEFAULT_STOCK_SETTINGS[k]])) as unknown as StockSettings;
 }
 
 export async function saveStockSettings(input: Partial<StockSettings>): Promise<StockSettings> {
   const rows: { key: string; value: number }[] = [];
-  const lim: Record<keyof StockSettings, [number, number]> = { lowStockDefault: [0, 100000], coverTargetDays: [1, 365], leadBufferDays: [0, 120] };
+  const lim: Record<keyof StockSettings, [number, number]> = {
+    lowStockDefault: [0, 100000], coverTargetDays: [1, 365], leadBufferDays: [0, 120],
+    restockSafetyDays: [0, 180], restockTargetDays: [7, 365], supplierTransitDays: [0, 180], fbaTransitDays: [0, 60], fbaCheckinDays: [0, 60],
+  };
   for (const k of Object.keys(lim) as (keyof StockSettings)[]) {
     if (input[k] === undefined) continue;
     const v = Number(input[k]);
@@ -46,15 +58,21 @@ export async function saveStockSettings(input: Partial<StockSettings>): Promise<
 export interface StockItem {
   id: string; sku: string; name: string; asin: string | null; barcode: string | null; category: string | null; status: "active" | "discontinued";
   parent_sku: string | null; unit_cost: number | null; packaging_cost: number | null; reorder_level: number | null; supplier_id: string | null;
-  lead_time_days: number | null; image_url: string | null; notes: string | null; source_ref: string | null; created_at: string;
+  lead_time_days: number | null;
+  /** The restock plan: supplier → home transit, home → FBA transit and FBA check-in days, case pack and MOQ (null: the supplier's, then Settings). */
+  transit_days?: number | null; fba_transit_days?: number | null; fba_checkin_days?: number | null; case_pack?: number | null; moq?: number | null;
+  image_url: string | null; notes: string | null; source_ref: string | null; created_at: string;
   /** Archived (soft-deleted): hidden from Levels, Reorder and Home until restored. */
   archived_at?: string | null;
   /** From the catalogue product (when the item has an ASIN): brand and package data. */
   brand?: string | null; weight_g?: number | null; dims_cm?: { l: number; w: number; h: number } | null; product_id?: string | null;
   image_checked_at?: string | null;
 }
-const ITEM_COLS = "id, sku, name, asin, barcode, category, status, parent_sku, unit_cost, packaging_cost, reorder_level, supplier_id, lead_time_days, image_url, notes, source_ref, created_at, archived_at, brand, weight_g, dims_cm, product_id, image_checked_at";
-const toItem = (r: Record<string, unknown>): StockItem => ({ ...(r as unknown as StockItem), unit_cost: n(r.unit_cost), packaging_cost: n(r.packaging_cost), reorder_level: n(r.reorder_level), lead_time_days: n(r.lead_time_days) });
+const ITEM_COLS = "id, sku, name, asin, barcode, category, status, parent_sku, unit_cost, packaging_cost, reorder_level, supplier_id, lead_time_days, transit_days, fba_transit_days, fba_checkin_days, case_pack, moq, image_url, notes, source_ref, created_at, archived_at, brand, weight_g, dims_cm, product_id, image_checked_at";
+const toItem = (r: Record<string, unknown>): StockItem => ({
+  ...(r as unknown as StockItem), unit_cost: n(r.unit_cost), packaging_cost: n(r.packaging_cost), reorder_level: n(r.reorder_level), lead_time_days: n(r.lead_time_days),
+  transit_days: n(r.transit_days), fba_transit_days: n(r.fba_transit_days), fba_checkin_days: n(r.fba_checkin_days), case_pack: n(r.case_pack), moq: n(r.moq),
+});
 
 export interface ItemLevels {
   item: StockItem & { supplier_name: string | null };
@@ -240,7 +258,8 @@ function itemPatch(x: Record<string, unknown>): Record<string, unknown> {
   if (x.asin !== undefined) { const a = String(x.asin ?? "").trim().toUpperCase(); if (a && !/^[A-Z0-9]{10}$/.test(a)) throw new Error("An ASIN is 10 letters and digits"); out.asin = a || null; }
   if (x.status !== undefined) out.status = x.status === "discontinued" ? "discontinued" : "active";
   for (const k of ["unit_cost", "packaging_cost"] as const) if (x[k] !== undefined) out[k] = n(x[k]);
-  for (const k of ["reorder_level", "lead_time_days"] as const) if (x[k] !== undefined) { const v = n(x[k]); out[k] = v == null ? null : Math.max(0, Math.round(v)); }
+  for (const k of ["reorder_level", "lead_time_days", "transit_days", "fba_transit_days", "fba_checkin_days"] as const) if (x[k] !== undefined) { const v = n(x[k]); out[k] = v == null ? null : Math.max(0, Math.round(v)); }
+  for (const k of ["case_pack", "moq"] as const) if (x[k] !== undefined) { const v = n(x[k]); out[k] = v == null || v < 1 ? null : Math.round(v); }
   if (x.supplier_id !== undefined) out.supplier_id = x.supplier_id || null;
   if (out.name === null) throw new Error("A name is needed");
   return out;
@@ -389,6 +408,22 @@ export async function transfer(x: { itemId: string; from: Bucket; to: Bucket; qu
   const transfer_id = crypto.randomUUID();
   await addMovement({ item_id: x.itemId, bucket: from, quantity: -q, kind: "transfer_out", date, note: x.note ?? null, transfer_id });
   return addMovement({ item_id: x.itemId, bucket: to, quantity: q, kind: "transfer_in", date, note: x.note ?? null, transfer_id });
+}
+
+/**
+ * Stock sent from home to FBA (the restock plan's "Mark sent to FBA"): home −quantity and an FBA transfer-in,
+ * sharing a transfer_id. FBA's level still follows SP-API; the FBA half says the units are on their way
+ * until Amazon's inbound shows them. Nothing is sent to Amazon.
+ */
+export async function markSentToFba(x: { itemId: string; quantity: number; date?: string; note?: string | null }) {
+  const q = Math.round(Number(x.quantity));
+  const err = canTake(await levelsOf(x.itemId), "home", q);
+  if (err) throw new Error(err);
+  const date = isDate(x.date) ? x.date : today();
+  const transfer_id = crypto.randomUUID();
+  const note = x.note?.trim() || "Sent to FBA (restock plan)";
+  await addMovement({ item_id: x.itemId, bucket: "home", quantity: -q, kind: "transfer_out", date, note, transfer_id });
+  return addMovement({ item_id: x.itemId, bucket: "fba", quantity: q, kind: "transfer_in", date, note, transfer_id });
 }
 
 /* ===================== sales ===================== */

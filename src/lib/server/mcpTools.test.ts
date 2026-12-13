@@ -11,7 +11,7 @@ const m = vi.hoisted(() => ({
   decide: vi.fn(), listProposals: vi.fn(), rulesConfig: vi.fn(), saveRule: vi.fn(), pullStatus: vi.fn(),
   daypartOverview: vi.fn(), daypartSettings: vi.fn(), keywordFinder: vi.fn(),
   listingsOverview: vi.fn(), listingWatch: vi.fn(), openListingAlerts: vi.fn(), reviewOverview: vi.fn(), stockForAsins: vi.fn(),
-  goalPreview: vi.fn(), refreshProposals: vi.fn(), reimbOverview: vi.fn(),
+  goalPreview: vi.fn(), refreshProposals: vi.fn(), reimbOverview: vi.fn(), restockPlan: vi.fn(),
 }));
 vi.mock("./profit", () => ({ profitResult: m.profitResult }));
 vi.mock("./ads", () => ({ adsDashboard: m.adsDashboard, adsSettings: m.adsSettings, saveAdsProduct: m.saveAdsProduct, saveAdsTarget: m.saveAdsTarget }));
@@ -27,6 +27,7 @@ vi.mock("./listingWatch", () => ({ listingsOverview: m.listingsOverview, listing
 vi.mock("./reviewRequests", () => ({ reviewOverview: m.reviewOverview }));
 vi.mock("./stock", () => ({ stockForAsins: m.stockForAsins }));
 vi.mock("./reimb", () => ({ reimbOverview: m.reimbOverview }));
+vi.mock("./restock", () => ({ restockPlan: m.restockPlan }));
 
 import { auditArgs, callTool, page, periodRange, shape, TOOLS } from "./mcpTools";
 
@@ -428,5 +429,24 @@ describe("direct_edit: preview first, then send that preview", () => {
     m.previewEdits.mockResolvedValue({ enabled: false, sent: false, runId: null, message: "Applying is switched off", results: [planned("go")] });
     const r = await ok("direct_edit", { entity_type: "keywords", id: "K1", field: "bid", value: "0.60", expected: "0.50" });
     expect(r).toMatchObject({ sendable: false, apply_enabled: false });
+  });
+});
+
+describe("get_restock_plan", () => {
+  it("is read-only and filters by status; the product name is wrapped as data", async () => {
+    expect(TOOLS.find((t) => t.name === "get_restock_plan")).toMatchObject({ write: false, changesAmazon: false });
+    const row = (status: string, sku: string) => ({
+      key: sku, itemId: sku, sku, name: "Pill box", asin: ASIN, supplier: null, unitCost: 1, profitPerUnit: 3,
+      rate: { perDay: 2, fbaPerDay: 2, fba14: 2, fba30: 1.5, windows: [], excludedDays: 4 },
+      stock: { fbaSellable: 10, fbaReserved: 0, fbaInbound: 0, home: 100, tiktokFbt: 0 }, pendingToFba: 0, onOrder: 0,
+      lead: { supplierDays: 14, transitDays: 0, fbaTransitDays: 3, checkinDays: 7, from: {} }, casePack: 12, moq: null, packFrom: {}, sharedAsin: false,
+      plan: { status, totalCoverDays: 55, fbaCoverDays: 5, total: 110, send: status === "send_now" ? { qty: 96, capped: false, sendBy: "2026-12-15", coverIncoming: 5, needDays: 24 } : null, reorder: null, overstock: null, atRisk: 30, daysAtRisk: 5, why: "x" },
+    });
+    m.restockPlan.mockResolvedValue({ today: "2026-12-15", rows: [row("send_now", "A"), row("ok", "B")], counts: { send_now: 1, ok: 1 }, settings: { restockSafetyDays: 14, restockTargetDays: 60 }, storage: { perUnit: 0.05, month: "2026-11", peak: true, note: "" }, ledgerTo: "2026-12-12" });
+    const r = await ok("get_restock_plan", { status: "send_now" }, RO);
+    const items = r.items as Record<string, unknown>[];
+    expect(items).toHaveLength(1);
+    expect(items[0]).toMatchObject({ sku: "A", status: "send_now", sold_out_days_excluded: 4, send_to_fba: { qty: 96, send_by: "2026-12-15" }, name: { untrusted_text: "Pill box" } });
+    expect(((await ok("get_restock_plan", {}, RO)).items as unknown[])).toHaveLength(2);
   });
 });

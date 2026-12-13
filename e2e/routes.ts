@@ -16,6 +16,7 @@ const STATIC: Route[] = [
   ...["rules", "settings", "goals", "dayparting", "review"].map((t) => ({ name: `Automation · ${t}`, path: `/ads/automation?tab=${t}` })),
   { name: "Profit", path: "/ads/profit" },
   { name: "Stock levels", path: "/stock/levels" },
+  { name: "Restock plan", path: "/stock/plan" },
   { name: "Reorder", path: "/stock/reorder" },
   { name: "Purchases", path: "/stock/purchases" },
   { name: "Movements", path: "/stock/movements" },

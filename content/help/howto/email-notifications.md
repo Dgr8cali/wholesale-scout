@@ -20,6 +20,7 @@ Each kind has its own switch in **Settings → Notifications**. All are on until
 | **Watchlist alerts** | Shortlist → Watching: a watched product now passes, or a supplier was found. |
 | **Hijacker / Buy Box** | Another seller on an own-brand listing (and when they've gone), the Buy Box lost for 2 checks in a row on own brand (and won back), a low or falling Buy Box share on wholesale, a competitor undercutting a wholesale price, no Buy Box at all. At most one email per product and alert type every 6 hours; see [Listing watch](/help/howto/listing-watch). |
 | **Dayparting** | One line a day (17:50 UK, so it lands in the 18:00 digest): the bids dayparting cut, raised and put back in the last 24 hours, and the estimated saving; see [Dayparting](/help/howto/dayparting). |
+| **Restock** | On by default. Once a day from 08:00 UK: the SKUs the [restock plan](/help/howto/stock-restock-plan) turned to **Send now**, **Reorder now** or **Out of stock (selling)** since the day before, with the quantity and date. Nothing when none did; the first day only records where each stands. |
 | **Listing alerts** | From the daily Listing guard: a listing error, a suppressed or inactive listing, a status change, the title, brand, main image, bullets or category changed, or no price. At most one email per product and alert type every 6 hours; see [Listing guard](/help/howto/listing-guard). |
 
 ## Daily digest

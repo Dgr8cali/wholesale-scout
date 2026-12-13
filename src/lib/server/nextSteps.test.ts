@@ -9,7 +9,7 @@ function facts(over: { [K in keyof TodayFacts]?: Partial<NonNullable<TodayFacts[
   const base: TodayFacts = {
     system: { cron: { lastAt: "2026-10-20T01:00:00Z", error: null }, keepa: { available: true, tokensLeft: 1200, refillRate: 20 }, spapi: { configured: true, lastSyncAt: "2026-10-19T10:05:00Z", error: null } },
     ads: { lastBulkImport: "2026-10-18T08:00:00Z", products: [], launches: [], proposals: [] },
-    stock: { missingCosts: [], reorders: [] },
+    stock: { missingCosts: [], restock: [] },
     pl: { candidates: [], leads: [] },
     wholesale: { applied: [], toChase: [], shortlist: { outdated: 0, total: 0, oldest: null } },
   };
@@ -130,14 +130,18 @@ describe("Stock rules", () => {
     expect(s[0].cta).toEqual({ label: "Add the first", href: "/stock/purchases?edit=b" });
     expect(s[0].why).toBe("2 open orders have a landed cost but no supplier price: Biotene Mouth Spray (30 Sept, landed £23.50), Tetra AlguMin (8 Oct, landed £9.10).");
   });
-  it("reorder due is high priority, soon is medium; the numbers are in the why", () => {
-    const base = { name: "7-Day Pill Organiser", total: 40, perDay: 3.2, reorderPoint: 224, suggestedQty: 300, leadTimeDays: 60 };
-    const f = facts({ stock: { reorders: [{ ...base, itemId: "i1", status: "due", daysToReorder: 0 }, { ...base, itemId: "i2", name: "Dog Car Seat Belt Harness", total: 120, reorderPoint: 100, status: "soon", daysToReorder: 5 }] } });
-    const due = one(f, "stock:reorder:i1"), soon = one(f, "stock:reorder:i2");
-    expect(due.priority).toBe(1);
-    expect(due.why).toBe("40 units left, selling about 3.2 a day: at or under the reorder point of 224. Suggested order 300 units (lead time 60 days).");
-    expect(soon.priority).toBe(2);
-    expect(soon.why).toContain("about 5 days away");
+  it("the restock plan: one high-priority line per SKU to act on today, with the plan's reason", () => {
+    const base = { why: "15 days of FBA cover.", atRisk: 0, send: null, reorder: null, sku: "S" };
+    const f = facts({ stock: { restock: [
+      { ...base, key: "i1", itemId: "i1", name: "7-Day Pill Organiser", status: "send_now", send: { qty: 96, by: "2026-12-13" }, atRisk: 12.5 },
+      { ...base, key: "i2", itemId: "i2", name: "Dog Car Seat Belt Harness", status: "reorder_now", reorder: { qty: 216, by: "2026-12-13", cash: 432 } },
+      { ...base, key: "asin:B0X", itemId: null, name: "Tetra AlguMin", status: "out" },
+    ] } });
+    const send = one(f, "stock:restock:i1");
+    expect(send).toMatchObject({ priority: 1, title: "Send 96 units of 7-Day Pill Organiser to FBA", cta: { label: "Open the plan", href: "/stock/plan" } });
+    expect(send.why).toBe("15 days of FBA cover. About £12.50 of profit at risk. WS never creates the shipment or the order.");
+    expect(one(f, "stock:restock:i2").title).toBe("Reorder Dog Car Seat Belt Harness (216 units)");
+    expect(one(f, "stock:restock:asin:B0X").title).toBe("Tetra AlguMin is out of stock");
   });
 });
 

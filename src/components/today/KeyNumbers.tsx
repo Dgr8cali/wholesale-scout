@@ -31,7 +31,7 @@ export function KeyNumbers({ n }: { n: TodayNumbers }) {
       <Num icon={PoundSterlingIcon} label="Ad spend, 7 days" value={spend.value} hint={spend.hint} href="/products" />
       <Num icon={LightbulbIcon} label="Proposals" value={String(n.proposals)} hint="open, to review" href="/ads/proposals?tab=review" />
       <Num icon={FlaskConicalIcon} label="Candidates" value={String(n.candidates)} hint="in progress" href="/pl/candidates" />
-      <Num icon={RepeatIcon} label="To reorder" value={String(n.stockDue)} hint="due or within a week" href="/stock/reorder" />
+      <Num icon={RepeatIcon} label="Restock now" value={String(n.stockDue)} hint="send, reorder or out of stock" href="/stock/plan" />
       <Num icon={CoinsIcon} label="Keepa tokens" value={n.keepa == null ? "—" : n.keepa.toLocaleString("en-GB")} hint="left now" href="/runs" />
       <Num icon={AwardIcon} label="Brands to approve" value={n.brandsAwaiting.toLocaleString("en-GB")} hint="with a Buy product" href="/brands" />
     </section>

@@ -17,6 +17,7 @@ import { advanceListingWatch } from "@/lib/server/listingWatch";
 import { advanceListingGuard } from "@/lib/server/listingGuard";
 import { advanceDayparting } from "@/lib/server/daypart";
 import { advanceGoalPhases } from "@/lib/server/adsGoals";
+import { advanceRestock } from "@/lib/server/restock";
 
 /**
  * Restart processing chains that have died (Supabase pg_cron calls this every minute; see
@@ -54,7 +55,9 @@ export const GET = handle(async (req: NextRequest) => {
   const listingGuard = await advanceListingGuard().catch((e: Error) => ({ error: e.message.slice(0, 200) }));
   // Ads goals: a launch plan reaching a new phase proposes its goal (Launch, then Grow) once, in-app and by email; nothing is switched.
   const goals = await advanceGoalPhases().catch((e: Error) => ({ error: e.message.slice(0, 200) }));
+  // Restock plan: once a day from 08:00 UK, the statuses saved and an email for the SKUs that turned "now" (WS's own data; nothing sent to Amazon).
+  const restock = await advanceRestock().catch((e: Error) => ({ error: e.message.slice(0, 200) }));
   // Email notifications: failed sends retried (at most 3 times), and the daily digest at 18:00 UK when it's switched on.
   const notify = await advanceNotify().catch((e: Error) => ({ error: e.message.slice(0, 200) }));
-  return Response.json({ restarted: stalled, hunts, sync, ads, reviews, autoApply, profit, reimbursements, reviewTracker, keywordFinder, listingWatch, listingGuard, dayparting, goals, notify });
+  return Response.json({ restarted: stalled, hunts, sync, ads, reviews, autoApply, profit, reimbursements, reviewTracker, keywordFinder, listingWatch, listingGuard, dayparting, goals, restock, notify });
 });

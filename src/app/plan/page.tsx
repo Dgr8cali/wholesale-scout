@@ -62,9 +62,23 @@ export default function PlanPage() {
   const [costFor, setCostFor] = useState<NoOffer | null>(null);
   const [reload, setReload] = useState(0);
 
+  /** From Stock → Restock and purchases → Plan: ?asin=&qty=&supplier= pins that supplier's line with the plan's quantity, once. */
+  function prefill(d: Data) {
+    if (typeof window === "undefined") return;
+    const q = new URLSearchParams(window.location.search);
+    const asin = q.get("asin");
+    if (!asin) return;
+    const c = d.candidates.find((x) => x.asin === asin && (!q.get("supplier") || x.supplierId === q.get("supplier")));
+    window.history.replaceState(null, "", window.location.pathname);
+    if (!c) { toast.info(`${asin} isn't in the order planner: no supplier offer for it.`); return; }
+    setPinned((s) => new Set(s).add(c.key));
+    const n = Math.floor(Number(q.get("qty")));
+    if (n > 0) setQty((m) => new Map(m).set(c.key, n));
+    toast.success(`${c.title ?? asin}: pinned into the plan${n > 0 ? ` with ${n} units` : ""}`);
+  }
   useEffect(() => {
     let stale = false;
-    api<Data>(`/api/plan${warns ? "?warns=1" : ""}`).then((d) => { if (!stale) { setData(d); setError(null); } }).catch((e) => !stale && setError(e.message));
+    api<Data>(`/api/plan${warns ? "?warns=1" : ""}`).then((d) => { if (!stale) { setData(d); setError(null); prefill(d); } }).catch((e) => !stale && setError(e.message));
     return () => { stale = true; };
   }, [warns, reload]);
   /** Set your cost for a product with no supplier offer, then plan it (pinned). */

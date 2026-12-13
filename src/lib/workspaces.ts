@@ -43,7 +43,7 @@ export const NAV: NavGroup[] = [
   {
     id: "stock", label: "Stock", items: [
       { href: "/stock/levels", label: "Stock levels" },
-      { href: "/stock/reorder", label: "Restock and purchases", tabs: [{ href: "/stock/reorder", label: "Reorder" }, { href: "/stock/purchases", label: "Purchases" }] },
+      { href: "/stock/plan", label: "Restock and purchases", tabs: [{ href: "/stock/plan", label: "Plan" }, { href: "/stock/reorder", label: "Reorder" }, { href: "/stock/purchases", label: "Purchases" }] },
       { href: "/stock/movements", label: "Records", tabs: [{ href: "/stock/movements", label: "Movements" }, { href: "/stock/sales", label: "Sales" }, { href: "/stock/import", label: "Import" }] },
     ],
   },

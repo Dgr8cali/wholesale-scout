@@ -17,6 +17,7 @@ import { memo } from "./memo";
 import { reimbFacts } from "./reimb";
 import { listCandidates } from "./pl";
 import { stockLevels } from "./stock";
+import { restockNow } from "./restock";
 import { TODAY_CACHE } from "./http";
 
 /**
@@ -74,7 +75,8 @@ export interface TodayFacts {
   };
   stock: {
     missingCosts: { purchaseId: string; name: string; asin: string; supplier: string | null; units: number; orderedOn: string; landed: number | null; unitCost: number | null }[];
-    reorders: { itemId: string; name: string; status: "due" | "soon"; total: number; perDay: number; reorderPoint: number; suggestedQty: number; daysToReorder: number | null; leadTimeDays: number }[];
+    /** The restock plan's SKUs to act on today: out of stock while selling, send now, reorder now. */
+    restock: { key: string; itemId: string | null; name: string; sku: string; status: "out" | "send_now" | "reorder_now"; why: string; atRisk: number; send: { qty: number; by: string } | null; reorder: { qty: number; by: string; cash: number | null } | null }[];
   };
   /** Money → Profit → Reimbursements: open possible claims (absent before the migration). */
   money?: { reimb: { open: number; value: number; dueIn7: number; nearest: string | null } | null };
@@ -322,15 +324,17 @@ export function buildSteps(f: TodayFacts, now: Date): NextStep[] {
       fingerprint: costs.map((x) => x.purchaseId).sort().join(","),
     });
   }
-  for (const r of f.stock.reorders) {
-    const perDay = r.perDay >= 10 ? Math.round(r.perDay).toString() : r.perDay.toFixed(1);
+  // The restock plan: one line per SKU to act on today.
+  for (const r of f.stock.restock ?? []) {
+    const name = shortName(r.name, "an item");
+    const title = r.status === "send_now" ? `Send ${plural(r.send?.qty ?? 0, "unit")} of ${name} to FBA`
+      : r.status === "reorder_now" ? `Reorder ${name}${r.reorder ? ` (${plural(r.reorder.qty, "unit")})` : ""}`
+      : `${name} is out of stock`;
     out.push({
-      id: `stock:reorder:${r.itemId}`, workspace: "Stock", title: `Reorder ${shortName(r.name, "an item")}`, minutes: 10, priority: r.status === "due" ? 1 : 2, since: nowIso,
-      why: r.status === "due"
-        ? `${plural(r.total, "unit")} left, selling about ${perDay} a day: at or under the reorder point of ${Math.round(r.reorderPoint)}. Suggested order ${plural(r.suggestedQty, "unit")} (lead time ${r.leadTimeDays} days).`
-        : `${plural(r.total, "unit")} left, selling about ${perDay} a day: the reorder point (${Math.round(r.reorderPoint)}) is about ${plural(Math.max(1, Math.round(r.daysToReorder ?? 0)), "day")} away. Suggested order ${plural(r.suggestedQty, "unit")} (lead time ${r.leadTimeDays} days).`,
-      cta: { label: "Open Reorder", href: "/stock/reorder" }, help: { label: "Show me how", href: "/help/howto/stock-how-levels-work" },
-      fingerprint: r.status,
+      id: `stock:restock:${r.key}`, workspace: "Stock", title, minutes: 10, priority: 1, since: nowIso,
+      why: `${r.why}${r.atRisk > 0 ? ` About ${gbp(r.atRisk)} of profit at risk.` : ""} WS never creates the shipment or the order.`,
+      cta: { label: "Open the plan", href: "/stock/plan" }, help: { label: "Show me how", href: "/help/howto/stock-restock-plan" },
+      fingerprint: `${r.status}:${r.send?.qty ?? ""}:${r.reorder?.qty ?? ""}`,
     });
   }
 
@@ -501,10 +505,11 @@ async function adsFacts(): Promise<TodayFacts["ads"]> {
   };
 }
 
-async function stockFacts(): Promise<TodayFacts["stock"]> {
-  const [{ items }, purchases] = await Promise.all([
+async function stockFacts(now: Date): Promise<TodayFacts["stock"]> {
+  const [{ items }, purchases, restock] = await Promise.all([
     stockLevels(),
     db().from("purchases").select("id, asin, supplier_name, units, unit_cost_gbp, landed_gbp, status, ordered_on, stock_item_id").in("status", ["ordered", "received", "sent", "live"]),
+    restockNow(now).catch(() => []),
   ]);
   const names = new Map(items.map((i) => [i.item.id, i.item.name]));
   const byAsin = new Map(items.filter((i) => i.item.asin).map((i) => [i.item.asin!, i.item.name]));
@@ -516,13 +521,7 @@ async function stockFacts(): Promise<TodayFacts["stock"]> {
       supplier: p.supplier_name, units: p.units, orderedOn: p.ordered_on,
       landed: p.landed_gbp == null ? null : Number(p.landed_gbp), unitCost: p.unit_cost_gbp == null ? null : Number(p.unit_cost_gbp),
     }));
-  const reorders = items
-    .filter((i) => i.item.status === "active" && (i.reorder.status === "due" || i.reorder.status === "soon"))
-    .map((i) => ({
-      itemId: i.item.id, name: i.item.name, status: i.reorder.status as "due" | "soon", total: i.total, perDay: i.reorder.perDay,
-      reorderPoint: i.reorder.reorderPoint, suggestedQty: i.reorder.suggestedQty, daysToReorder: i.reorder.daysToReorder, leadTimeDays: i.reorder.leadTimeDays,
-    }));
-  return { missingCosts, reorders };
+  return { missingCosts, restock: restock as TodayFacts["stock"]["restock"] };
 }
 
 async function plFacts(): Promise<TodayFacts["pl"]> {
@@ -607,21 +606,21 @@ async function adSpendWeek(now: Date): Promise<TodayNumbers["adSpend"]> {
 const EMPTY: TodayFacts = {
   system: { cron: null, keepa: { available: false, tokensLeft: null, refillRate: null }, spapi: { configured: true, lastSyncAt: null, error: null } },
   ads: { lastBulkImport: null, products: [], launches: [], proposals: [] },
-  stock: { missingCosts: [], reorders: [] },
+  stock: { missingCosts: [], restock: [] },
   pl: { candidates: [], leads: [] },
   wholesale: { applied: [], toChase: [], shortlist: { outdated: 0, total: 0, oldest: null } },
 };
 
 export async function gatherFacts(now = new Date()): Promise<{ facts: TodayFacts; numbers: TodayNumbers }> {
   const [system, ads, stock, pl, w, spend, reimb] = await Promise.all([
-    safe(systemFacts(), EMPTY.system), safe(adsFacts(), EMPTY.ads), safe(stockFacts(), EMPTY.stock), safe(plFacts(), EMPTY.pl),
+    safe(systemFacts(), EMPTY.system), safe(adsFacts(), EMPTY.ads), safe(stockFacts(now), EMPTY.stock), safe(plFacts(), EMPTY.pl),
     safe(wholesaleFacts(), { facts: EMPTY.wholesale, awaiting: 0 }), safe(adSpendWeek(now), null), safe(reimbFacts(now), null),
   ]);
   const facts: TodayFacts = { system, ads, stock, money: { reimb }, pl, wholesale: w.facts };
   return {
     facts,
     numbers: {
-      adSpend: spend, proposals: ads.proposals.length, candidates: pl.candidates.length, stockDue: stock.reorders.length,
+      adSpend: spend, proposals: ads.proposals.length, candidates: pl.candidates.length, stockDue: stock.restock.length,
       keepa: system.keepa.tokensLeft, brandsAwaiting: w.awaiting,
     },
   };

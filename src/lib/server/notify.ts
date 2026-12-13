@@ -9,7 +9,7 @@ import { ukDate, ukMinutes } from "../adsapi/reports";
 import { db, must } from "./db";
 import { appUrl, emailConfigured, escapeHtml, mailerKind, scrub, sendEmail, withPrefix } from "./email";
 
-export const KINDS = ["auto_run", "apply_results", "review_alerts", "system", "watchlist", "hijacker", "listing", "dayparting", "ads_goals", "reimbursements"] as const;
+export const KINDS = ["auto_run", "apply_results", "review_alerts", "system", "watchlist", "hijacker", "listing", "dayparting", "ads_goals", "reimbursements", "restock"] as const;
 export type NotifyKind = (typeof KINDS)[number];
 export const KIND_LABEL: Record<NotifyKind, { label: string; about: string; planned?: boolean }> = {
   auto_run: { label: "Auto-run summary", about: "What a scheduled Ads auto-apply run changed, skipped or stopped on." },
@@ -21,6 +21,7 @@ export const KIND_LABEL: Record<NotifyKind, { label: string; about: string; plan
   listing: { label: "Listing alerts", about: "The Listing guard: errors Amazon reports on a listing, a listing suppressed or not buyable, its status changing, its price missing, and changes to its title, brand, main image, bullet points or category. At most one email per product and alert type every 6 hours." },
   ads_goals: { label: "Goal suggestions", about: "A launch plan reaching a new phase (weeks 1–7 Launch, then Grow): the Ads goal change it suggests. Nothing is switched until you set it." },
   reimbursements: { label: "Reimbursements", about: "Once a week (Monday morning): the possible FBA reimbursement claims open, their estimated value and the deadlines in the next 7 days. Off until you switch it on." },
+  restock: { label: "Restock", about: "Once a day (08:00 UK): the SKUs that turned to Send now, Reorder now or Out of stock in the restock plan since the day before. Nothing when none did. WS never creates a shipment or an order." },
   dayparting: { label: "Dayparting", about: "Once a day (17:50 UK, so it joins the 18:00 digest): the bids dayparting cut, raised and put back in the last 24 hours, and the estimated saving. A bid it can't put back is emailed straight away as a System problem." },
 };
 
