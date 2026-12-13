@@ -9,7 +9,7 @@ import { SectionTitle } from "@/components/ui/info-tip";
 import { StatusChip } from "@/components/ui/status-chip";
 import { Textarea } from "@/components/ui/textarea";
 import { bytes } from "@/lib/pl/listing";
-import { BACKEND_INDEXED_BYTES, wordDiff, type Audit, type AuditCheck, type FieldChange, type ListingText } from "@/lib/listing/optimiser";
+import { backendLimit, highlightsLimit, sendProblems, titleLimit, wordDiff, type Audit, type AuditCheck, type FieldChange, type ListingText } from "@/lib/listing/optimiser";
 import type { ListingChangeView, ListingOptimiserView } from "@/lib/server/listingOptimiser";
 import { api } from "@/lib/ui/client";
 
@@ -17,7 +17,10 @@ const when = (s: string | null) => (s ? new Date(s).toLocaleString("en-GB", { da
 const tone = (score: number) => (score >= 80 ? "good" : score >= 60 ? "warn" : "bad");
 const n = (v: number | null | undefined) => (v == null ? "—" : v.toLocaleString("en-GB"));
 
-function CheckRow({ c }: { c: AuditCheck }) {
+/** An Amazon issue row's own action: "Resolved – stale" (or Undo on one already marked). */
+type IssueAction = (kind: "resolve" | "unresolve", code: string) => void;
+
+function CheckRow({ c, onIssue }: { c: AuditCheck; onIssue?: IssueAction }) {
   const Icon = c.state === "pass" ? CheckCircle2Icon : c.state === "fail" ? XCircleIcon : CircleHelpIcon;
   return (
     <li className="flex gap-2 text-sm">
@@ -27,18 +30,25 @@ function CheckRow({ c }: { c: AuditCheck }) {
         <span className="sr-only">: {c.state === "pass" ? "passed" : c.state === "fail" ? "failed" : "not known"}</span>
         <span className="text-muted-foreground"> · {c.detail}</span>
         {c.fix && c.state !== "pass" && <span className="block text-foreground">Fix: {c.fix}</span>}
+        {onIssue && c.id.startsWith("issue_") && (
+          <Button size="sm" variant="ghost" className="mt-1" title="Only when it comes from an old rejected submission and every live image is fine. If Amazon still reports it after the next refresh, it comes back."
+            onClick={() => onIssue("resolve", c.id.slice("issue_".length))}>Mark resolved – stale</Button>
+        )}
+        {onIssue && c.id.startsWith("resolved_") && (
+          <Button size="sm" variant="ghost" className="mt-1" onClick={() => onIssue("unresolve", c.id.slice("resolved_".length))}><Undo2Icon /> Count it again</Button>
+        )}
       </span>
     </li>
   );
 }
 
-function Checks({ audit }: { audit: Audit }) {
+function Checks({ audit, onIssue }: { audit: Audit; onIssue?: IssueAction }) {
   return (
     <div className="grid gap-4 md:grid-cols-2">
       {audit.groups.map((g) => (
         <section key={g.group} className="panel space-y-2 p-4" aria-label={g.label}>
           <p className="flex items-center justify-between font-medium">{g.label}<span className="num text-sm text-muted-foreground">{g.decided ? `${g.score} / ${g.max}` : "not scored yet"}</span></p>
-          <ul className="space-y-2">{audit.checks.filter((c) => c.group === g.group).map((c) => <CheckRow key={c.id} c={c} />)}</ul>
+          <ul className="space-y-2">{audit.checks.filter((c) => c.group === g.group).map((c) => <CheckRow key={c.id} c={c} onIssue={onIssue} />)}</ul>
         </section>
       ))}
     </div>
@@ -52,16 +62,6 @@ function Diff({ a, b }: { a: string; b: string }) {
       <p className="rounded-md bg-muted/40 p-2 text-sm"><span className="sr-only">Now: </span>{parts.filter((p) => p.kind !== "add").map((p, i) => <span key={i} className={p.kind === "del" ? "bg-danger-soft line-through" : ""}>{p.text}</span>)}</p>
       <p className="rounded-md bg-muted/40 p-2 text-sm"><span className="sr-only">Draft: </span>{parts.filter((p) => p.kind !== "del").map((p, i) => <span key={i} className={p.kind === "add" ? "bg-success-soft" : ""}>{p.text}</span>)}</p>
     </div>
-  );
-}
-
-/** The backend's bytes against PTD's hard limit, and a warning past what Amazon UK indexes. */
-function BackendBytes({ value, max }: { value: number; max: number | null }) {
-  return (
-    <span className="flex items-center gap-2">
-      {value > BACKEND_INDEXED_BYTES && <span className="text-xs text-warn-ink">over the ~{BACKEND_INDEXED_BYTES} Amazon UK indexes</span>}
-      <Counter value={value} max={max} unit="bytes" />
-    </span>
   );
 }
 
@@ -158,7 +158,7 @@ export function ListingOptimiser({ asin }: { asin: string }) {
   const load = useCallback(() => {
     api<ListingOptimiserView>(`/api/listing/${asin}`).then((r) => {
       setV(r); setError(null);
-      setDraft((d) => d ?? (r.draft ? { title: r.draft.title, bullets: r.draft.bullets, backend: r.draft.backend } : null));
+      setDraft((d) => d ?? (r.draft ? { title: r.draft.title, highlights: r.draft.highlights ?? "", bullets: r.draft.bullets, backend: r.draft.backend } : null));
     }).catch((e: Error) => setError(e.message));
   }, [asin]);
   useEffect(() => { load(); }, [load]);
@@ -179,6 +179,8 @@ export function ListingOptimiser({ asin }: { asin: string }) {
       if (action === "save_draft") toast.success("Draft saved");
       if (action === "undo") setSend({ preset: r as never });
       if (action === "status") toast.success(`Status: ${String(r.status)}`);
+      if (action === "resolve_issue") toast.success(`Issue ${String(extra.code)} marked resolved – stale: it comes back if Amazon still reports it after the next refresh`);
+      if (action === "unresolve_issue") toast.success(`Issue ${String(extra.code)} counts again`);
       load();
     } catch (e) { toast.error((e as Error).message); } finally { setBusy(null); }
   };
@@ -186,7 +188,8 @@ export function ListingOptimiser({ asin }: { asin: string }) {
   if (error) return <p className="text-sm text-danger">{error}</p>;
   if (!v) return <p className="text-sm text-muted-foreground">Loading the listing optimiser…</p>;
   const c = v.content, L = v.limits;
-  const current: ListingText = { title: c?.title ?? "", bullets: c?.bullets ?? [], backend: c?.backend ?? "" };
+  const current: ListingText = { title: c?.title ?? "", highlights: c?.highlights ?? "", bullets: c?.bullets ?? [], backend: c?.backend ?? "" };
+  const blocked = draft ? sendProblems(draft, L) : [];
   const setField = (patch: Partial<ListingText>) => setDraft((d) => ({ ...(d ?? current), ...patch }));
   const bulletSlots = Math.max(5, draft?.bullets.length ?? 0);
 
@@ -212,7 +215,7 @@ export function ListingOptimiser({ asin }: { asin: string }) {
         </div>
       )}
 
-      {v.audit && <Checks audit={v.audit} />}
+      {v.audit && <Checks audit={v.audit} onIssue={v.scope.editable ? (k, code) => act(k === "resolve" ? "resolve_issue" : "unresolve_issue", { code }) : undefined} />}
 
       {v.audit && v.audit.coverage.length > 0 && (
         <section className="panel overflow-x-auto p-4" aria-label="Keyword coverage">
@@ -237,7 +240,8 @@ export function ListingOptimiser({ asin }: { asin: string }) {
           <p className="font-medium">On Amazon now</p>
           <p><span className="text-muted-foreground">Title:</span> {c.title ?? "—"}</p>
           <ol className="list-decimal space-y-1 pl-5">{c.bullets.map((b, i) => <li key={i}>{b}</li>)}</ol>
-          <p><span className="text-muted-foreground">Backend:</span> {c.backend ?? "—"}{c.backend ? <span className={`num ml-2 text-xs ${bytes(c.backend) > BACKEND_INDEXED_BYTES ? "text-warn-ink" : "text-muted-foreground"}`}>({bytes(c.backend)} bytes{L?.backendBytes ? ` of ${L.backendBytes}` : ""})</span> : null}</p>
+          {L?.highlightsAttr && <p><span className="text-muted-foreground">Item highlights:</span> {c.highlights || "—"}{c.highlights ? <span className="num ml-2 text-xs text-muted-foreground">({c.highlights.length} of {highlightsLimit(L)} characters)</span> : null}</p>}
+          <p><span className="text-muted-foreground">Backend:</span> {c.backend ?? "—"}{c.backend ? <span className={`num ml-2 text-xs ${bytes(c.backend) > backendLimit(L) ? "text-danger" : "text-muted-foreground"}`}>({bytes(c.backend)} of {backendLimit(L)} bytes)</span> : null}</p>
           <p className="text-muted-foreground">{c.images.length} image{c.images.length === 1 ? "" : "s"} · main {c.mainImagePx ?? "?"}px · A+ {c.aplus == null ? "not known" : c.aplus ? "published" : "none"} · {c.browseNode ?? "browse node not known"} · brand {c.brand ?? "—"}</p>
           <p className="text-xs text-muted-foreground">You upload images yourself in Seller Central.</p>
         </section>
@@ -248,21 +252,32 @@ export function ListingOptimiser({ asin }: { asin: string }) {
           <div className="flex flex-wrap items-center gap-2">
             <p className="font-medium">Draft</p>
             {v.draft && <span className="text-xs text-muted-foreground">{v.draft.source === "scout" ? `by Scout (${v.draft.model ?? "AI"})` : "edited"} · saved {when(v.draft.updatedAt)}</span>}
+            {v.draft?.outOfDate && <StatusChip tone="bad">{v.draft.outOfDate}</StatusChip>}
             <span className="ml-auto flex flex-wrap gap-2">
               <Button size="sm" disabled={!!busy} onClick={() => act("draft", { force: !!v.draft })}><SparklesIcon /> {busy === "draft" ? "Drafting…" : "Draft with Scout"}</Button>
               {draft && <Button size="sm" variant="secondary" disabled={!!busy} onClick={() => act("save_draft", { draft })}>Save draft</Button>}
-              {draft && <Button size="sm" variant="secondary" disabled={!!busy || !check?.changes.length || !v.applyEnabled} title={!v.applyEnabled ? "The Apply kill switch is off (Rules → Ad settings → Apply)" : undefined} onClick={() => setSend({ preset: null })}><SendIcon /> Send to Amazon</Button>}
+              {draft && <Button size="sm" variant="secondary" disabled={!!busy || !check?.changes.length || !v.applyEnabled || blocked.length > 0} title={!v.applyEnabled ? "The Apply kill switch is off (Rules → Ad settings → Apply)" : blocked[0]} onClick={() => setSend({ preset: null })}><SendIcon /> Send to Amazon</Button>}
             </span>
           </div>
           {!v.applyEnabled && <p className="text-xs text-muted-foreground">Sending is blocked while the Apply kill switch is off (Rules → Ad settings → Apply).</p>}
+          {draft && blocked.length > 0 && <ul className="list-disc pl-5 text-sm text-danger">{blocked.map((b) => <li key={b}>Send is blocked: {b}</li>)}</ul>}
           {draft && (
             <div className="space-y-3">
               {check && <p className="text-sm">Draft score <StatusChip tone={tone(check.audit.score)}>{check.audit.score}</StatusChip> (now {v.audit?.score ?? "—"}) · {check.audit.checks.filter((k) => k.state === "fail" && k.group !== "images" && k.group !== "issues").length} draft checks failing</p>}
               <label className="block space-y-1 text-sm">
-                <span className="flex justify-between"><span className="font-medium">Title</span><Counter value={draft.title.length} max={L?.titleMax ?? null} unit="characters" /></span>
+                <span className="flex justify-between"><span className="font-medium">Title</span><Counter value={draft.title.length} max={titleLimit(L)} unit="characters" /></span>
                 <Textarea value={draft.title} rows={2} onChange={(e) => setField({ title: e.target.value })} />
               </label>
               <Diff a={current.title} b={draft.title} />
+              {L?.highlightsAttr && (
+                <>
+                  <label className="block space-y-1 text-sm">
+                    <span className="flex justify-between"><span className="font-medium">Item highlights</span><Counter value={(draft.highlights ?? "").length} max={highlightsLimit(L)} unit="characters" /></span>
+                    <Textarea value={draft.highlights ?? ""} rows={2} onChange={(e) => setField({ highlights: e.target.value })} />
+                  </label>
+                  <Diff a={current.highlights ?? ""} b={draft.highlights ?? ""} />
+                </>
+              )}
               {Array.from({ length: bulletSlots }, (_, i) => (
                 <div key={i} className="space-y-1">
                   <label className="block space-y-1 text-sm">
@@ -273,7 +288,7 @@ export function ListingOptimiser({ asin }: { asin: string }) {
                 </div>
               ))}
               <label className="block space-y-1 text-sm">
-                <span className="flex justify-between"><span className="font-medium">Backend search terms</span><BackendBytes value={bytes(draft.backend)} max={L?.backendBytes ?? null} /></span>
+                <span className="flex justify-between"><span className="font-medium">Backend search terms</span><Counter value={bytes(draft.backend)} max={backendLimit(L)} unit="bytes" /></span>
                 <Textarea value={draft.backend} rows={3} onChange={(e) => setField({ backend: e.target.value })} />
               </label>
               <Diff a={current.backend} b={draft.backend} />

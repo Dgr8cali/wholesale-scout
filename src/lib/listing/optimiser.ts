@@ -4,7 +4,11 @@
  * fixes and a 0–100 score, the old/new diff of a draft, and the patch sent to Amazon (and the one that
  * undoes it). Pure: the server code reads and writes.
  */
+import { BACKEND_MAX_BYTES, HIGHLIGHTS_MAX_CHARS, MAIN_IMAGE_PX, TITLE_MAX_CHARS } from "../amazonLimits";
 import { bytes, promoIn } from "../pl/listing";
+
+// Amazon's listing limits live in a leaf module (pl/listing uses them too); re-exported for the optimiser's callers.
+export { BACKEND_MAX_BYTES, HIGHLIGHTS_MAX_CHARS, MAIN_IMAGE_PX, TITLE_MAX_CHARS };
 
 /* ===================== content ===================== */
 
@@ -16,6 +20,8 @@ export interface ListingImage { variant: string; width: number | null; height: n
 export interface ListingContent {
   asin: string; sku: string | null; productType: string | null;
   title: string | null; bullets: string[]; description: string | null; backend: string | null; brand: string | null;
+  /** Item Highlights (title_differentiation in Product Type Definitions): shown only with a title of 75 characters or fewer. */
+  highlights?: string | null;
   /** One per image slot (MAIN, PT01…), its largest size. */
   images: ListingImage[];
   /** The main image's longest side (px). */
@@ -70,6 +76,7 @@ export function parseListingContent(x: { asin: string; sku: string | null; listi
     asin: x.asin, sku: x.sku, productType: ls?.productType ?? forMp(c?.productTypes, mp)?.productType ?? null,
     title, bullets: text(attrs.bullet_point, mp), description: text(attrs.product_description, mp)[0] ?? null,
     backend: text(attrs.generic_keyword, mp).join(" ") || null,
+    highlights: text(attrs[HIGHLIGHTS_ATTR], mp)[0] ?? null,
     brand: text(attrs.brand, mp)[0] ?? cs?.brand ?? null,
     images, mainImagePx: main ? Math.max(main.width ?? 0, main.height ?? 0) || null : null,
     aplus: x.aplus ?? null, browseNode: node,
@@ -87,7 +94,12 @@ export interface PtdLimits {
   productType: string;
   titleMax: number | null; bulletMax: number | null; bulletCount: number | null;
   backendBytes: number | null; descriptionMax: number | null;
+  /** The Item Highlights attribute when the product type has it (title_differentiation), and its schema maximum. */
+  highlightsAttr?: string | null; highlightsMax?: number | null;
 }
+
+/** Item Highlights' attribute name in Product Type Definitions (read 13 Dec 2026 for PERSONAL_PILL_DISPENSER and ANIMAL_HARNESS: "Item Highlight", maxLength 125). */
+export const HIGHLIGHTS_ATTR = "title_differentiation";
 
 type SchemaProp = { maxItems?: number; maxUniqueItems?: number; items?: { properties?: { value?: { maxLength?: number; maxUtf8ByteLength?: number } } } };
 
@@ -103,6 +115,8 @@ export function parsePtdLimits(productType: string, schema: unknown): PtdLimits 
     bulletCount: n(props.bullet_point?.maxItems ?? props.bullet_point?.maxUniqueItems),
     backendBytes: n(value("generic_keyword")?.maxUtf8ByteLength ?? value("generic_keyword")?.maxLength),
     descriptionMax: max("product_description"),
+    highlightsAttr: props[HIGHLIGHTS_ATTR] ? HIGHLIGHTS_ATTR : null,
+    highlightsMax: props[HIGHLIGHTS_ATTR] ? max(HIGHLIGHTS_ATTR) : null,
   };
 }
 
@@ -128,28 +142,27 @@ export interface Audit {
   coverage: CoverageRow[]; mainKeyword: string | null;
 }
 export interface AuditInput {
-  content: Pick<ListingContent, "title" | "bullets" | "backend" | "brand" | "images" | "mainImagePx" | "issues">;
+  content: Pick<ListingContent, "title" | "bullets" | "backend" | "brand" | "images" | "mainImagePx" | "issues"> & { highlights?: string | null };
+  /** Amazon issue codes marked "Resolved – stale": left out of the score and Today until Amazon reports them again. */
+  resolved?: { code: string; resolvedAt: string }[];
   limits: PtdLimits | null;
   terms: TermStat[];
   /** Brand names that must stay out of the backend: yours and competitors'. */
   brands: { own: string[]; competitors: string[] };
 }
 
-/** Mobile shows about this many characters of a title: the main keyword belongs inside them. */
-export const MOBILE_TITLE_CHARS = 80;
 /** The bullets Amazon shows. */
 export const BULLETS_WANTED = 5;
 /** Images: at least this many, the main one at least this many pixels on its longest side (zoom). */
 export const IMAGES_WANTED = 7;
-export const MAIN_IMAGE_PX = 1000;
 /** Top converting terms checked for coverage. */
 export const COVERAGE_TERMS = 10;
-/**
- * Backend search terms: Product Type Definitions' maximum stays the hard limit, but Amazon UK indexes only about the
- * first BACKEND_INDEXED_BYTES, so past that is a warning, and a Scout draft keeps under it. Guidance, not a PTD limit.
- */
-export const BACKEND_INDEXED_BYTES = 250;
-export const BACKEND_DRAFT_BYTES = 249;
+
+/** The limits that apply: Amazon's rule, or the product type's schema when that's smaller. */
+const smaller = (rule: number, schema: number | null | undefined) => (schema != null && schema < rule ? schema : rule);
+export const titleLimit = (L: PtdLimits | null) => smaller(TITLE_MAX_CHARS, L?.titleMax);
+export const highlightsLimit = (L: PtdLimits | null) => smaller(HIGHLIGHTS_MAX_CHARS, L?.highlightsMax);
+export const backendLimit = (L: PtdLimits | null) => smaller(BACKEND_MAX_BYTES, L?.backendBytes);
 
 /** Characters Amazon's title policy doesn't allow (outside the brand name). */
 export const TITLE_BANNED_CHARS = ["!", "$", "?", "_", "{", "}", "^", "¬", "¦", "~", "#", "<", ">", "*"];
@@ -206,18 +219,28 @@ export function auditListing(x: AuditInput): Audit {
   // Title
   if (!title) add({ id: "title_present", group: "title", label: "Title", state: "fail", level: "error", detail: "The listing has no title.", fix: "Add a title: brand, the main search term, then what it is and the key detail (size, count, use)." });
   else {
-    if (L?.titleMax == null) add({ id: "title_length", group: "title", label: "Title length", state: "unknown", level: "warn", detail: `${title.length} characters; Amazon's limit for this product type isn't read yet.`, fix: "Refresh from Amazon to read the limit for this product type." });
-    else if (title.length > L.titleMax) add({ id: "title_length", group: "title", label: "Title length", state: "fail", level: "error", detail: `${title.length} characters, over Amazon's ${L.titleMax} for ${L.productType}.`, fix: `Cut it to ${L.titleMax} characters or fewer: drop repeated words and anything the bullets already say.` });
-    else if (title.length < L.titleMax / 2) add({ id: "title_length", group: "title", label: "Title length", state: "fail", level: "warn", detail: `${title.length} of ${L.titleMax} characters: under half what Amazon allows for ${L.productType}.`, fix: "Use the room: add the converting search terms buyers use and the key detail (size, count, who it's for)." });
-    else add({ id: "title_length", group: "title", label: "Title length", state: "pass", level: "warn", detail: `${title.length} of ${L.titleMax} characters (${L.productType}).`, fix: "" });
+    // Amazon's 75 applies whatever the schema says; a smaller schema limit would win.
+    const max = titleLimit(L);
+    if (title.length > max) add({ id: "title_length", group: "title", label: "Title length", state: "fail", level: "error",
+      detail: `${title.length} characters, over Amazon's ${max}${max === TITLE_MAX_CHARS ? " (the title rule since 27 Jul 2026)" : ` for ${L?.productType}`}: Amazon may rewrite or suppress it.`,
+      fix: `Cut it to ${max} characters or fewer: brand and main search term first, the rest into ${L?.highlightsAttr ? "Item Highlights" : "the bullets"}.` });
+    else if (title.length < max / 2) add({ id: "title_length", group: "title", label: "Title length", state: "fail", level: "warn", detail: `${title.length} of ${max} characters: under half what Amazon allows.`, fix: "Use the room: add the main search term buyers use and the key detail (size, count, who it's for)." });
+    else add({ id: "title_length", group: "title", label: "Title length", state: "pass", level: "warn", detail: `${title.length} of ${max} characters.`, fix: "" });
 
-    if (!main) add({ id: "title_keyword", group: "title", label: `Main keyword in the first ${MOBILE_TITLE_CHARS} characters`, state: "unknown", level: "warn", detail: "No search term with clicks or purchases for this product in the last 90 days.", fix: "Once ads or Brand Analytics show what buyers search, lead the title with the best term." });
+    if (!main) add({ id: "title_keyword", group: "title", label: "Main keyword in the title", state: "unknown", level: "warn", detail: "No search term with clicks or purchases for this product in the last 90 days.", fix: "Once ads or Brand Analytics show what buyers search, lead the title with the best term." });
     else {
-      const head = title.slice(0, MOBILE_TITLE_CHARS);
-      const ok = covers(words(head), main);
-      add({ id: "title_keyword", group: "title", label: `Main keyword in the first ${MOBILE_TITLE_CHARS} characters`, state: ok ? "pass" : "fail", level: "error",
-        detail: ok ? `"${main}" is in the first ${MOBILE_TITLE_CHARS} characters (what mobile shows).` : `"${main}" (your top converting search term) isn't in the first ${MOBILE_TITLE_CHARS} characters, so mobile shoppers don't see it.`,
-        fix: ok ? "" : `Move "${main}" right after the brand name.` });
+      const ok = covers(words(title.slice(0, max)), main);
+      add({ id: "title_keyword", group: "title", label: "Main keyword in the title", state: ok ? "pass" : "fail", level: "error",
+        detail: ok ? `"${main}" is in the first ${max} characters.` : `"${main}" (your top converting search term) isn't in the first ${max} characters of the title.`,
+        fix: ok ? "" : `Put "${main}" right after the brand name.` });
+    }
+    if (L?.highlightsAttr) {
+      const h = (c.highlights ?? "").trim(), hmax = highlightsLimit(L);
+      const tw = words(title);
+      const repeats = [...new Set(words(h).filter((w) => !STOP.has(w) && has(tw, w)))];
+      add({ id: "highlights", group: "title", label: "Item highlights", state: !h || h.length > hmax || repeats.length ? "fail" : "pass", level: h.length > hmax ? "error" : "warn",
+        detail: !h ? `No Item Highlights: a searchable line shown with titles of ${TITLE_MAX_CHARS} characters or fewer.` : h.length > hmax ? `${h.length} characters, over Amazon's ${hmax}.` : repeats.length ? `Repeats title words: ${repeats.slice(0, 8).join(", ")}.` : `${h.length} of ${hmax} characters, nothing repeated from the title.`,
+        fix: !h ? `Add Item Highlights (up to ${hmax} characters): the features and benefits that don't fit the title.` : h.length > hmax ? `Cut it to ${hmax} characters.` : repeats.length ? `Drop ${repeats.slice(0, 8).join(", ")}: the title already says them.` : "" });
     }
     const outsideBrand = brand ? title.split(brand).join(" ") : title;
     const banned = TITLE_BANNED_CHARS.filter((ch) => outsideBrand.includes(ch));
@@ -261,13 +284,10 @@ export function auditListing(x: AuditInput): Audit {
   if (!backend) add({ id: "backend_present", group: "backend", label: "Backend search terms", state: "fail", level: "error", detail: "No backend search terms (generic_keyword).", fix: "Add the search terms buyers use that aren't in the title or bullets: synonyms, other spellings, uses." });
   else {
     const b = bytes(backend);
-    if (L?.backendBytes == null) add({ id: "backend_bytes", group: "backend", label: "Backend size", state: "unknown", level: "warn", detail: `${b} bytes; Amazon's limit for this product type isn't read yet.`, fix: "Refresh from Amazon to read the limit for this product type." });
-    else add({ id: "backend_bytes", group: "backend", label: "Backend size", state: b > L.backendBytes ? "fail" : "pass", level: "error",
-      detail: b > L.backendBytes ? `${b} bytes, over Amazon's ${L.backendBytes} for ${L.productType}: Amazon ignores the lot when it's over.` : `${b} of ${L.backendBytes} bytes (${L.productType}).`,
-      fix: b > L.backendBytes ? `Cut it to ${L.backendBytes} bytes: drop words already in the title and repeats.` : "" });
-    add({ id: "backend_indexed", group: "backend", label: "Within what Amazon indexes", state: b > BACKEND_INDEXED_BYTES ? "fail" : "pass", level: "warn",
-      detail: b > BACKEND_INDEXED_BYTES ? `${b} bytes: Amazon UK indexes about the first ${BACKEND_INDEXED_BYTES} bytes, so the words after that may not be searched.` : `${b} bytes, within the ${BACKEND_INDEXED_BYTES} or so Amazon UK indexes.`,
-      fix: b > BACKEND_INDEXED_BYTES ? `Put the terms that matter most first and cut to under ${BACKEND_INDEXED_BYTES} bytes.` : "" });
+    const lim = backendLimit(L);
+    add({ id: "backend_bytes", group: "backend", label: "Backend size", state: b > lim ? "fail" : "pass", level: "error",
+      detail: b > lim ? `${b} bytes, over Amazon's ${lim}: over it the whole field can be ignored.` : `${b} of ${lim} bytes.`,
+      fix: b > lim ? `Cut it to ${lim} bytes: most important terms first; drop words already in the title and repeats.` : "" });
     const tw = words(title);
     const repeats = [...new Set(words(backend).filter((w) => !STOP.has(w) && has(tw, w)))];
     add({ id: "backend_repeats", group: "backend", label: "No title words repeated", state: repeats.length ? "fail" : "pass", level: "warn",
@@ -290,7 +310,10 @@ export function auditListing(x: AuditInput): Audit {
   add({ id: "images_main", group: "images", label: `Main image ${MAIN_IMAGE_PX}px+`, state: c.mainImagePx == null ? "unknown" : c.mainImagePx >= MAIN_IMAGE_PX ? "pass" : "fail", level: "error",
     detail: c.mainImagePx == null ? "The main image's size isn't known." : `The main image's longest side is ${c.mainImagePx}px${c.mainImagePx >= MAIN_IMAGE_PX ? "." : `: under ${MAIN_IMAGE_PX}px, zoom doesn't work.`}`,
     fix: c.mainImagePx != null && c.mainImagePx < MAIN_IMAGE_PX ? `Upload a main image at least ${MAIN_IMAGE_PX}px on its longest side (pure white background, the product filling most of the frame).` : "" });
-  const imageIssues = c.issues.filter(isImageIssue);
+  // Issues marked "Resolved – stale" stop counting (shown as resolved) until Amazon reports them again after a refresh.
+  const resolvedAt = new Map((x.resolved ?? []).map((r) => [r.code, r.resolvedAt]));
+  const open = c.issues.filter((i) => !resolvedAt.has(i.code));
+  const imageIssues = open.filter(isImageIssue);
   add({ id: "images_issues", group: "images", label: "No image issues from Amazon", state: imageIssues.length ? "fail" : "pass", level: "error",
     detail: imageIssues.length ? imageIssues.map((i) => `${i.code}: ${i.message}`).join(" ") : "Amazon reports no image issues.",
     fix: imageIssues.length ? "Upload a replacement for the image Amazon names in Seller Central (Manage inventory → Edit → Images)." : "" });
@@ -303,8 +326,11 @@ export function auditListing(x: AuditInput): Audit {
     fix: missing.length ? `Work ${missing.slice(0, 5).map((m) => `"${m.term}"`).join(", ")} into the title or bullets where they read naturally, the rest into the backend.` : "" });
 
   // Amazon's listing issues
-  const listed = c.issues.filter((i) => i.severity !== "INFO");
-  if (!listed.length) add({ id: "issues_none", group: "issues", label: "No listing issues", state: "pass", level: "error", detail: "Amazon reports no errors or warnings on the listing.", fix: "" });
+  const listed = open.filter((i) => i.severity !== "INFO");
+  for (const i of c.issues.filter((k) => k.severity !== "INFO" && resolvedAt.has(k.code))) add({
+    id: `resolved_${i.code}`, group: "issues", label: `${i.code}: resolved – stale`, state: "pass", level: "warn",
+    detail: `Marked resolved – stale on ${String(resolvedAt.get(i.code)).slice(0, 10)} (every live image checked). If Amazon still reports it after the next refresh, it comes back. Amazon's text: ${i.message}`, fix: "" });
+  if (!listed.length && !resolvedAt.size) add({ id: "issues_none", group: "issues", label: "No listing issues", state: "pass", level: "error", detail: "Amazon reports no errors or warnings on the listing.", fix: "" });
   for (const i of listed) add({
     id: `issue_${i.code}`, group: "issues", label: `${i.severity === "ERROR" ? "Error" : "Warning"} ${i.code}${i.attributes.length ? ` (${i.attributes.join(", ")})` : ""}`, state: "fail", level: i.severity === "ERROR" ? "error" : "warn",
     detail: `${i.message}${i.enforcement.length ? ` Amazon is enforcing: ${i.enforcement.join(", ").toLowerCase().replace(/_/g, " ")}.` : ""}`,
@@ -343,20 +369,21 @@ export function topFixes(a: Audit, k = 3): AuditCheck[] {
 
 /* ===================== drafts, diff, the patch ===================== */
 
-export type EditField = "item_name" | "bullet_point" | "generic_keyword";
-export const EDIT_FIELD_LABEL: Record<EditField, string> = { item_name: "Title", bullet_point: "Bullets", generic_keyword: "Backend search terms" };
-export interface ListingText { title: string; bullets: string[]; backend: string }
+export type EditField = "item_name" | "bullet_point" | "generic_keyword" | "title_differentiation";
+export const EDIT_FIELD_LABEL: Record<EditField, string> = { item_name: "Title", bullet_point: "Bullets", generic_keyword: "Backend search terms", title_differentiation: "Item highlights" };
+export interface ListingText { title: string; bullets: string[]; backend: string; highlights?: string }
 export interface FieldChange { field: EditField; label: string; old: string[]; new: string[] }
 
 const clean = (s: string) => s.replace(/\s+/g, " ").trim();
-const asList = (t: ListingText, f: EditField) => (f === "item_name" ? [clean(t.title)] : f === "bullet_point" ? t.bullets.map(clean).filter(Boolean) : [clean(t.backend)]);
+const asList = (t: ListingText, f: EditField) => (f === "item_name" ? [clean(t.title)] : f === "bullet_point" ? t.bullets.map(clean).filter(Boolean)
+  : f === "title_differentiation" ? [clean(t.highlights ?? "")].filter(Boolean) : [clean(t.backend)]);
 
 /** A field's values as Amazon stores them (bullets one per value). */
 export const fieldValues = (t: ListingText, f: EditField) => asList(t, f);
 
 /** The fields a draft changes (only those), old and new. */
 export function fieldChanges(current: ListingText, draft: ListingText): FieldChange[] {
-  return (["item_name", "bullet_point", "generic_keyword"] as EditField[]).flatMap((f) => {
+  return (["item_name", "title_differentiation", "bullet_point", "generic_keyword"] as EditField[]).flatMap((f) => {
     const o = asList(current, f), nw = asList(draft, f);
     return JSON.stringify(o) === JSON.stringify(nw) ? [] : [{ field: f, label: EDIT_FIELD_LABEL[f], old: o, new: nw }];
   });
@@ -381,16 +408,17 @@ export function wordDiff(a: string, b: string): DiffPart[] {
   return out;
 }
 
-export interface PatchBody { productType: string; patches: { op: "replace"; path: string; value: { value: string; language_tag?: string; marketplace_id: string }[] }[] }
+export interface PatchBody { productType: string; patches: { op: "replace" | "delete"; path: string; value?: { value: string; language_tag?: string; marketplace_id: string }[] }[] }
 
 /** patchListingsItem's body: one replace per changed field, with the language tag and marketplace Amazon stores it under. */
 export function buildPatch(x: { productType: string; marketplaceId: string; languageTag: string | null; changes: { field: EditField; values: string[] }[] }): PatchBody {
   return {
     productType: x.productType,
-    patches: x.changes.map((c) => ({
+    // A field emptied (e.g. Undo of Item Highlights that weren't there before) is deleted, not replaced with nothing.
+    patches: x.changes.map((c) => (c.values.length ? {
       op: "replace" as const, path: `/attributes/${c.field}`,
       value: c.values.map((v) => ({ value: v, ...(x.languageTag ? { language_tag: x.languageTag } : {}), marketplace_id: x.marketplaceId })),
-    })),
+    } : { op: "delete" as const, path: `/attributes/${c.field}` })),
   };
 }
 
@@ -400,7 +428,21 @@ export const applyOf = (changes: FieldChange[]) => changes.map((c) => ({ field: 
 
 /** A draft read as content, for re-running the checks on it. */
 export function withText<T extends AuditInput["content"]>(c: T, t: ListingText): T {
-  return { ...c, title: t.title, bullets: t.bullets.map(clean).filter(Boolean), backend: t.backend };
+  return { ...c, title: t.title, bullets: t.bullets.map(clean).filter(Boolean), backend: t.backend, highlights: t.highlights ?? null };
+}
+
+/**
+ * Why Send to Amazon refuses this text, whatever Amazon's validation preview says: a title over 75 characters,
+ * backend terms over 249 bytes, Item Highlights over 125 or on a product type without them. Empty: it may go.
+ */
+export function sendProblems(t: ListingText, L: PtdLimits | null): string[] {
+  const out: string[] = [];
+  const title = clean(t.title), backend = clean(t.backend), hl = clean(t.highlights ?? "");
+  if (title.length > titleLimit(L)) out.push(`The title is ${title.length} characters: Amazon allows ${titleLimit(L)} (it may rewrite or suppress a longer one). Redraft it first.`);
+  if (bytes(backend) > backendLimit(L)) out.push(`The backend search terms are ${bytes(backend)} bytes: Amazon's limit is ${backendLimit(L)}.`);
+  if (hl && !L?.highlightsAttr) out.push(`This product type has no Item Highlights attribute (${HIGHLIGHTS_ATTR}): put those details in the bullets.`);
+  else if (hl.length > highlightsLimit(L)) out.push(`Item Highlights are ${hl.length} characters: Amazon allows ${highlightsLimit(L)}.`);
+  return out;
 }
 
 /* ===================== who may edit ===================== */

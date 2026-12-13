@@ -136,11 +136,15 @@ describe("3. returned but not restocked correctly (review)", () => {
     expect(cust.evidence.summary).toMatch(/For review.*ineligible.*portal/);
     expect(cs.find((c) => c.evidence.facts.some((f) => f.value === "203-5"))!.review).toBeUndefined();
   });
-  it("nothing before 10 days after the return (Amazon reconciles most itself first)", () => {
-    expect(DEFAULT_REIMB_SETTINGS.returnWaitDays).toBe(10);
-    const at = (d: string) => of(base({ now: new Date(`${d}T12:00:00Z`), returns: [RET({ disposition: "CARRIER_DAMAGED", returnDate: "2025-02-20T10:00:00.000Z" })] }), "return_damage")[0];
-    expect(at("2025-02-27")).toMatchObject({ state: "waiting", claimFrom: "2025-03-02" });
-    expect(at("2025-03-02").state).toBe("claim");
+  it("UK customer-return window: 45 to 105 days after the refund (else the return date); lost/damaged 60 days (Step 7.6)", () => {
+    expect(DEFAULT_REIMB_SETTINGS).toMatchObject({ returnWaitDays: 45, returnWindowDays: 105, refundWaitDays: 45, refundWindowDays: 105, lostWindowDays: 60 });
+    const at = (d: string, refunds: CheckInputs["refunds"] = []) => of(base({ now: new Date(`${d}T12:00:00Z`), refunds, returns: [RET({ disposition: "CARRIER_DAMAGED", returnDate: "2025-02-20T10:00:00.000Z" })] }), "return_damage")[0];
+    expect(at("2025-04-05")).toMatchObject({ state: "waiting", claimFrom: "2025-04-06", deadline: "2025-06-05" });
+    expect(at("2025-04-06").state).toBe("claim");
+    expect(at("2025-06-06").state).toBe("expired");
+    // Counted from the refund when it's in the data.
+    const refund = [{ orderId: "203-1", sku: "SKU-A", quantity: 1, postedAt: "2025-02-15T09:00:00Z" }] as unknown as CheckInputs["refunds"];
+    expect(at("2025-04-05", refund)).toMatchObject({ eventDate: "2025-02-15", claimFrom: "2025-04-01", deadline: "2025-05-31" });
   });
   it("netting: a reimbursement for the order, or a reimbursed status, settles it", () => {
     expect(of(base({ returns: [RET({ disposition: "CARRIER_DAMAGED" })], reimbursements: [R({ orderId: "203-1", reason: "CustomerReturn" })] }), "return_damage")[0].state).toBe("settled");
@@ -234,7 +238,7 @@ describe("reconcile: statuses", () => {
     }
   });
   it("a For review candidate is written as review, an open one moves to review, yours stay; review counts as unsent", () => {
-    const rev = runChecks(base({ now: new Date("2025-02-10T12:00:00Z"), returns: [RET({ disposition: "CUSTOMER_DAMAGED", reason: "DAMAGED_BY_FC" })] })).find((c) => c.type === "return_damage")!;
+    const rev = runChecks(base({ now: new Date("2025-03-10T12:00:00Z"), returns: [RET({ disposition: "CUSTOMER_DAMAGED", reason: "DAMAGED_BY_FC" })] })).find((c) => c.type === "return_damage")!;
     expect(rev.state).toBe("claim");
     expect(reconcile([row(rev.key)], [rev], [], now).upserts[0]).toMatchObject({ status: "review" });
     expect(reconcile([row(rev.key, { status: "review" })], [rev], [], now).upserts[0].status).toBeUndefined();

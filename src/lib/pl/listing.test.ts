@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { BACKEND_BYTES, bytes, cleanBackend, clip, complianceFlags, copyAll, flatFileRow, keywordCoverage, leadTerm, normaliseDraft, ruleIssues, themeIn, type ListingDraft } from "./listing";
 
 const draft = (o: Partial<ListingDraft> = {}): ListingDraft => ({
-  title: "Lens Cleaning Wipes, 200 Individually Wrapped Pre-moistened Wipes for Glasses and Screens",
+  title: "Lens Cleaning Wipes, 200 Individually Wrapped Wipes for Glasses and Screens",
   bullets: [
     "Streak-free finish: dries fast and leaves no streaks on glasses or phone screens.",
     "Never dries out: each wipe is sealed in its own sachet, so the last is as wet as the first.",
@@ -24,7 +24,8 @@ describe("Listing Writer rules", () => {
   it("title: over the limit, not leading with the top term, ALL CAPS and promo words", () => {
     const issues = ruleIssues(draft({ title: "BEST Glasses Wipes FREE Gift — Lens Cleaning Wipes " + "x".repeat(200) }), { titleLimit: 200, leadTerm: "lens cleaning wipes" });
     const msgs = issues.filter((i) => i.field === "title").map((i) => i.message).join(" | ");
-    expect(msgs).toMatch(/over 200/);
+    // A candidate limit over Amazon's 75 characters is held to 75.
+    expect(msgs).toMatch(/over 75/);
     expect(msgs).toMatch(/Doesn't lead with "lens cleaning wipes"/);
     expect(msgs).toMatch(/ALL CAPS: BEST/);
     expect(msgs).toMatch(/Promotional words: best, free/);

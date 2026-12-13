@@ -1,7 +1,7 @@
 import type { NextRequest } from "next/server";
 import { handle } from "@/lib/server/http";
 import {
-  cancelPush, checkDraft, checkPushStatus, draftListing, listingOptimiser, previewPush, refreshListing, saveDraft, submitPush, undoPush,
+  cancelPush, checkDraft, checkPushStatus, draftListing, listingOptimiser, previewPush, refreshListing, resolveIssue, saveDraft, submitPush, undoPush, unresolveIssue,
 } from "@/lib/server/listingOptimiser";
 import type { ListingText } from "@/lib/listing/optimiser";
 
@@ -12,8 +12,8 @@ const asinOf = async (ctx: Ctx) => {
   return a;
 };
 const textOf = (v: unknown): ListingText => {
-  const d = (v ?? {}) as { title?: unknown; bullets?: unknown; backend?: unknown };
-  return { title: String(d.title ?? ""), bullets: Array.isArray(d.bullets) ? d.bullets.map(String) : [], backend: String(d.backend ?? "") };
+  const d = (v ?? {}) as { title?: unknown; bullets?: unknown; backend?: unknown; highlights?: unknown };
+  return { title: String(d.title ?? ""), highlights: String(d.highlights ?? ""), bullets: Array.isArray(d.bullets) ? d.bullets.map(String) : [], backend: String(d.backend ?? "") };
 };
 
 /** The listing optimiser for one product: content, Amazon's limits, the audit, the draft, the changes sent. */
@@ -32,7 +32,8 @@ export const GET = handle(async (_req: NextRequest, ctx: Ctx) => {
 export const POST = handle(async (req: NextRequest, ctx: Ctx) => {
   try {
     const asin = await asinOf(ctx);
-    const b = (await req.json().catch(() => ({}))) as { action?: string; draft?: unknown; changeId?: unknown; force?: unknown };
+    const b = (await req.json().catch(() => ({}))) as { action?: string; draft?: unknown; changeId?: unknown; force?: unknown; code?: unknown; note?: unknown };
+    const code = typeof b.code === "string" ? b.code.slice(0, 20) : "";
     const id = typeof b.changeId === "string" ? b.changeId : "";
     switch (b.action) {
       case "refresh": return Response.json(await refreshListing(asin));
@@ -44,6 +45,9 @@ export const POST = handle(async (req: NextRequest, ctx: Ctx) => {
       case "undo": return Response.json(await undoPush(id));
       case "cancel": return Response.json(await cancelPush(id));
       case "status": return Response.json(await checkPushStatus(id));
+      // WS only (nothing goes to Amazon): an issue from an old rejected submission stops counting until Amazon reports it again.
+      case "resolve_issue": return Response.json(await resolveIssue(asin, code, typeof b.note === "string" ? b.note : null));
+      case "unresolve_issue": return Response.json(await unresolveIssue(asin, code));
       default: throw new Error("Unknown action");
     }
   } catch (e) {

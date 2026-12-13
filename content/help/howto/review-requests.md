@@ -17,7 +17,7 @@ From 10:00 UK time (summer time included), the app:
 
 1. Asks Amazon for your shipped orders from the last 35 days.
 2. For each order not already sent or expired, asks Amazon whether Request a Review is available for it.
-3. Sends it if Amazon offers it. Amazon offers it from 5 to 30 days after delivery.
+3. Sends it if Amazon offers it. The window runs from 5 days after the order's earliest delivery date to 30 days after its latest delivery date. Before the window opens WS doesn't ask Amazon at all (the order stays **Waiting for their window**); inside it, WS asks Amazon's getSolicitationActionsForOrder first, every time, and sends only when Amazon lists Request a Review.
 
 Every order Amazon offers it for gets it. Nothing is filtered: the product, a rating, a return, a refund or a message makes no difference. Only orders Amazon itself says aren't eligible are skipped. An order is never sent twice.
 
@@ -55,3 +55,7 @@ If Amazon rejects the app's SP-API token, the job stops and the tab shows **Need
 3. Press **Run now**.
 
 No buyer names, emails or addresses are read or kept. The app stores only the order ID, its ASIN and dates.
+
+## Orders API (Settings → Amazon → Review requests)
+
+Amazon removes the Orders API version WS used to find shipped orders (v0) on 27 Mar 2027. **Orders API** chooses where the orders come from: **v0**, **Side by side** (the default: v0 decides, the new v2026-01-01 is asked too and the two lists compared), or **v2026-01-01**. Under it, the last runs' comparisons: orders only one version found, and any purchase or delivery date that differs. When a week of runs shows no differences, switch to v2026-01-01.

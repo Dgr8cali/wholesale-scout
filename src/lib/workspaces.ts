@@ -84,7 +84,7 @@ export const SETTINGS_GROUPS: { id: "general" | "sourcing" | "amazon" | "stock";
       { id: "waived", label: "Waived" }, { id: "ip", label: "IP risk" }, { id: "filters", label: "Filter sets" }, { id: "pl", label: "Private label" },
     ],
   },
-  { id: "amazon", label: "Amazon", sections: [{ id: "amazon-ads", label: "Connections" }, { id: "reviews", label: "Review requests" }, { id: "reimbursements", label: "Reimbursements" }] },
+  { id: "amazon", label: "Amazon", sections: [{ id: "amazon-ads", label: "Connections" }, { id: "reviews", label: "Review requests" }, { id: "reimbursements", label: "Reimbursements" }, { id: "amazon-rules", label: "Rules we depend on" }] },
   { id: "stock", label: "Stock", sections: [{ id: "stock", label: "Stock" }] },
 ];
 

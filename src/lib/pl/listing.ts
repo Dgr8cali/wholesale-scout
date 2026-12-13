@@ -5,12 +5,20 @@
  * checks it, the same way on the server and in the editor. Pure.
  */
 
+import { BACKEND_MAX_BYTES, TITLE_MAX_CHARS } from "../amazonLimits";
+
 export interface ListingDraft { title: string; bullets: string[]; description: string; backend: string; differentiation: string }
 export const LISTING_FIELDS = ["title", "bullets", "description", "backend", "differentiation"] as const;
 export type ListingField = (typeof LISTING_FIELDS)[number];
 
-export const DEFAULT_TITLE_LIMIT = 200;
-export const BACKEND_BYTES = 249;
+/**
+ * The title limit: Amazon's 75 characters (all categories except Media, from 27 Jul 2026). A candidate's own
+ * limit can be lower, never higher (titleLimitOf). @amazon-rule listing.title.max
+ */
+export const DEFAULT_TITLE_LIMIT = TITLE_MAX_CHARS;
+export const titleLimitOf = (n: number | null | undefined) => Math.min(n && n > 0 ? n : DEFAULT_TITLE_LIMIT, TITLE_MAX_CHARS);
+/** Backend search terms: a hard limit; over it Amazon can ignore the whole field. @amazon-rule listing.backend.max-bytes */
+export const BACKEND_BYTES = BACKEND_MAX_BYTES;
 /** The caps on what the model writes (the answer format says so; normaliseDraft enforces them). */
 export const BULLET_LIMIT = 250;
 export const DESCRIPTION_LIMIT = 1000;
@@ -47,7 +55,8 @@ export interface Issue { field: ListingField | "bullet"; index?: number; level: 
 export function ruleIssues(d: ListingDraft, o: { titleLimit: number; leadTerm?: string | null; themes?: string[] }): Issue[] {
   const out: Issue[] = [];
   if (!d.title.trim()) out.push({ field: "title", level: "error", message: "No title" });
-  if (d.title.length > o.titleLimit) out.push({ field: "title", level: "error", message: `${d.title.length} characters: over ${o.titleLimit}` });
+  const limit = titleLimitOf(o.titleLimit);
+  if (d.title.length > limit) out.push({ field: "title", level: "error", message: `${d.title.length} characters: over ${limit}` });
   if (o.leadTerm && !words(d.title).slice(0, Math.max(6, words(o.leadTerm).length + 3)).join(" ").includes(words(o.leadTerm).join(" ").replace(/s$/, ""))) {
     out.push({ field: "title", level: "warn", message: `Doesn't lead with "${o.leadTerm}", the highest-volume relevant term` });
   }
@@ -225,7 +234,7 @@ export function normaliseDraft(x: Partial<Omit<ListingDraft, "backend">> & { bac
   const s = (v: unknown) => (typeof v === "string" ? v.trim() : "");
   const bullets = Array.isArray(x?.bullets) ? x!.bullets.map((b) => clip(s(b), BULLET_LIMIT)) : [];
   while (bullets.length < 5) bullets.push("");
-  const title = clip(s(x?.title), titleLimit);
+  const title = clip(s(x?.title), titleLimitOf(titleLimit));
   return {
     title, bullets: bullets.slice(0, 5), description: clip(s(x?.description), DESCRIPTION_LIMIT),
     backend: cleanBackend(backendWords(x?.backend), title, brands).text, differentiation: clip(s(x?.differentiation), DIFFERENTIATION_LIMIT),

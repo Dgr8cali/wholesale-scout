@@ -20,6 +20,7 @@ import { appUrl, escapeHtml } from "./email";
 import { notify } from "./notify";
 
 const DAY = 86_400_000;
+/** @amazon-rule reports.retention */
 export const BACKFILL_DAYS = 548; // 18 months
 /** The daily pass starts from 05:45 UK. */
 export const DAILY_AT = 5 * 60 + 45;

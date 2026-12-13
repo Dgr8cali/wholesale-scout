@@ -104,6 +104,8 @@ export async function storeApiReport(kind: ReportKind, json: unknown, win: { fro
 
   if (kind === "sb_purchased_products") {
     // Summed per campaign and ASIN (the report has a row per attribution type).
+    // SB campaign ids: from 6 Dec 2026 reports give the 18-digit campaign-management id (no SB history was stored
+    // before then, checked 13 Dec 2026, so nothing splits across two ids). @amazon-rule ads.sb-campaign-id
     const rows = parseSbPurchased(json);
     const importId = await startImport(rows.length);
     const uuid = await campaignIds(rows);

@@ -4,7 +4,7 @@
  * Title Case title, capitalised bullet headers, backend terms cleaned and filled to the byte
  * budget), the Checks list each draft is held to, and the "needs proof" sentences. Pure.
  */
-import { BACKEND_BYTES, bytes, cleanBackend, promoIn, type ListingDraft } from "./listing";
+import { BACKEND_BYTES, bytes, cleanBackend, promoIn, titleLimitOf, type ListingDraft } from "./listing";
 import { singular } from "./reviews";
 
 /** What the seller says about the product, per candidate (the Listing section's inputs). */
@@ -43,7 +43,8 @@ export function ruleContext(i: ListingFacts & Omit<RuleContext, keyof ListingFac
   };
 }
 
-export const TITLE_TARGET = { min: 120, max: 180 } as const;
+/** Aim for most of Amazon's 75 characters (DEFAULT_TITLE_LIMIT); never over the candidate's limit. */
+export const TITLE_TARGET = { min: 55, max: 75 } as const;
 export const BULLET_TARGET = { min: 150, max: 250 } as const;
 export const BACKEND_TARGET = 200;
 /** A theme with at least this share of negative reviews must be answered (when it's a real complaint). */
@@ -431,8 +432,8 @@ export function enforceRules(d: ListingDraft, c: RuleContext): { draft: ListingD
   if (c.brand.trim() && !title.startsWith(`${c.brand.trim()} `)) { title = brandFirst(title, c.brand); fixes.push(`Title starts with ${c.brand.trim()}`); }
   const swap = swapRepeatedUses(title, c);
   if (swap.swapped.length) { title = swap.title; fixes.push(`Title: ${swap.swapped.join(", ")} (a search-term synonym for a repeated word)`); }
-  const fitted = fitTitle(title, c.titleLimit);
-  if (fitted !== title) fixes.push(`Title cut to ${c.titleLimit} characters`);
+  const fitted = fitTitle(title, titleLimitOf(c.titleLimit));
+  if (fitted !== title) fixes.push(`Title cut to ${titleLimitOf(c.titleLimit)} characters`);
   title = fitted;
   const bullets = d.bullets.map((b) => bulletHeader(b));
   if (bullets.some((b, i) => b !== d.bullets[i].trim())) fixes.push("Bullet headers in capitals");
@@ -515,7 +516,7 @@ export function unsupportedNumbers(d: ListingDraft, c: Pick<RuleContext, "specs"
 export interface ListingCheck { id: string; label: string; pass: boolean; soft?: boolean; detail?: string }
 
 /** Below this many characters the title gets a soft warning (no hard minimum). */
-export const TITLE_SHORT = 100;
+export const TITLE_SHORT = 45;
 
 /** Every first-draft rule, passed or failed, in the order the Listing section shows them. */
 export function listingChecks(d: ListingDraft, c: RuleContext, complianceTerms: string[] = []): ListingCheck[] {
@@ -534,15 +535,13 @@ export function listingChecks(d: ListingDraft, c: RuleContext, complianceTerms: 
   const uses = c.suitableFor.slice(0, 3);
   if (uses.length) {
     const missing = uses.filter((u) => !hasPhrase(t, u));
-    add("uses", `Title names the top uses (${uses.join(", ")})`, !missing.length, `Missing: ${missing.join(", ")}`);
+    // A soft check since the 75-character title (listing.title.max): uses that don't fit go in the bullets.
+    add("uses", `Title names the top uses (${uses.join(", ")}) if they fit`, !missing.length, `Missing: ${missing.join(", ")}: fine when the bullets name them`, true);
   }
-  const first80 = t.slice(0, 80);
-  const key = [brand, c.leadTerm, packNum].filter(Boolean) as string[];
-  const late = key.filter((k) => !(k === packNum ? (first80.match(/\d+/g) ?? ([] as string[])).includes(k) : hasPhrase(first80, k) || first80.includes(k)));
-  add("first_80", "Brand, top term and pack size in the first 80 characters", !late.length, `After character 80: ${late.join(", ")}`);
-  add("title_limit", `Title within ${c.titleLimit} characters`, t.length <= c.titleLimit, `${t.length} characters`);
+  const limit = titleLimitOf(c.titleLimit);
+  add("title_limit", `Title within ${limit} characters (Amazon may rewrite or suppress a longer one)`, t.length <= limit, `${t.length} characters`);
   // Length below the target is only a warning: shorter titles are fine, and it never goes to the repair call.
-  add("title_length", `Title ${TITLE_SHORT} characters or more (aim for ${TITLE_TARGET.min}–${Math.min(TITLE_TARGET.max, c.titleLimit)})`, t.length >= Math.min(TITLE_SHORT, c.titleLimit), `${t.length} characters: a little short, longer is optional`, true);
+  add("title_length", `Title ${TITLE_SHORT} characters or more (aim for ${TITLE_TARGET.min}–${Math.min(TITLE_TARGET.max, limit)})`, t.length >= Math.min(TITLE_SHORT, limit), `${t.length} characters: a little short, longer is optional`, true);
   const caps = (t.match(/\b[A-Z]{4,}\b/g) ?? []), promo = promoIn(t);
   const lowerWords = t.split(/\s+/).filter((w, i) => i > 0 && /^\p{Ll}/u.test(w) && !SMALL.has(w.replace(/[^\p{L}×]/gu, "")) && !UNITS.test(w.replace(/[,.;:)]+$/, "")));
   const reps = titleRepeats(t, c);
@@ -632,7 +631,7 @@ export function rulesPrompt(c: RuleContext): string {
   const need = requiredThemes(c);
   const wrapped = individuallyWrapped(c);
   return [
-    `Title: start with the brand "${c.brand}", then "${c.leadTerm ?? c.product}"; include the pack size${c.packSize ? ` (${c.packSize})` : ""}${wrapped ? " and \"Individually Wrapped\"" : ""}; name the top uses (${c.suitableFor.slice(0, 3).join(", ") || "from Suitable for"}); the brand, the top term and the pack size within the first 80 characters; aim for ${TITLE_TARGET.min}–${Math.min(TITLE_TARGET.max, c.titleLimit)} characters (never over ${c.titleLimit}); no word twice except "${productNoun(c)}" (words inside the pack size or an exact top search phrase don't count), or a word inside one of the top search phrases (${topTerms(c).map((t) => `"${t}"`).join(", ")}), which may sit alongside its other mention; include one of those phrases besides the lead term when it fits; when a use repeats a title word otherwise, use a synonym from the search terms (e.g. "Spectacles" for a second "Glasses"); Title Case; no ALL CAPS words; no promo words (best, #1, free, sale, guaranteed).`,
+    `Title: start with the brand "${c.brand}", then "${c.leadTerm ?? c.product}"; include the pack size${c.packSize ? ` (${c.packSize})` : ""}${wrapped ? " and \"Individually Wrapped\"" : ""}; then the top uses (${c.suitableFor.slice(0, 3).join(", ") || "from Suitable for"}) only as far as they fit (the bullets carry the rest); aim for ${TITLE_TARGET.min}–${Math.min(TITLE_TARGET.max, titleLimitOf(c.titleLimit))} characters (never over ${titleLimitOf(c.titleLimit)}); no word twice except "${productNoun(c)}" (words inside the pack size or an exact top search phrase don't count), or a word inside one of the top search phrases (${topTerms(c).map((t) => `"${t}"`).join(", ")}), which may sit alongside its other mention; include one of those phrases besides the lead term when it fits; when a use repeats a title word otherwise, use a synonym from the search terms (e.g. "Spectacles" for a second "Glasses"); Title Case; no ALL CAPS words; no promo words (best, #1, free, sale, guaranteed).`,
     `Bullets: exactly five, each ${BULLET_TARGET.min}–${BULLET_TARGET.max} characters, each starting with a 2–4 word CAPITALISED header and a colon ("STAYS MOIST: …"). Each has its own job: 1 answers ${c.chosenTheme ? `"${c.chosenTheme}"` : "the top complaint"}; 2 the cleaning result; 3 size and feel; 4 the key specs no other bullet has stated; 5 what it's suitable for and not for.${need.length ? ` Between them the bullets must answer every one of these review complaints, using the key specs as the evidence: ${need.map((t) => `"${t}"`).join(", ")}.` : ""} Every key spec appears in some bullet, but each in at most two bullets. Never repeat a phrase of three or more words from one bullet in another.`,
     `Claims at spec strength: no number, timing or duration unless it's in the key specs or pack size (if the spec says "quick-drying", write "quick-drying", not "dries in seconds"). Soften every performance claim the key specs don't state: "helps", "designed to", "sealed to help keep" ("helps reduce streaks", never "streak-free" or "without leaving streaks"). No absolute words (streak-free, never, always, guaranteed, 100%, every time) unless the key specs use them, and no claims about how it performs over time ("as moist next year as today", "however long it sits in your bag").`,
     `Description: three short paragraphs separated by a blank line, mentioning every key spec once.`,

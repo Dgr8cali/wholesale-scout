@@ -7,3 +7,9 @@ This version has breaking changes — APIs, conventions, and file structure may 
 This block is written and re-added by `next dev` — verify at `node_modules/next/dist/server/lib/generate-agent-files.js`. Removing it from a diff only re-creates the uncommitted change; committing it with your work keeps the tree clean.
 
 <!-- END:nextjs-agent-rules -->
+
+# Amazon rules
+
+Never use an Amazon limit, rule or API version from memory. Check Amazon's current docs, cite the URL and date, and add or update the row in docs/AMAZON_RULES.md.
+
+The same row goes in `src/lib/amazonRules.ts`, and the code that uses it carries an `@amazon-rule <id>` tag (`src/lib/amazonRules.test.ts` checks both).

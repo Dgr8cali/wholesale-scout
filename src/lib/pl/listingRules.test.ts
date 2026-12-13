@@ -26,7 +26,7 @@ const ctx: RuleContext = {
 };
 
 const good: ListingDraft = {
-  title: "Dewlens Glasses Cleaning Wipes, 200 Individually Wrapped Pre-Moistened Wipes for Spectacles, Sunglasses and Camera Lenses, Quick-Drying",
+  title: "Dewlens Glasses Cleaning Wipes, 200 Individually Wrapped, Sunglasses, Cameras",
   bullets: [
     "STAYS MOIST UNTIL OPENED: every wipe is sealed in its own sachet, so none dry out in the box. Pre-moistened with 70% isopropyl alcohol, the first wipe from a new pack works as well as the last.",
     "CLEAR, NOT WET: fingerprints and smudges lift away and the quick-drying formula leaves coated glass clear rather than smeared, with no streaks or residue left behind on the surface.",
@@ -65,9 +65,9 @@ describe("Listing rules: post-processing", () => {
     const r = buildBackend("the Wipes for EYES and skin pack of zeiss B0ABCDEFGH spectacle eyeglass medical optician anti fog tissue with a to in", d, ctx);
     const w = r.text.split(" ");
     for (const banned of ["the", "for", "and", "pack", "of", "with", "a", "to", "in", "eyes", "skin", "medical", "zeiss", "b0abcdefgh", "wipes", "glasses", "anti", "fog", "contact", "dewlens"]) expect(w).not.toContain(banned);
-    // "spectacle" is in the title ("Spectacles"), so it's out too.
-    expect(w).not.toContain("spectacle");
-    expect(w.slice(0, 3)).toEqual(["eyeglass", "optician", "tissue"]);
+    // A title word is out too ("cameras" is in this title).
+    expect(w).not.toContain("cameras");
+    expect(w.slice(0, 3)).toEqual(["spectacle", "eyeglass", "optician"]);
     expect(r.text).toBe(r.text.toLowerCase());
     expect(bytes(r.text)).toBeLessThanOrEqual(249);
     expect(r.added.length).toBeGreaterThan(0);
@@ -123,7 +123,8 @@ describe("Listing rules: checks, claims and proof", () => {
   it("a draft that follows every rule passes every check", () => {
     const d = enforceRules(good, ctx).draft;
     const failed = listingChecks(d, ctx, complianceFlags(d, { brands: ctx.brands, avoid: ctx.avoid }).map((f) => f.term)).filter((c) => !c.pass);
-    expect(failed).toEqual([]);
+    // The 75-character title can't hold all three top uses; the bullets name them (a soft check).
+    expect(failed.map((c) => [c.id, !!c.soft])).toEqual([["uses", true]]);
   });
   it("key specs found by their numbers, or most of their words", () => {
     expect(specIn("wipes measure 12 × 15 cm", "wipe size 12 × 15 cm")).toBe(true);
@@ -246,8 +247,8 @@ describe("Listing rules: v5 follow-ups", () => {
     expect(bytes(r.text)).toBeGreaterThanOrEqual(200);
     expect(bytes(r.text)).toBeLessThanOrEqual(249);
     const w = r.text.split(" ");
-    // Search and bank words first (enough here to reach 200): "cleaner" from "eyeglass cleaner".
-    expect(w.slice(0, 2)).toEqual(["eyeglass", "cleaner"]);
+    // Search and bank words first (enough here to reach 200): "spectacle" from "spectacle wipes", not in this title.
+    expect(w.slice(0, 2)).toEqual(["eyeglass", "spectacle"]);
     expect(r.added).not.toContain("eyeglass");
     // Run out of those (no keyword bank): then the variants of what's there, then the other names for wipes.
     const thin = buildBackend("eyeglass", { title: good.title, bullets: good.bullets }, { ...ctx, bankTerms: [] }).text.split(" ");
@@ -258,9 +259,10 @@ describe("Listing rules: v5 follow-ups", () => {
     const full = Array.from({ length: 25 }, (_, i) => `screen${i}`).join(" ");
     expect(buildBackend(full, { title: good.title, bullets: [] }, c).added).toEqual([]);
     // Not enough related words to reach 200 (no keyword bank): it stops short, and the check sends it to the repair call.
-    const short = enforceRules({ ...good, backend: "eyeglass" }, { ...ctx, bankTerms: [] }).draft;
+    const thinCtx = { ...ctx, bankTerms: [], searchTerms: ctx.searchTerms.slice(0, 2) };
+    const short = enforceRules({ ...good, backend: "eyeglass" }, thinCtx).draft;
     expect(bytes(short.backend)).toBeLessThan(200);
-    expect(listingChecks(short, { ...ctx, bankTerms: [] }).find((x) => x.id === "backend_bytes")!.pass).toBe(false);
+    expect(listingChecks(short, thinCtx).find((x) => x.id === "backend_bytes")!.pass).toBe(false);
     // The fix list says when the top-up was used.
     expect(enforceRules({ ...good, backend: "eyeglass" }, c).fixes.some((f) => /^Backend topped up in code: \d+ words added to reach \d+ bytes$/.test(f))).toBe(true);
   });
@@ -291,18 +293,19 @@ describe("Listing rules: v6's title", () => {
     expect(swapRepeatedUses(v6Title, v6).swapped).toEqual([]);
   });
 
-  it("a title under 100 characters is a soft warning, never a failure sent to repair", () => {
-    expect(v6Title.length).toBeLessThan(120);
-    const len = check(v6Title, "title_length");
-    expect(len).toMatchObject({ pass: v6Title.length >= 100, soft: true });
-    const short = check("Dewlens Glasses Wipes, 200 Wipes Individually Wrapped", "title_length");
+  it("a title under 45 characters is a soft warning, never a failure sent to repair; over 75 is a hard failure (Step 7.6)", () => {
+    const fits = "Dewlens Glasses Wipes, 200 Wipes Individually Wrapped";
+    expect(check(fits, "title_length")).toMatchObject({ pass: true, soft: true });
+    const short = check("Dewlens Glasses Wipes, 200 Wipes", "title_length");
     expect(short).toMatchObject({ pass: false, soft: true });
-    expect(short.detail).toMatch(/^53 characters/);
-    // Over the limit is still a hard failure.
-    expect(check(v6Title, "title_limit", { ...v6, titleLimit: 80 })).toMatchObject({ pass: false });
-    expect(check(v6Title, "title_limit", { ...v6, titleLimit: 80 }).soft).toBeUndefined();
-    // v6's title leaves no hard title failures.
-    const hard = listingChecks({ ...good, title: v6Title }, v6).filter((x) => x.id.startsWith("title") && !x.pass && !x.soft);
+    expect(short.detail).toMatch(/^32 characters/);
+    // v6's 117-character title is over Amazon's 75, even when the candidate's own limit says 200.
+    expect(check(v6Title, "title_limit", { ...v6, titleLimit: 200 })).toMatchObject({ pass: false, detail: "116 characters" });
+    expect(check(v6Title, "title_limit").soft).toBeUndefined();
+    // A lower limit of the candidate's own still applies.
+    expect(check(fits, "title_limit", { ...v6, titleLimit: 50 })).toMatchObject({ pass: false });
+    // A title that fits leaves no hard title failures.
+    const hard = listingChecks({ ...good, title: fits }, v6).filter((x) => x.id.startsWith("title") && !x.pass && !x.soft);
     expect(hard).toEqual([]);
   });
 });

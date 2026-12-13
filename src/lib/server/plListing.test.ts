@@ -51,12 +51,14 @@ describe("Listing writer (FakeDb, API mocked)", () => {
     expect(i.brandVoice).toBe("premium, clean, simple, no hype");
     expect(i).toMatchObject({ brand: "Dewlens", specs: ["70% isopropyl alcohol", "200 individually wrapped sachets"], suitableFor: ["glasses", "sunglasses", "camera lenses"], notFor: ["contact lenses", "eyes"], avoid: ["anti-fog"] });
     expect(i.sellPrice).toBe(12.99);
-    await saveListingSettings(CAND, { brandVoice: "warm", titleLimit: 150, packSize: "200 wipes" });
-    expect(await listingInputs(CAND)).toMatchObject({ brandVoice: "warm", titleLimit: 150, packSize: "200 wipes" });
+    await saveListingSettings(CAND, { brandVoice: "warm", titleLimit: 70, packSize: "200 wipes" });
+    expect(await listingInputs(CAND)).toMatchObject({ brandVoice: "warm", titleLimit: 70, packSize: "200 wipes" });
+    // Amazon's 75-character title limit is the most a candidate can set (Step 7.6).
+    await expect(saveListingSettings(CAND, { titleLimit: 150 })).rejects.toThrow(/40 to 75/);
   });
 
   it("generate: fixed in code, one repair call for what still fails, both logged, cached by inputs; edits, field rewrites and restores are versions", async () => {
-    const repaired = { ...answer, title: "Dewlens Glasses Cleaning Wipes, 200 Individually Wrapped Wipes for Glasses, Sunglasses and Camera Lenses", description: "One.\n\nTwo.\n\nThree." };
+    const repaired = { ...answer, title: "Dewlens Glasses Cleaning Wipes, 200 Individually Wrapped, Sunglasses, Cameras", description: "One.\n\nTwo.\n\nThree." };
     const create = vi.fn(async (...args: unknown[]) => (void args, reply(create.mock.calls.length === 1 ? answer : repaired, create.mock.calls.length === 1 ? { input_tokens: 4000, output_tokens: 800 } : { input_tokens: 2000, output_tokens: 700 })));
     __setAnthropicForTests({ messages: { create } } as never);
     const g = await generateListing(CAND);
@@ -76,9 +78,9 @@ describe("Listing writer (FakeDb, API mocked)", () => {
     expect(props.backend).toMatchObject({ type: "array" });
     expect(props.backend.description).toMatch(/never repeat, pad or explain.*\(at most 40 items\)/);
     expect(g.call.costGbp).toBeGreaterThan(0);
-    // The first draft broke rules: brand first (fixed in code), the uses in the title, three paragraphs (sent to repair).
+    // The first draft broke rules: brand first (fixed in code), three paragraphs (sent to repair). Uses missing from the 75-character title are a soft check, not repaired.
     expect(g.fixes).toContain("Title starts with Dewlens");
-    expect(g.failedBeforeRepair.map((f) => f.rule)).toEqual(expect.arrayContaining([expect.stringMatching(/top uses/), "Description in 3 short paragraphs"]));
+    expect(g.failedBeforeRepair.map((f) => f.rule)).toEqual(expect.arrayContaining(["Description in 3 short paragraphs"]));
     const repairSent = (create.mock.calls[1][0] as { messages: { content: string }[] }).messages[0].content;
     expect(repairSent).toContain("failedRules");
     expect(repairSent).not.toContain("reviewSummary");
@@ -90,7 +92,7 @@ describe("Listing writer (FakeDb, API mocked)", () => {
     expect(Array.isArray(g.run.topUp)).toBe(true);
     expect((await listingView(CAND)).lastRun).toMatchObject({ version: 1, repaired: true, calls: [{ kind: "draft" }, { kind: "repair" }] });
     expect(g.draft.outputs.title.startsWith("Dewlens Glasses Cleaning Wipes")).toBe(true);
-    expect(g.checks.list.find((c) => c.id === "uses")).toMatchObject({ pass: true });
+    expect(g.draft.outputs.title.length).toBeLessThanOrEqual(75);
     // Backend: lowercase, no ASIN, no competitor brand, no title words, nothing these inputs don't mention
     // ("spectacle": this candidate's search terms and uses never say it), filled from the search terms.
     expect(g.draft.outputs.backend).toMatch(/^cleaner eyeglass tissue/);

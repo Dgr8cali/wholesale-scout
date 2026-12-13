@@ -231,7 +231,7 @@ describe("inbound v0 (the shipments v2024-03-20 doesn't return)", () => {
 
 describe("Amazon's verdict: For review and the TRID", () => {
   it("a customer-damaged return is For review (not in the £ open); Reopen puts it back to review", async () => {
-    reportText.GET_FBA_FULFILLMENT_CUSTOMER_RETURNS_DATA = `${RETURNS}\n${tsv([["2026-11-27T23:24:30+00:00", "203-1111111-2222222", "SKU-A", "B0A", "X001", "1", "LBA4", "CUSTOMER_DAMAGED", "DAMAGED_BY_FC", "IMMEDIATE_DONATION", "LPNWE476713372"]])}`;
+    reportText.GET_FBA_FULFILLMENT_CUSTOMER_RETURNS_DATA = `${RETURNS}\n${tsv([["2026-10-28T23:24:30+00:00", "203-1111111-2222222", "SKU-A", "B0A", "X001", "1", "LBA4", "CUSTOMER_DAMAGED", "DAMAGED_BY_FC", "IMMEDIATE_DONATION", "LPNWE476713372"]])}`;
     await runPass(fakeSp());
     const o = await reimbOverview(NOW);
     const rev = o.claims.find((c) => c.type === "return_damage")!;

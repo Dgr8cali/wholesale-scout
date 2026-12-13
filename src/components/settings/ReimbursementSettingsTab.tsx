@@ -55,7 +55,7 @@ export function ReimbursementSettingsTab() {
       <p className="rounded-md border border-warn/40 bg-warn-soft p-3 text-sm">
         Amazon changes these. Check them against its current FBA inventory reimbursement policy before you rely on a deadline:{" "}
         <a className="link inline-flex items-center gap-0.5" href={r.policyUrl} target="_blank" rel="noreferrer">Amazon&apos;s reimbursement policy <ArrowUpRightIcon className="size-3.5" aria-hidden /></a>.
-        The starting values follow Amazon UK&apos;s 2025 policy (most claims 60 days after the event).
+        The starting values follow Amazon UK&apos;s policy as checked on 13 Dec 2026: customer returns 45 to 105 days after the refund or replacement, lost or damaged within 60 days of the reported loss (Settings → Amazon → Rules we depend on).
       </p>
       <div className="grid gap-4 md:grid-cols-2">
         {GROUPS.map((g) => (

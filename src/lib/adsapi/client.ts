@@ -129,6 +129,7 @@ export interface ReportRequest {
 
 /** Ask for a report. If Amazon says an identical one exists (425, the id is in the message) that id is used. */
 export async function requestReport(e: AdsEnv, token: string, profileId: string, body: ReportRequest, f: Fetch = fetch): Promise<string> {
+  // Ads reporting v3: stops 30 Jun 2027 (move to Ads API v1 reporting, docs/AMAZON_MIGRATIONS.md). @amazon-rule api.ads-reporting-v3
   const res = await adsFetch(e, token, "/reporting/reports", { method: "POST", profileId, contentType: "application/vnd.createasyncreportrequest.v3+json", body }, f);
   if (res.status === 425) {
     const j = (await res.json().catch(() => ({}))) as { detail?: string; message?: string };

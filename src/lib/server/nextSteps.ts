@@ -20,6 +20,7 @@ import { stockLevels } from "./stock";
 import { restockNow } from "./restock";
 import { duplicateReceipts } from "./stockDuplicates";
 import { listingScores } from "./listingOptimiser";
+import { amazonWatchFacts } from "./amazonWatch";
 import { watchSettings } from "./listingWatch";
 import { businessSettings } from "./business";
 import { listingScope, topFixes } from "../listing/optimiser";
@@ -89,6 +90,8 @@ export interface TodayFacts {
   };
   /** Own-brand listings with an Amazon listing issue or an optimiser score under 60 (absent before the migration). */
   listings?: { asin: string; title: string | null; score: number | null; errors: number; warnings: number; fix: string | null }[];
+  /** Amazon changes not yet read, and rules due a re-check (Settings → Amazon → Rules we depend on). */
+  amazon?: { changes: { id: string; source: string; label: string; detectedAt: string; added: number; removed: number }[]; recheck: { id: string; rule: string }[] };
   /** Money → Profit → Reimbursements: open possible claims (absent before the migration). */
   money?: { reimb: { open: number; value: number; dueIn7: number; nearest: string | null } | null };
   pl: {
@@ -373,6 +376,28 @@ export function buildSteps(f: TodayFacts, now: Date): NextStep[] {
       why: `${r.why}${r.atRisk > 0 ? ` About ${gbp(r.atRisk)} of profit at risk.` : ""} WS never creates the shipment or the order.`,
       cta: { label: "Open the plan", href: "/stock/plan" }, help: { label: "Show me how", href: "/help/howto/stock-restock-plan" },
       fingerprint: `${r.status}:${r.send?.qty ?? ""}:${r.reorder?.qty ?? ""}`,
+    });
+  }
+
+  /* ---------- Amazon rules ---------- */
+  const am = f.amazon;
+  if (am?.changes.length) {
+    const labels = [...new Set(am.changes.map((c) => c.label))];
+    out.push({
+      id: "system:amazon-changes", workspace: "System", minutes: 10, priority: 1, since: am.changes.map((c) => c.detectedAt).sort()[0],
+      title: `Amazon changed ${labels.length === 1 ? labels[0] : `${labels.length} pages WS watches`}`,
+      why: `${labels.join(", ")}: ${am.changes.reduce((a, c) => a + c.added, 0)} lines added, ${am.changes.reduce((a, c) => a + c.removed, 0)} removed. Check whether a limit, window or API date WS depends on moved.`,
+      cta: { label: "See the changes", href: "/settings?tab=amazon-rules" },
+      fingerprint: am.changes.map((c) => c.id).sort().join(","),
+    });
+  }
+  if (am?.recheck.length) {
+    out.push({
+      id: "system:amazon-rules-recheck", workspace: "System", minutes: 5 * am.recheck.length, priority: 3, since: nowIso,
+      title: `Re-check ${plural(am.recheck.length, "Amazon rule")} WS depends on`,
+      why: `Not checked against Amazon's docs for 90 days, or never: ${am.recheck.map((r) => r.rule).slice(0, 3).join("; ")}${am.recheck.length > 3 ? "…" : ""}.`,
+      cta: { label: "Open Rules we depend on", href: "/settings?tab=amazon-rules" },
+      fingerprint: am.recheck.map((r) => r.id).sort().join(","),
     });
   }
 
@@ -676,7 +701,8 @@ export async function gatherFacts(now = new Date()): Promise<{ facts: TodayFacts
     safe(systemFacts(), EMPTY.system), safe(adsFacts(), EMPTY.ads), safe(stockFacts(now), EMPTY.stock), safe(plFacts(), EMPTY.pl),
     safe(wholesaleFacts(), { facts: EMPTY.wholesale, awaiting: 0 }), safe(adSpendWeek(now), null), safe(reimbFacts(now), null), safe(listingFacts(), []),
   ]);
-  const facts: TodayFacts = { system, ads, stock, money: { reimb }, pl, wholesale: w.facts, listings };
+  const amazon = await safe(amazonWatchFacts(now), { changes: [], recheck: [] });
+  const facts: TodayFacts = { system, ads, stock, money: { reimb }, pl, wholesale: w.facts, listings, amazon };
   return {
     facts,
     numbers: {

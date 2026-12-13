@@ -1,6 +1,6 @@
 import "server-only";
 import {
-  BACKEND_WORDS_MAX, BULLET_LIMIT, DEFAULT_BRAND_VOICE, DEFAULT_TITLE_LIMIT, DESCRIPTION_LIMIT, DIFFERENTIATION_LIMIT, LISTING_FIELDS, complianceFlags, keywordCoverage, leadTerm, normaliseDraft, ruleIssues,
+  BACKEND_WORDS_MAX, BULLET_LIMIT, DEFAULT_BRAND_VOICE, DEFAULT_TITLE_LIMIT, DESCRIPTION_LIMIT, titleLimitOf, DIFFERENTIATION_LIMIT, LISTING_FIELDS, complianceFlags, keywordCoverage, leadTerm, normaliseDraft, ruleIssues,
   type ListingDraft, type ListingField,
 } from "../pl/listing";
 import {
@@ -86,7 +86,7 @@ export async function listingSettings(candidateId: string): Promise<ListingSetti
     ? ((must(await db().from("pl_candidate_fields").select("value").eq("candidate_id", candidateId).eq("key", "spec"), "spec") as { value: string }[])[0]?.value ?? "")
     : c.listing_specs;
   return {
-    brandVoice: c.listing_voice?.trim() || DEFAULT_BRAND_VOICE, packSize: c.listing_pack ?? null, titleLimit: c.listing_title_limit ?? DEFAULT_TITLE_LIMIT,
+    brandVoice: c.listing_voice?.trim() || DEFAULT_BRAND_VOICE, packSize: c.listing_pack ?? null, titleLimit: titleLimitOf(c.listing_title_limit),
     brand: c.listing_brand ?? "", specs: parseSpecs(spec).join("\n"), suitableFor: c.listing_suitable ?? "", notFor: c.listing_not_for ?? "", avoid: c.listing_avoid ?? "",
   };
 }
@@ -102,7 +102,7 @@ export async function saveListingSettings(candidateId: string, s: Partial<Listin
   if (s.avoid !== undefined) upd.listing_avoid = s.avoid?.trim() || null;
   if (s.titleLimit !== undefined) {
     const n = Math.round(Number(s.titleLimit));
-    if (!(n >= 50 && n <= 500)) throw new Error("Title limit: 50 to 500 characters");
+    if (!(n >= 40 && n <= DEFAULT_TITLE_LIMIT)) throw new Error(`Title limit: 40 to ${DEFAULT_TITLE_LIMIT} characters (Amazon's limit is ${DEFAULT_TITLE_LIMIT})`);
     upd.listing_title_limit = n;
   }
   must(await db().from("pl_candidates").update(upd).eq("id", candidateId), "listing settings");
@@ -161,7 +161,7 @@ const LISTING_SYSTEM = `You write Amazon UK product listings for a small private
 - Answer the review complaints given with the key specs as the evidence ("70% isopropyl alcohol dries in seconds" answers "too wet").
 - Never make biocidal, medical or unproven green claims, never name a competitor brand, never use a claim on the "claims to avoid" list, not even negated ("not plastic-free").
 - Differentiation angle: 2–3 sentences tying the top complaints to how this product is better.
-- Keep to the length caps in the answer format: title ≤ 200 characters, each bullet ≤ 250, description ≤ 1,000, differentiation ≤ 400. Backend terms are a list of at most 40 single words; the code joins, dedupes, trims and fills them, so never repeat, pad or explain a word.
+- Keep to the length caps in the answer format: title within the title limit given (never over ${DEFAULT_TITLE_LIMIT} characters), each bullet ≤ 250, description ≤ 1,000, differentiation ≤ 400. Backend terms are a list of at most 40 single words; the code joins, dedupes, trims and fills them, so never repeat, pad or explain a word.
 - Write the answer directly: no notes, no alternatives, nothing outside the fields.`;
 
 /**

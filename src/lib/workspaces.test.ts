@@ -70,7 +70,7 @@ describe("navigation", () => {
     expect(SETTINGS_GROUPS.map((g) => [g.label, g.sections.map((s) => s.id)])).toEqual([
       ["General", ["business", "appearance", "security", "notifications"]],
       ["Sourcing", ["gates", "score", "fees", "profiles", "waived", "ip", "filters", "pl"]],
-      ["Amazon", ["amazon-ads", "reviews", "reimbursements"]],
+      ["Amazon", ["amazon-ads", "reviews", "reimbursements", "amazon-rules"]],
       ["Stock", ["stock"]],
     ]);
     expect(settingsGroupOf("ip")?.id).toBe("sourcing");

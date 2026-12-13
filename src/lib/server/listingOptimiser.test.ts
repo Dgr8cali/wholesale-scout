@@ -7,10 +7,10 @@ import { FakeDb } from "./fakeDb";
 vi.mock("./notify", () => ({ notify: vi.fn(async () => ({ state: "sent" })), notifySystem: vi.fn() }));
 vi.mock("../spapi/client", async (orig) => ({ ...(await orig<typeof import("../spapi/client")>()), getSpApi: () => null }));
 
-import { cleanBackend, listingOptimiser, previewPush, storeListingContent, submitPush, tidyDraft, undoPush } from "./listingOptimiser";
+import { cleanBackend, listingOptimiser, listingScores, previewPush, resolveIssue, storeListingContent, submitPush, tidyDraft, undoPush } from "./listingOptimiser";
 
 const MP = "A1F83G8C2ARO7P", ASIN = "B0H9ZH3RV5", SKU = "PET-CAR-HARNESS";
-const TITLE = "MTIMEDCARE Dog Car Harness with Seat Belt Clip, Adjustable Padded Vest for Small and Medium Dogs";
+const TITLE = "MTIMEDCARE Dog Car Harness, Seat Belt Clip, Padded Vest for Small Dogs";
 const SCHEMA = { properties: {
   item_name: { items: { properties: { value: { maxLength: 150 } } } },
   bullet_point: { maxItems: 5, items: { properties: { value: { maxLength: 300 } } } },
@@ -52,13 +52,13 @@ beforeEach(async () => {
   db = new FakeDb();
   __setDbForTests(db);
   const t = db.tables;
-  for (const k of ["listing_content", "listing_ptd", "listing_drafts", "listing_changes", "ads_change_log", "ads_campaigns", "ads_search_terms", "kw_sqp_weekly", "kw_reports", "ads_launch_plans", "pl_niche_settings", "ads_products", "ads_auto_state"]) t[k] = [];
+  for (const k of ["listing_content", "listing_ptd", "listing_drafts", "listing_issue_resolutions", "listing_changes", "ads_change_log", "ads_campaigns", "ads_search_terms", "kw_sqp_weekly", "kw_reports", "ads_launch_plans", "pl_niche_settings", "ads_products", "ads_auto_state"]) t[k] = [];
   t.business_settings = [{ key: "myBrands", value: ["MTIMEDCARE", "KALOOCARE", "DEWLENS"] }];
   t.listing_watch_products = [{ asin: ASIN, product_type: "own_brand" }];
   t.ads_settings = [{ key: "applyEnabled", value: 1 }];
 });
 
-const draft = { title: `${TITLE} Black`, bullets: ["SAFER: one.", "SNUG: two.", "EASY: three.", "FITS: four.", "COMFORT: five."], backend: "restraint vehicle tether crash" };
+const draft = { title: `${TITLE}, Red`, bullets: ["SAFER: one.", "SNUG: two.", "EASY: three.", "FITS: four.", "COMFORT: five."], backend: "restraint vehicle tether crash" };
 
 describe("content and limits", () => {
   it("stores the listing, reads the product type's limits from Product Type Definitions, and audits with them", async () => {
@@ -67,20 +67,33 @@ describe("content and limits", () => {
     expect(raw.productTypeSchema).toHaveBeenCalledWith("PET_SUPPLIES");
     expect(db.tables.listing_ptd[0]).toMatchObject({ product_type: "PET_SUPPLIES", limits: { titleMax: 150, bulletMax: 300, backendBytes: 120 } });
     const v = await listingOptimiser(ASIN);
-    expect(v.audit!.checks.find((c) => c.id === "title_length")!.detail).toMatch(/of 150 characters \(PET_SUPPLIES\)/);
+    expect(v.audit!.checks.find((c) => c.id === "title_length")!.detail).toBe(`${TITLE.length} of 75 characters.`);
     expect(v.scope.editable).toBe(true);
     expect(db.tables.listing_content[0]).toMatchObject({ asin: ASIN, aplus: true, score: v.audit!.score });
   });
 
-  it("no limit is hardcoded: the audit's source has no Amazon character or byte limit in it", () => {
-    // The only byte figures allowed are the two named ones for what Amazon UK indexes (a warning and the draft's
-    // cap), never the hard limit: that is PTD's backendBytes.
+  it("limits stored before Step 7.6 (no Item Highlights key) are read again, even inside the week", async () => {
+    const { sp, raw } = fakeSp();
+    db.tables.listing_ptd = [{ product_type: "PET_SUPPLIES", limits: { productType: "PET_SUPPLIES", titleMax: 200, bulletMax: 700, bulletCount: 5, backendBytes: 2000 }, version: "old", fetched_at: new Date().toISOString() }];
+    await storeListingContent(sp, ASIN, SKU, listingRaw(), catalogRaw);
+    expect(raw.productTypeSchema).toHaveBeenCalledTimes(1);
+    expect(db.tables.listing_ptd[0].limits).toHaveProperty("highlightsAttr");
+    // Once stored with the key, the week's cache holds.
+    await storeListingContent(sp, ASIN, SKU, listingRaw(), catalogRaw);
+    expect(raw.productTypeSchema).toHaveBeenCalledTimes(1);
+  });
+
+  it("no limit is hardcoded: the audit's numbers are named constants tagged with their register row, or the schema's", () => {
+    const limits = readFileSync(join(__dirname, "../amazonLimits.ts"), "utf8");
     const all = readFileSync(join(__dirname, "../listing/optimiser.ts"), "utf8");
-    expect(all).toContain("export const BACKEND_INDEXED_BYTES = 250;");
-    expect(all).toContain("export const BACKEND_DRAFT_BYTES = 249;");
-    const src = all.replace("export const BACKEND_INDEXED_BYTES = 250;", "").replace("export const BACKEND_DRAFT_BYTES = 249;", "");
-    for (const n of ["200", "249", "250", "500", "1000 characters", "2000"]) expect(src).not.toContain(` ${n}`);
-    expect(all).toMatch(/b > L\.backendBytes \? "fail"/);
+    for (const [name, rule] of [["TITLE_MAX_CHARS = 75", "listing.title.max"], ["HIGHLIGHTS_MAX_CHARS = 125", "listing.highlights.max"], ["BACKEND_MAX_BYTES = 249", "listing.backend.max-bytes"], ["MAIN_IMAGE_PX = 1000", "listing.image.min-px"]]) {
+      const at = limits.indexOf(`export const ${name};`);
+      expect(at).toBeGreaterThan(0);
+      expect(limits.slice(Math.max(0, at - 600), at)).toContain(`@amazon-rule ${rule}`);
+    }
+    // Outside those declarations and comments, none of Amazon's numbers appear.
+    const code = all.replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/.*$/gm, "").replace(/export const [A-Z_]+ = \d+;/g, "");
+    for (const n of ["75", "125", "200", "249", "250", "500", "2000"]) expect(code).not.toMatch(new RegExp(`[^\\w.]${n}[^\\w]`));
   });
 });
 
@@ -167,5 +180,66 @@ describe("Draft with Scout keeps backend terms to 249 bytes (Step 7.4a)", () => 
     const none = tidyDraft({ title: "KALOOCARE Dog", bullets: [], backend }, { brand: "KALOOCARE", limits: null, brands: [] });
     expect(Buffer.byteLength(none.backend, "utf8")).toBeLessThanOrEqual(249);
     expect(cleanBackend("a b c", "", [], null)).toBe("a b c");
+  });
+});
+
+describe("Step 7.6: the 75-character title and 249-byte backend at Send; out-of-date drafts", () => {
+  beforeEach(async () => { await storeListingContent(fakeSp().sp, ASIN, SKU, listingRaw(), catalogRaw); });
+
+  it("a title over 75 is refused before Amazon is asked, even though its validation preview would pass", async () => {
+    const { sp, calls } = fakeSp();
+    await expect(previewPush(ASIN, { ...draft, title: `${TITLE} in Black` }, { sp })).rejects.toThrow(/^Not sent: The title is 79 characters: Amazon allows 75/);
+    expect(calls).toEqual([]);
+    expect(db.tables.listing_changes).toEqual([]);
+  });
+
+  it("submit re-checks: a stored change whose title is over 75 is never sent", async () => {
+    const { sp, calls } = fakeSp();
+    const p = await previewPush(ASIN, draft, { sp });
+    const row = db.tables.listing_changes.find((r) => r.id === p.id)!;
+    row.changes = (row.changes as { field: string; new: string[] }[]).map((c) => (c.field === "item_name" ? { ...c, new: ["y".repeat(80)] } : c));
+    await expect(submitPush(p.id, { sp })).rejects.toThrow(/The title is 80 characters/);
+    expect(calls.filter((c) => !c.mode)).toEqual([]);
+  });
+
+  it("backend terms over 249 bytes are refused even where the schema allows 2000", async () => {
+    db.tables.listing_ptd[0].limits = { ...(db.tables.listing_ptd[0].limits as object), backendBytes: 2000 };
+    const long = Array.from({ length: 60 }, (_, i) => `term${i}`).join(" ");
+    await expect(previewPush(ASIN, { ...draft, backend: long }, { sp: fakeSp().sp })).rejects.toThrow("The backend search terms are 409 bytes: Amazon's limit is 249.");
+  });
+
+  it("a saved draft with a title over 75 is marked out of date", async () => {
+    db.tables.listing_drafts = [{ asin: ASIN, title: "z".repeat(90), bullets: [], backend: "", source: "scout", updated_at: "2026-12-12T10:00:00Z" }];
+    expect((await listingOptimiser(ASIN)).draft!.outOfDate).toBe("Out of date – title too long");
+    db.tables.listing_drafts[0].title = TITLE;
+    expect((await listingOptimiser(ASIN)).draft!.outOfDate).toBeNull();
+  });
+});
+
+describe("Step 7.6: Resolved – stale", () => {
+  const withIssue = () => ({ ...listingRaw(), issues: [{ code: "20015", message: "Your image file type isn't supported.", severity: "ERROR", categories: ["INVALID_IMAGE", "INVALID_ATTRIBUTE", "LISTING"] }] });
+
+  it("leaves the score and Today until a refresh still finds it; then it's back", async () => {
+    const { sp } = fakeSp();
+    await storeListingContent(sp, ASIN, SKU, withIssue(), catalogRaw, new Date("2026-12-13T11:50:00Z"));
+    const before = (await listingScores()).get(ASIN)!;
+    expect(before.errors).toBe(1);
+    const v = await resolveIssue(ASIN, "20015", "Old rejected submission; all 6 live images fine", new Date("2026-12-13T15:00:00Z"));
+    expect(v.audit!.score).toBeGreaterThan(before.score!);
+    expect(v.resolved).toEqual([{ code: "20015", resolvedAt: "2026-12-13T15:00:00.000Z" }]);
+    expect((await listingScores()).get(ASIN)!.errors).toBe(0);
+    // The next refresh still sees it: re-raised.
+    await storeListingContent(sp, ASIN, SKU, withIssue(), catalogRaw, new Date("2026-12-14T06:00:00Z"));
+    expect(db.tables.listing_issue_resolutions).toEqual([]);
+    expect((await listingScores()).get(ASIN)!.errors).toBe(1);
+  });
+
+  it("a refresh where Amazon no longer reports it keeps it resolved; an issue Amazon doesn't report can't be marked", async () => {
+    const { sp } = fakeSp();
+    await storeListingContent(sp, ASIN, SKU, withIssue(), catalogRaw, new Date("2026-12-13T11:50:00Z"));
+    await resolveIssue(ASIN, "20015", null, new Date("2026-12-13T15:00:00Z"));
+    await storeListingContent(sp, ASIN, SKU, listingRaw(), catalogRaw, new Date("2026-12-14T06:00:00Z"));
+    expect(db.tables.listing_issue_resolutions).toHaveLength(1);
+    await expect(resolveIssue(ASIN, "99999")).rejects.toThrow("Amazon doesn't report issue 99999 on this listing now");
   });
 });

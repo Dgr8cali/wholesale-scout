@@ -12,7 +12,7 @@ import "server-only";
  */
 import { ukDate } from "../adsapi/reports";
 import {
-  applyOf, auditListing, BACKEND_DRAFT_BYTES, buildPatch, brandKey, fieldChanges, fieldValues, listingScope, parseListingContent, parsePtdLimits, parseSalesTraffic, sqpShare, termStats, topFixes, undoOf, withText,
+  applyOf, auditListing, backendLimit, buildPatch, brandKey, highlightsLimit, sendProblems, titleLimit, fieldChanges, fieldValues, listingScope, parseListingContent, parsePtdLimits, parseSalesTraffic, sqpShare, termStats, topFixes, undoOf, withText,
   type Audit, type AuditCheck, type FieldChange, type ListingContent, type ListingText, type PtdLimits, type RawCatalogItem, type RawListingItem, type TermStat, type TrafficWindow,
 } from "../listing/optimiser";
 import { bytes } from "../pl/listing";
@@ -42,11 +42,11 @@ const SALES_TRAFFIC = "GET_SALES_AND_TRAFFIC_REPORT";
 
 type ContentRow = {
   asin: string; sku: string | null; product_type: string | null; title: string | null; bullets: string[]; description: string | null; backend: string | null; brand: string | null;
-  images: ListingContent["images"]; main_image_px: number | null; aplus: boolean | null; browse_node: string | null; issues: ListingContent["issues"]; language_tag: string | null;
+  images: ListingContent["images"]; main_image_px: number | null; highlights?: string | null; aplus: boolean | null; browse_node: string | null; issues: ListingContent["issues"]; language_tag: string | null;
   fetched_at: string; score: number | null; audit: Audit | null; audited_at: string | null;
 };
 const toContent = (r: ContentRow): ListingContent => ({
-  asin: r.asin, sku: r.sku, productType: r.product_type, title: r.title, bullets: r.bullets ?? [], description: r.description, backend: r.backend, brand: r.brand,
+  asin: r.asin, sku: r.sku, productType: r.product_type, title: r.title, bullets: r.bullets ?? [], description: r.description, backend: r.backend, brand: r.brand, highlights: r.highlights ?? null,
   images: r.images ?? [], mainImagePx: r.main_image_px, aplus: r.aplus, browseNode: r.browse_node, issues: r.issues ?? [], languageTag: r.language_tag,
 });
 
@@ -63,10 +63,13 @@ export async function ptdLimits(productType: string | null): Promise<(PtdLimits 
   return row ? { ...row.limits, fetchedAt: row.fetched_at } : null;
 }
 
-/** Read the product type's schema from Amazon when it's missing or a week old; store only the limits. */
+/**
+ * Read the product type's schema from Amazon when it's missing or a week old, or stored before Step 7.6 (no
+ * highlightsAttr key: Item Highlights weren't read then); store only the limits.
+ */
 export async function ensurePtd(sp: SpApiClient, productType: string, now = new Date()): Promise<PtdLimits | null> {
   const cur = await ptdLimits(productType);
-  if (cur && now.getTime() - Date.parse(cur.fetchedAt) < PTD_MAX_AGE_DAYS * DAY) return cur;
+  if (cur && "highlightsAttr" in cur && now.getTime() - Date.parse(cur.fetchedAt) < PTD_MAX_AGE_DAYS * DAY) return cur;
   const { schema, version } = await sp.productTypeSchema(productType);
   const limits = parsePtdLimits(productType, schema);
   must(await db().from("listing_ptd").upsert({ product_type: productType, limits, version, fetched_at: iso(now) }, { onConflict: "product_type" }), "product type limits");
@@ -78,12 +81,52 @@ export async function storeListingContent(sp: SpApiClient, asin: string, sku: st
   const aplus = await sp.aplusPublished(asin).catch(() => null);
   const c = parseListingContent({ asin, sku, listing: listing as RawListingItem | null, catalog: catalog as RawCatalogItem | null, marketplaceId: sp.config.marketplaceId, aplus });
   must(await db().from("listing_content").upsert({
-    asin, sku, product_type: c.productType, title: c.title, bullets: c.bullets, description: c.description, backend: c.backend, brand: c.brand,
+    asin, sku, product_type: c.productType, title: c.title, bullets: c.bullets, description: c.description, backend: c.backend, brand: c.brand, highlights: c.highlights ?? null,
     images: c.images, main_image_px: c.mainImagePx, aplus: c.aplus, browse_node: c.browseNode, issues: c.issues, language_tag: c.languageTag, fetched_at: iso(now),
   }, { onConflict: "asin" }), "listing content");
   if (c.productType) await ensurePtd(sp, c.productType, now).catch(() => null);
+  await reraiseResolved(asin, c.issues.map((i) => i.code), now);
   await auditAndStore(asin, now);
   return c;
+}
+
+/* ===================== "Resolved – stale" ===================== */
+
+type Resolution = { asin: string; code: string; resolved_at: string; note: string | null };
+
+/** The issue codes marked resolved – stale for a listing. */
+async function resolutions(asin: string): Promise<{ code: string; resolvedAt: string }[]> {
+  const r = await db().from("listing_issue_resolutions").select("code, resolved_at").eq("asin", asin);
+  return r.error ? [] : ((r.data ?? []) as Resolution[]).map((x) => ({ code: x.code, resolvedAt: x.resolved_at }));
+}
+
+/**
+ * Mark an Amazon listing issue "Resolved – stale" (it came from an old rejected submission and every live image is
+ * fine): it stops lowering the score and leaves Today. A refresh after this that still finds it brings it back.
+ */
+export async function resolveIssue(asin: string, code: string, note: string | null = null, now = new Date()) {
+  const content = await storedContent(asin);
+  if (!content) throw new Error("No listing content yet: refresh from Amazon first");
+  if (!content.issues.some((i) => i.code === code)) throw new Error(`Amazon doesn't report issue ${code} on this listing now`);
+  must(await db().from("listing_issue_resolutions").upsert({ asin, code, resolved_at: iso(now), note: note?.slice(0, 500) ?? null }, { onConflict: "asin,code" }), "resolve issue");
+  return listingOptimiser(asin, now);
+}
+
+/** Undo "Resolved – stale": the issue counts again. */
+export async function unresolveIssue(asin: string, code: string) {
+  must(await db().from("listing_issue_resolutions").delete().eq("asin", asin).eq("code", code), "unresolve issue");
+  return listingOptimiser(asin);
+}
+
+/** On a refresh (a read from Amazon after the mark): a resolved issue Amazon still reports comes back. */
+export async function reraiseResolved(asin: string, codesNow: string[], now = new Date()) {
+  const marked = await resolutions(asin);
+  const back = marked.filter((m) => codesNow.includes(m.code) && Date.parse(m.resolvedAt) < now.getTime());
+  for (const m of back) {
+    await db().from("listing_issue_resolutions").delete().eq("asin", asin).eq("code", m.code);
+    console.log(`[listing] ${asin}: issue ${m.code} is still reported by Amazon after a refresh: re-raised`);
+  }
+  return back.map((m) => m.code);
 }
 
 /** Read one listing from Amazon now (read-only) and audit it. */
@@ -154,7 +197,9 @@ export interface ListingOptimiserView {
   audit: Audit | null; topFixes: AuditCheck[]; terms: TermStat[];
   scope: { editable: boolean; why: string; type: "own_brand" | "wholesale" };
   brands: { own: string[]; competitors: string[] };
-  draft: (ListingText & { source: string; updatedAt: string; model: string | null; costGbp: number | null }) | null;
+  draft: (ListingText & { source: string; updatedAt: string; model: string | null; costGbp: number | null; outOfDate: string | null }) | null;
+  /** Issue codes marked "Resolved – stale". */
+  resolved: { code: string; resolvedAt: string }[];
   changes: ListingChangeView[];
   applyEnabled: boolean;
 }
@@ -163,8 +208,8 @@ export interface ListingOptimiserView {
 export async function auditAndStore(asin: string, now = new Date()) {
   const content = await storedContent(asin);
   if (!content) return null;
-  const [limits, terms, brands] = await Promise.all([ptdLimits(content.productType), listingTerms(asin, now), brandLists(asin, content.brand)]);
-  const audit = auditListing({ content, limits, terms, brands });
+  const [limits, terms, brands, resolved] = await Promise.all([ptdLimits(content.productType), listingTerms(asin, now), brandLists(asin, content.brand), resolutions(asin)]);
+  const audit = auditListing({ content, limits, terms, brands, resolved });
   must(await db().from("listing_content").update({ score: audit.score, audit, audited_at: iso(now) }).eq("asin", asin), "listing audit");
   return { content, limits, terms, brands, audit };
 }
@@ -183,19 +228,24 @@ export async function listingOptimiser(asin: string, now = new Date()): Promise<
     listingChanges(asin, now),
     applySettings().catch(() => ({ enabled: false })),
   ]);
-  const dr = draftRow.error ? null : (draftRow.data as { title: string; bullets: string[]; backend: string; source: string; updated_at: string; model: string | null; cost_gbp: number | null } | null);
+  const dr = draftRow.error ? null : (draftRow.data as { title: string; highlights: string | null; bullets: string[]; backend: string; source: string; updated_at: string; model: string | null; cost_gbp: number | null } | null);
   return {
     asin, content: a?.content ?? null, limits: a?.limits ?? null, audit: a?.audit ?? null, topFixes: a ? topFixes(a.audit) : [], terms: (a?.terms ?? []).slice(0, 50),
     scope, brands: { own: a?.brands.own ?? [], competitors: a?.brands.competitors ?? [] },
-    draft: dr ? { title: dr.title, bullets: dr.bullets ?? [], backend: dr.backend, source: dr.source, updatedAt: dr.updated_at, model: dr.model, costGbp: dr.cost_gbp == null ? null : Number(dr.cost_gbp) } : null,
+    draft: dr ? { title: dr.title, highlights: dr.highlights ?? "", bullets: dr.bullets ?? [], backend: dr.backend, source: dr.source, updatedAt: dr.updated_at, model: dr.model, costGbp: dr.cost_gbp == null ? null : Number(dr.cost_gbp), outOfDate: draftOutOfDate(dr, a?.limits ?? null) } : null,
+    resolved: await resolutions(asin),
     changes, applyEnabled: apply.enabled,
   };
 }
 
 /** Stored scores for All products and Today (no Amazon call, no re-audit). */
 export async function listingScores(): Promise<Map<string, { score: number | null; errors: number; title: string | null; audit: Audit | null; brand: string | null }>> {
-  const rows = await selectAll<{ asin: string; score: number | null; issues: ListingContent["issues"]; title: string | null; audit: Audit | null; brand: string | null }>("listing_content", "asin, score, issues, title, audit, brand", ["asin"]).catch(() => []);
-  return new Map(rows.map((r) => [r.asin, { score: r.score, errors: (r.issues ?? []).filter((i) => i.severity !== "INFO").length, title: r.title, audit: r.audit, brand: r.brand }]));
+  const [rows, res] = await Promise.all([
+    selectAll<{ asin: string; score: number | null; issues: ListingContent["issues"]; title: string | null; audit: Audit | null; brand: string | null }>("listing_content", "asin, score, issues, title, audit, brand", ["asin"]).catch(() => []),
+    selectAll<Resolution>("listing_issue_resolutions", "asin, code, resolved_at, note", ["asin", "code"]).catch(() => [] as Resolution[]),
+  ]);
+  const resolved = new Set(res.map((r) => `${r.asin}|${r.code}`));
+  return new Map(rows.map((r) => [r.asin, { score: r.score, errors: (r.issues ?? []).filter((i) => i.severity !== "INFO" && !resolved.has(`${r.asin}|${i.code}`)).length, title: r.title, audit: r.audit, brand: r.brand }]));
 }
 
 /* ===================== drafts ===================== */
@@ -206,7 +256,8 @@ const DRAFT_TOOL = {
   input_schema: {
     type: "object" as const,
     properties: {
-      title: { type: "string", description: "The new title, brand first." },
+      title: { type: "string", description: "The new title: brand first, then the main keyword; 75 characters or fewer." },
+      highlights: { type: "string", description: "Item Highlights: feature or benefit phrases (not a full sentence) that don't repeat the title; 125 characters or fewer. Empty when the product type has none." },
       bullets: { type: "array", items: { type: "string" }, description: "The bullets, each opening with a benefit." },
       backend: { type: "string", description: "Backend search terms: space-separated words not in the title, no brands, no ASINs, no punctuation." },
       notes: { type: "array", items: { type: "string" }, description: "What changed and why, one line each." },
@@ -222,6 +273,9 @@ const fit = (s: string, max: number | null) => {
   const cut = t.slice(0, max + 1);
   return (cut.lastIndexOf(" ") > max * 0.6 ? cut.slice(0, cut.lastIndexOf(" ")) : t.slice(0, max)).replace(/[,;:\s-]+$/, "");
 };
+
+/** Cut to a limit at a word boundary (for a title). */
+export const fitTitle = (s: string, max: number) => fit(s, max);
 
 /** The backend made safe: no title words, brands, ASINs or repeats, within Amazon's byte limit. */
 export function cleanBackend(backend: string, title: string, brands: string[], limit: number | null): string {
@@ -242,12 +296,12 @@ export function cleanBackend(backend: string, title: string, brands: string[], l
 export function tidyDraft(d: ListingText, x: { brand: string | null; limits: PtdLimits | null; brands: string[] }): ListingText {
   let title = d.title.replace(/\s+/g, " ").trim();
   if (x.brand && !title.toLowerCase().startsWith(x.brand.toLowerCase())) title = `${x.brand} ${title}`;
-  title = fit(title, x.limits?.titleMax ?? null);
+  // Amazon's 75 characters (or the schema's, if smaller); Item Highlights only where the product type has them.
+  title = fit(title, titleLimit(x.limits));
   const want = x.limits?.bulletCount ?? null;
   const bullets = d.bullets.map((b) => fit(b, x.limits?.bulletMax ?? null)).filter(Boolean).slice(0, want ?? undefined);
-  // Within PTD's hard limit and what Amazon UK indexes (BACKEND_DRAFT_BYTES), whichever is smaller.
-  const ptd = x.limits?.backendBytes ?? null;
-  return { title, bullets, backend: cleanBackend(d.backend, title, x.brands, ptd == null ? BACKEND_DRAFT_BYTES : Math.min(ptd, BACKEND_DRAFT_BYTES)) };
+  const highlights = x.limits?.highlightsAttr ? fit(d.highlights ?? "", highlightsLimit(x.limits)) : "";
+  return { title, bullets, backend: cleanBackend(d.backend, title, x.brands, backendLimit(x.limits)), highlights };
 }
 
 const DRAFT_GROUPS = new Set(["title", "bullets", "backend", "keywords"]);
@@ -266,24 +320,28 @@ export async function draftListing(asin: string, opts: { save?: boolean; force?:
   const context = {
     brand: content.brand, productType: content.productType,
     current: { title: content.title, bullets: content.bullets, description: content.description, backend: content.backend },
-    limits: { titleMaxCharacters: limits?.titleMax ?? null, bulletMaxCharacters: limits?.bulletMax ?? null, bullets: limits?.bulletCount ?? null, backendMaxBytes: Math.min(limits?.backendBytes ?? BACKEND_DRAFT_BYTES, BACKEND_DRAFT_BYTES) },
+    limits: { titleMaxCharacters: titleLimit(limits), itemHighlights: limits?.highlightsAttr ? { maxCharacters: highlightsLimit(limits) } : null, bulletMaxCharacters: limits?.bulletMax ?? null, bullets: limits?.bulletCount ?? null, backendMaxBytes: backendLimit(limits) },
+    currentHighlights: content.highlights ?? null,
     mainKeyword: audit.mainKeyword, missingConvertingTerms: missing, topTerms: terms.filter((t) => t.purchases > 0).slice(0, 15).map((t) => ({ term: t.term, purchases: t.purchases })),
     failingChecks: audit.checks.filter((c) => c.state === "fail" && DRAFT_GROUPS.has(c.group)).map((c) => ({ check: c.label, detail: c.detail })),
     brandsNotAllowedInBackend: [...brands.own, ...brands.competitors].slice(0, 200),
   };
   const instruction = (extra = "") => [
     `Rewrite this Amazon listing's title, bullets and backend search terms (product type ${content.productType ?? "unknown"}).`,
-    `Title: starts with the brand "${content.brand ?? ""}", then the main keyword${audit.mainKeyword ? ` ("${audit.mainKeyword}")` : ""} within the first 80 characters, then what it is and the key details; within the title limit; no promotional words (best, free, sale, guaranteed…) and none of ! $ ? _ { } ^ ¬ ¦ ~ # < > *.`,
+    `Title: at most ${titleLimit(limits)} characters including spaces (Amazon's rule; longer titles may be rewritten or suppressed). Starts with the brand "${content.brand ?? ""}", then the main keyword${audit.mainKeyword ? ` ("${audit.mainKeyword}")` : ""}, then what it is; no promotional words (best, free, sale, guaranteed…) and none of ! $ ? _ { } ^ ¬ ¦ ~ # < > *.`,
+    limits?.highlightsAttr
+      ? `Item Highlights: the key details that no longer fit the title (features, size, count, who it's for) as short phrases, not a sentence, at most ${highlightsLimit(limits)} characters, repeating no title word.`
+      : "Item Highlights: leave empty (this product type has none); put the key details that no longer fit the title into the bullets.",
     `Bullets: ${limits?.bulletCount ? Math.min(5, limits.bulletCount) : 5}, each opening with the benefit in a few capitalised words and a colon, then the fact that proves it; each within the bullet limit.`,
-    `Backend: words buyers search that aren't in the title (synonyms, other spellings, uses), space-separated, no brands, no ASINs, no repeats, at most ${BACKEND_DRAFT_BYTES} bytes (Amazon UK indexes about the first ${BACKEND_DRAFT_BYTES + 1}), most important first.`,
+    `Backend: words buyers search that aren't in the title (synonyms, other spellings, uses), space-separated, no brands, no ASINs, no repeats, at most ${backendLimit(limits)} bytes (Amazon's hard limit), most important first.`,
     "Work the missing converting terms in where they read naturally (title or bullets first, otherwise the backend). Keep every fact from the current listing and add none.",
     extra,
   ].filter(Boolean).join("\n");
-  let run = await askModel<{ title: string; bullets: string[]; backend: string; notes: string[] }>({
+  let run = await askModel<{ title: string; highlights?: string; bullets: string[]; backend: string; notes: string[] }>({
     feature: "listing_draft", subject: asin, context, instruction: instruction(), system: DRAFT_SYSTEM, tool: DRAFT_TOOL, force: opts.force, maxTokens: 3000, lean: true,
   });
   const brandsAll = [...brands.own, ...brands.competitors];
-  let draft = tidyDraft({ title: run.result.title ?? "", bullets: run.result.bullets ?? [], backend: run.result.backend ?? "" }, { brand: content.brand, limits, brands: brandsAll });
+  let draft = tidyDraft({ title: run.result.title ?? "", highlights: run.result.highlights ?? "", bullets: run.result.bullets ?? [], backend: run.result.backend ?? "" }, { brand: content.brand, limits, brands: brandsAll });
   let check = auditListing({ content: withText(content, draft), limits, terms, brands });
   let cost = run.costGbp;
   const fails = (c: Audit) => c.checks.filter((k) => k.state === "fail" && DRAFT_GROUPS.has(k.group) && k.id !== "keywords_coverage");
@@ -293,26 +351,44 @@ export async function draftListing(asin: string, opts: { save?: boolean; force?:
       instruction: instruction(`Your previous draft (previousDraft) failed these checks; fix them: ${fails(check).map((k) => `${k.label}: ${k.detail}`).join(" | ")}`),
     });
     cost += run.costGbp;
-    draft = tidyDraft({ title: run.result.title ?? "", bullets: run.result.bullets ?? [], backend: run.result.backend ?? "" }, { brand: content.brand, limits, brands: brandsAll });
+    draft = tidyDraft({ title: run.result.title ?? "", highlights: run.result.highlights ?? "", bullets: run.result.bullets ?? [], backend: run.result.backend ?? "" }, { brand: content.brand, limits, brands: brandsAll });
     check = auditListing({ content: withText(content, draft), limits, terms, brands });
   }
   if (opts.save !== false) await saveDraft(asin, draft, { source: "scout", model: run.model, costGbp: cost });
-  const current: ListingText = { title: content.title ?? "", bullets: content.bullets, backend: content.backend ?? "" };
+  const current = textOf(content);
   return { asin, draft, notes: run.result.notes ?? [], audit: check, before: audit.score, changes: fieldChanges(current, draft), model: run.model, costGbp: Math.round(cost * 10000) / 10000 };
 }
 
 export async function saveDraft(asin: string, d: ListingText, meta: { source: "scout" | "edited"; model?: string | null; costGbp?: number | null } = { source: "edited" }) {
-  const row = { asin, title: d.title.trim(), bullets: d.bullets.map((b) => b.trim()).filter(Boolean), backend: d.backend.trim(), source: meta.source, updated_at: iso(new Date()), ...(meta.model !== undefined ? { model: meta.model, cost_gbp: meta.costGbp ?? null } : {}) };
+  const row = { asin, title: d.title.trim(), highlights: (d.highlights ?? "").trim() || null, bullets: d.bullets.map((b) => b.trim()).filter(Boolean), backend: d.backend.trim(), source: meta.source, updated_at: iso(new Date()), ...(meta.model !== undefined ? { model: meta.model, cost_gbp: meta.costGbp ?? null } : {}) };
   must(await db().from("listing_drafts").upsert(row, { onConflict: "asin" }), "draft");
   return row;
 }
+
+/** A listing's current text, as a draft would be compared with it. */
+const textOf = (c: ListingContent): ListingText => ({ title: c.title ?? "", bullets: c.bullets, backend: c.backend ?? "", highlights: c.highlights ?? "" });
+
+/** The text a change leaves on Amazon: the current text with the change's new values. */
+export function textAfter(current: ListingText, changes: FieldChange[]): ListingText {
+  const t = { ...current, bullets: [...current.bullets] };
+  for (const ch of changes) {
+    if (ch.field === "item_name") t.title = ch.new[0] ?? "";
+    else if (ch.field === "bullet_point") t.bullets = [...ch.new];
+    else if (ch.field === "generic_keyword") t.backend = ch.new.join(" ");
+    else t.highlights = ch.new[0] ?? "";
+  }
+  return t;
+}
+
+/** A saved draft made before the 75-character title rule (or edited past it): it can't be sent until redrafted. */
+export const draftOutOfDate = (d: { title: string } | null, limits: PtdLimits | null) => (d && d.title.trim().length > titleLimit(limits) ? "Out of date – title too long" : null);
 
 /** The checks re-run on a draft (the editor calls this as you type, debounced). */
 export async function checkDraft(asin: string, d: ListingText, now = new Date()) {
   const content = await storedContent(asin);
   if (!content) throw new Error("No listing content yet");
   const [limits, terms, brands] = await Promise.all([ptdLimits(content.productType), listingTerms(asin, now), brandLists(asin, content.brand)]);
-  const current: ListingText = { title: content.title ?? "", bullets: content.bullets, backend: content.backend ?? "" };
+  const current = textOf(content);
   return { audit: auditListing({ content: withText(content, d), limits, terms, brands }), changes: fieldChanges(current, d) };
 }
 
@@ -385,9 +461,13 @@ export async function previewPush(asin: string, draft: ListingText, opts: { sp?:
   const content = await pushGuard(asin);
   const sp = opts.sp === undefined ? getSpApi() : opts.sp;
   if (!sp?.config.sellerId) throw new Error(!sp ? "SP-API isn't set up" : "SPAPI_SELLER_ID isn't set");
-  const current: ListingText = { title: content.title ?? "", bullets: content.bullets, backend: content.backend ?? "" };
+  const current = textOf(content);
   const changes = opts.changes ?? fieldChanges(current, draft);
   if (!changes.length) throw new Error("The draft changes nothing");
+  // WS's own rules first, whatever Amazon's validation preview would say: title ≤ 75, backend ≤ 249 bytes, highlights ≤ 125.
+  const limits = await ptdLimits(content.productType);
+  const problems = sendProblems(textAfter(current, changes), limits);
+  if (problems.length) throw new Error(`Not sent: ${problems.join(" ")}`);
   const patch = buildPatch({ productType: content.productType!, marketplaceId: sp.config.marketplaceId, languageTag: content.languageTag, changes: applyOf(changes) });
   let preview: ListingChangeView["preview"] = null, error: string | null = null;
   try {
@@ -417,9 +497,11 @@ export async function submitPush(changeId: string, opts: { sp?: SpApiClient | nu
   const sp = opts.sp === undefined ? getSpApi() : opts.sp;
   if (!sp?.config.sellerId) throw new Error(!sp ? "SP-API isn't set up" : "SPAPI_SELLER_ID isn't set");
   // The listing moved since the preview (another edit): don't send stale old values.
-  const current: ListingText = { title: content.title ?? "", bullets: content.bullets, backend: content.backend ?? "" };
+  const current = textOf(content);
   const stale = c.changes.some((ch) => JSON.stringify(fieldValues(current, ch.field)) !== JSON.stringify(ch.old));
   if (stale) throw new Error("The listing changed on Amazon since this preview: refresh and draft again");
+  const problems = sendProblems(textAfter(current, c.changes), await ptdLimits(content.productType));
+  if (problems.length) throw new Error(`Not sent: ${problems.join(" ")}`);
   let status = "error", submissionId: string | null = null, amazonStatus: string | null = null, issues: ListingChangeView["amazonIssues"] = [], error: string | null = null;
   try {
     const r = await sp.patchListingsItem(c.sku, c.patch);

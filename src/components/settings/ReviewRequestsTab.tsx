@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button";
 import { SectionTitle } from "@/components/ui/info-tip";
 import { Kpi } from "@/components/ui/kpi";
 import { Skeleton } from "@/components/ui/skeleton";
+import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import { StatusChip } from "@/components/ui/status-chip";
 import { Switch } from "@/components/ui/switch";
 import { api, when } from "@/lib/ui/client";
@@ -98,6 +99,25 @@ export function ReviewRequestsTab() {
         {o.recentErrors.length > 0 && (
           <ul className="space-y-1 text-muted-foreground">{o.recentErrors.map((e) => <li key={e.orderId}><span className="num text-foreground">{e.orderId}</span>: {e.error}</li>)}</ul>
         )}
+      </section>
+      <section className="panel space-y-2 p-4 text-sm" aria-labelledby="orders-api">
+        <h3 id="orders-api" className="font-medium">Orders API</h3>
+        <p className="text-muted-foreground">Amazon removes Orders v0 on 27 Mar 2027. Side by side, the orders still come from v0 and v2026-01-01 is read and compared each run; switch to v2026 after a week with no differences.</p>
+        <label className="flex flex-wrap items-center gap-2">
+          <span>Orders come from</span>
+          <NativeSelect value={o.ordersApi} onChange={async (e) => {
+            try { setO(await api<ReviewOverview>("/api/reviews", { method: "PUT", json: { ordersApi: e.target.value } })); toast.success("Orders API switched"); } catch (err) { toast.error((err as Error).message); }
+          }}>
+            <NativeSelectOption value="v0">v0 only</NativeSelectOption>
+            <NativeSelectOption value="side_by_side">v0, with v2026-01-01 compared</NativeSelectOption>
+            <NativeSelectOption value="v2026">v2026-01-01</NativeSelectOption>
+          </NativeSelect>
+        </label>
+        {o.ordersCompare.length > 0 ? (
+          <ul className="space-y-1 text-muted-foreground">{o.ordersCompare.map((c) => (
+            <li key={c.runAt}>{when(c.runAt)}: {c.error ? <span className="text-danger">v2026 failed: {c.error}</span> : <>v0 {c.v0}, v2026 {c.v2026}; only in v0 {c.onlyV0}, only in v2026 {c.onlyV2026}, dates differ {c.mismatched}</>}</li>
+          ))}</ul>
+        ) : <p className="text-muted-foreground">No side-by-side run yet.</p>}
       </section>
     </div>
   );

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  auditListing, BACKEND_INDEXED_BYTES, buildPatch, fieldChanges, keywordCoverage, listingScope, MAIN_IMAGE_PX, parseListingContent, parsePtdLimits, parseSalesTraffic, sqpShare, termStats, topFixes, undoOf, wordDiff, withText,
+  auditListing, BACKEND_MAX_BYTES, buildPatch, HIGHLIGHTS_ATTR, sendProblems, TITLE_MAX_CHARS, fieldChanges, keywordCoverage, listingScope, MAIN_IMAGE_PX, parseListingContent, parsePtdLimits, parseSalesTraffic, sqpShare, termStats, topFixes, undoOf, wordDiff, withText,
   type AuditInput, type ListingContent, type PtdLimits, type TermStat,
 } from "./optimiser";
 
@@ -13,7 +13,7 @@ const terms: TermStat[] = [
   { term: "cat carrier", impressions: 500, clicks: 9, purchases: 0, sources: ["ads"] },
 ];
 const good: AuditInput["content"] = {
-  title: "MTIMEDCARE Dog Car Harness with Seat Belt Clip, Adjustable Padded Vest for Small and Medium Dogs, Puppy Travel Lead",
+  title: "MTIMEDCARE Dog Car Harness, Seat Belt Clip, Padded Vest, Puppy Travel Lead",
   bullets: [
     "SAFER JOURNEYS: the padded vest spreads the load across the chest.",
     "STAYS PUT: two adjustment points keep it snug on small and medium dogs.",
@@ -61,8 +61,11 @@ describe("content and Amazon's limits", () => {
       generic_keyword: { items: { properties: { value: { maxUtf8ByteLength: 250 } } } },
       product_description: { items: { properties: { value: { maxLength: 2000 } } } },
     } };
-    expect(parsePtdLimits("PET_SUPPLIES", schema)).toEqual({ productType: "PET_SUPPLIES", titleMax: 150, bulletMax: 500, bulletCount: 5, backendBytes: 250, descriptionMax: 2000 });
-    expect(parsePtdLimits("X", {})).toEqual({ productType: "X", titleMax: null, bulletMax: null, bulletCount: null, backendBytes: null, descriptionMax: null });
+    expect(parsePtdLimits("PET_SUPPLIES", schema)).toEqual({ productType: "PET_SUPPLIES", titleMax: 150, bulletMax: 500, bulletCount: 5, backendBytes: 250, descriptionMax: 2000, highlightsAttr: null, highlightsMax: null });
+    expect(parsePtdLimits("X", {})).toEqual({ productType: "X", titleMax: null, bulletMax: null, bulletCount: null, backendBytes: null, descriptionMax: null, highlightsAttr: null, highlightsMax: null });
+    // As read 13 Dec 2026 for PERSONAL_PILL_DISPENSER and ANIMAL_HARNESS: item_name 200, Item Highlight (title_differentiation) 125.
+    const real = { properties: { item_name: { items: { properties: { value: { maxLength: 200 } } } }, [HIGHLIGHTS_ATTR]: { title: "Item Highlight", items: { properties: { value: { maxLength: 125 } } } } } };
+    expect(parsePtdLimits("PERSONAL_PILL_DISPENSER", real)).toMatchObject({ titleMax: 200, highlightsAttr: "title_differentiation", highlightsMax: 125 });
   });
 });
 
@@ -74,17 +77,27 @@ describe("the checks", () => {
     expect(topFixes(a)).toEqual([]);
   });
 
-  it("title length follows the product type's limit (no number of its own), unknown without one", () => {
-    const t = good.title!;
-    expect(check(input({}, { ...LIMITS, titleMax: t.length - 1 }), "title_length")).toMatchObject({ state: "fail", level: "error" });
-    expect(check(input({}, { ...LIMITS, titleMax: t.length }), "title_length").state).toBe("pass");
-    expect(check(input({}, { ...LIMITS, titleMax: t.length * 3 }), "title_length")).toMatchObject({ state: "fail", level: "warn" }); // under half
-    expect(check(input({}, null), "title_length").state).toBe("unknown");
+  it("title: over 75 characters fails whatever the schema allows (Amazon may rewrite or suppress); a smaller schema limit wins", () => {
+    const t75 = "x".repeat(TITLE_MAX_CHARS), t76 = "x".repeat(TITLE_MAX_CHARS + 1);
+    expect(check(input({ title: t76 }, { ...LIMITS, titleMax: 200 }), "title_length")).toMatchObject({ state: "fail", level: "error", detail: expect.stringMatching(/^76 characters, over Amazon's 75 .*Amazon may rewrite or suppress it\.$/) });
+    expect(check(input({ title: t75 }, { ...LIMITS, titleMax: 200 }), "title_length").state).toBe("pass");
+    expect(check(input({ title: t76 }, null), "title_length").state).toBe("fail");
+    expect(check(input({ title: t75 }, { ...LIMITS, titleMax: 60 }), "title_length").detail).toMatch(/over Amazon's 60/);
+    expect(check(input({ title: "MTIMEDCARE Dog Car Harness" }), "title_length")).toMatchObject({ state: "fail", level: "warn" }); // under half of 75
   });
 
-  it("main keyword in the first 80 characters (mobile)", () => {
+  it("Item highlights (title_differentiation): present, at most 125, no title words; only when the product type has it", () => {
+    const L = { ...LIMITS, highlightsAttr: HIGHLIGHTS_ATTR, highlightsMax: 125 };
+    expect(check(input({}, L), "highlights")).toMatchObject({ state: "fail", level: "warn", detail: expect.stringMatching(/^No Item Highlights/) });
+    expect(check(input({ highlights: "Breathable mesh, two adjustment points" }, L), "highlights").state).toBe("pass");
+    expect(check(input({ highlights: "Padded harness for travel" }, L), "highlights").detail).toMatch(/padded, harness, travel/);
+    expect(check(input({ highlights: "y".repeat(126) }, L), "highlights")).toMatchObject({ state: "fail", level: "error" });
+    expect(check(input({}, LIMITS), "highlights")).toBeUndefined();
+  });
+
+  it("main keyword in the title's first 75 characters", () => {
     const late = "MTIMEDCARE Adjustable Padded Vest for Small and Medium Sized Dogs in Every Colour and Style, Dog Car Harness";
-    expect(check(input({ title: late }), "title_keyword")).toMatchObject({ state: "fail", fix: 'Move "dog car harness" right after the brand name.' });
+    expect(check(input({ title: late }), "title_keyword")).toMatchObject({ state: "fail", fix: 'Put "dog car harness" right after the brand name.' });
     expect(check(input({}, LIMITS, []), "title_keyword").state).toBe("unknown");
   });
 
@@ -104,7 +117,7 @@ describe("the checks", () => {
 
   it("backend: the product type's byte limit, no title words, ASINs or brands", () => {
     expect(check(input({}, { ...LIMITS, backendBytes: 20 }), "backend_bytes")).toMatchObject({ state: "fail" });
-    expect(check(input({}, { ...LIMITS, backendBytes: null }), "backend_bytes").state).toBe("unknown");
+    expect(check(input({}, { ...LIMITS, backendBytes: null }), "backend_bytes").state).toBe("pass");
     expect(check(input({ backend: "harness restraint vest" }), "backend_repeats").detail).toMatch(/harness, vest/);
     expect(check(input({ backend: "restraint B0ABCDEFGH" }), "backend_asins").detail).toMatch(/B0ABCDEFGH/);
     expect(check(input({ backend: "restraint kurgo" }), "backend_brands").detail).toMatch(/Kurgo.*other brands/);
@@ -207,14 +220,39 @@ describe("terms and results", () => {
   });
 });
 
-describe("backend: PTD's hard limit, and a warning past what Amazon UK indexes (Step 7.4a)", () => {
+describe("Step 7.6: hard backend limit, the send rules, Resolved – stale", () => {
   const long = Array.from({ length: 60 }, (_, i) => `term${i}`).join(" "); // 409 bytes
-  it("over 250 bytes but within PTD's limit: a warning, not an error; PTD's limit still decides the error", () => {
+  it("backend over 249 bytes fails as an error even where the schema allows 2000", () => {
     const big: PtdLimits = { ...LIMITS, backendBytes: 2000 };
-    expect(check(input({ backend: long }, big), "backend_indexed")).toMatchObject({ state: "fail", level: "warn", detail: expect.stringMatching(/^409 bytes: Amazon UK indexes about the first 250 bytes/) });
-    expect(check(input({ backend: long }, big), "backend_bytes")).toMatchObject({ state: "pass", detail: "409 of 2000 bytes (PET_SUPPLIES)." });
-    expect(check(input({ backend: long }, LIMITS), "backend_bytes")).toMatchObject({ state: "fail", level: "error" });
-    expect(check(input({ backend: "x".repeat(BACKEND_INDEXED_BYTES) }, big), "backend_indexed").state).toBe("pass");
-    expect(check(input({ backend: "x".repeat(BACKEND_INDEXED_BYTES + 1) }, big), "backend_indexed").state).toBe("fail");
+    expect(check(input({ backend: long }, big), "backend_bytes")).toMatchObject({ state: "fail", level: "error", detail: "409 bytes, over Amazon's 249: over it the whole field can be ignored." });
+    expect(check(input({ backend: "x".repeat(BACKEND_MAX_BYTES) }, big), "backend_bytes").state).toBe("pass");
+    expect(check(input({ backend: "x".repeat(BACKEND_MAX_BYTES + 1) }, big), "backend_bytes").state).toBe("fail");
+    expect(auditListing(input({ backend: long }, big)).checks.some((c) => c.id === "backend_indexed")).toBe(false);
+  });
+
+  it("Send to Amazon's own refusals: title over 75, backend over 249 bytes, highlights over 125 or not on the product type", () => {
+    const t = { title: "x".repeat(76), bullets: [], backend: long, highlights: "h" };
+    const p = sendProblems(t, { ...LIMITS, titleMax: 200, backendBytes: 2000 });
+    expect(p[0]).toMatch(/^The title is 76 characters: Amazon allows 75/);
+    expect(p[1]).toBe("The backend search terms are 409 bytes: Amazon's limit is 249.");
+    expect(p[2]).toMatch(/no Item Highlights attribute \(title_differentiation\)/);
+    expect(sendProblems({ title: "x".repeat(75), bullets: [], backend: "a b", highlights: "z".repeat(126) }, { ...LIMITS, highlightsAttr: HIGHLIGHTS_ATTR, highlightsMax: 125 })).toEqual(["Item Highlights are 126 characters: Amazon allows 125."]);
+    expect(sendProblems({ title: good.title!, bullets: good.bullets, backend: good.backend! }, LIMITS)).toEqual([]);
+  });
+
+  it("Resolved – stale: the issue leaves the score and Fix first, shown as resolved; others still count", () => {
+    const img = { code: "20015", message: "Your image file type isn't supported.", severity: "ERROR" as const, attributes: [], categories: ["INVALID_IMAGE"], enforcement: [] };
+    const open = auditListing(input({ issues: [img] }));
+    expect(open.score).toBeLessThan(100);
+    const r = auditListing({ ...input({ issues: [img] }), resolved: [{ code: "20015", resolvedAt: "2026-12-13T15:00:00Z" }] });
+    expect(r.score).toBe(100);
+    expect(topFixes(r)).toEqual([]);
+    expect(r.checks.find((c) => c.id === "resolved_20015")).toMatchObject({ state: "pass", label: "20015: resolved – stale" });
+    expect(r.checks.find((c) => c.id === "images_issues")!.state).toBe("pass");
+  });
+
+  it("a field emptied by Undo is deleted, not replaced with nothing", () => {
+    const p = buildPatch({ productType: "PET_SUPPLIES", marketplaceId: MP, languageTag: "en_GB", changes: [{ field: "title_differentiation", values: [] }, { field: "item_name", values: ["T"] }] });
+    expect(p.patches).toEqual([{ op: "delete", path: "/attributes/title_differentiation" }, { op: "replace", path: "/attributes/item_name", value: [{ value: "T", language_tag: "en_GB", marketplace_id: MP }] }]);
   });
 });

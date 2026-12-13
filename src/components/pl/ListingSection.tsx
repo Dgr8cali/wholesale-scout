@@ -9,7 +9,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import {
-  BACKEND_BYTES, BULLET_LIMIT, DESCRIPTION_LIMIT, DIFFERENTIATION_LIMIT, bytes, complianceFlags, copyAll, flatFileRow, keywordCoverage, ruleIssues,
+  BACKEND_BYTES, BULLET_LIMIT, DEFAULT_TITLE_LIMIT, DESCRIPTION_LIMIT, DIFFERENTIATION_LIMIT, bytes, complianceFlags, copyAll, flatFileRow, keywordCoverage, ruleIssues,
   type CoverageRow, type ListingDraft, type ListingField,
 } from "@/lib/pl/listing";
 import { listingChecks, needsProof, requiredThemes, ruleContext } from "@/lib/pl/listingRules";
@@ -68,7 +68,7 @@ export function ListingSection({ candidateId }: { candidateId: string }) {
   useEffect(() => { if (ready && window.location.hash === "#listing") document.getElementById("listing")?.scrollIntoView({ behavior: "smooth" }); }, [ready]);
 
   const inputs = view?.inputs;
-  const limit = settings?.titleLimit ?? inputs?.titleLimit ?? 200;
+  const limit = settings?.titleLimit ?? inputs?.titleLimit ?? DEFAULT_TITLE_LIMIT;
   const checks = useMemo(() => inputs ? {
     issues: ruleIssues(draft, { titleLimit: limit, leadTerm: inputs.leadTerm, themes: inputs.themes.slice(0, 6).map((t) => t.theme) }),
     compliance: complianceFlags(draft, { brands: inputs.brands, notes: inputs.notes, avoid: inputs.avoid }),

@@ -65,11 +65,15 @@ const RATE_LIMITS: Record<string, { rate: number; burst: number }> = {
   getReport: { rate: 2, burst: 15 },
   getReportDocument: { rate: 0.0167, burst: 15 },
   inventory: { rate: 2, burst: 2 }, // getInventorySummaries
-  orders: { rate: 0.0167, burst: 20 }, // getOrders
-  orderItems: { rate: 0.5, burst: 30 }, // getOrderItems
+  // @amazon-rule api.orders-v0
+  orders: { rate: 0.0167, burst: 20 }, // getOrders (v0; removed 27 Mar 2027)
+  orderItems: { rate: 0.5, burst: 30 }, // getOrderItems (v0)
+  // Orders v2026-01-01 (developer-docs.amazon/sp-api/reference/searchorders.md, getorder-3.md, read 13 Dec 2026). @amazon-rule api.orders-v2026-rate
+  searchOrders: { rate: 0.0056, burst: 20 },
+  getOrder: { rate: 0.5, burst: 30 },
   // Solicitations: Amazon allows 1/s with a burst of 5; a burst of 1 keeps at least a second between calls.
   solicitations: { rate: 1, burst: 1 },
-  // Finances v0: listFinancialEvents and listFinancialEventGroups, 0.5/s with a burst of 30.
+  // Finances v0: listFinancialEvents and listFinancialEventGroups, 0.5/s with a burst of 30. Removed 27 Aug 2027. @amazon-rule api.finances-v0
   finEvents: { rate: 0.5, burst: 30 },
   finGroups: { rate: 0.5, burst: 30 },
   // Fulfillment Inbound v2024-03-20 (listInboundPlans, getInboundPlan, getShipment, listShipmentItems): 2/s, burst 6.
@@ -98,7 +102,22 @@ export function isSpTokenRejected(e: unknown): boolean {
   return e instanceof SpApiError && (/^LWA token exchange failed/.test(e.message) || e.status === 401 || (e.status === 403 && /token/i.test(e.message)));
 }
 
-export interface ShippedOrder { orderId: string; purchaseDate: string | null; latestDeliveryDate: string | null }
+export interface ShippedOrder { orderId: string; purchaseDate: string | null; earliestDeliveryDate?: string | null; latestDeliveryDate: string | null; asins?: string[] }
+
+/** One order of Orders v2026-01-01 searchOrders/getOrder, as far as WS reads it (no buyer data). */
+export interface OrderV2026 {
+  orderId: string; createdTime?: string;
+  fulfillment?: { fulfillmentStatus?: string; deliverByWindow?: { earliestDateTime?: string; latestDateTime?: string } };
+  orderItems?: { product?: { asin?: string } }[];
+}
+/** An Orders v2026-01-01 order as the v0-shaped ShippedOrder the review requests read. */
+export function shippedOrderOfV2026(o: OrderV2026): ShippedOrder {
+  return {
+    orderId: o.orderId, purchaseDate: o.createdTime ?? null,
+    earliestDeliveryDate: o.fulfillment?.deliverByWindow?.earliestDateTime ?? null, latestDeliveryDate: o.fulfillment?.deliverByWindow?.latestDateTime ?? null,
+    asins: [...new Set((o.orderItems ?? []).map((i) => i.product?.asin).filter((a): a is string => !!a))],
+  };
+}
 
 interface Bucket {
   tokens: number;
@@ -223,11 +242,32 @@ export class SpApiClient {
     const query: Record<string, string> = nextToken
       ? { MarketplaceIds: this.config.marketplaceId, NextToken: nextToken }
       : { MarketplaceIds: this.config.marketplaceId, CreatedAfter: createdAfter.toISOString(), OrderStatuses: "Shipped" };
-    const r = await this.request<{ payload?: { Orders?: { AmazonOrderId: string; PurchaseDate?: string; LatestDeliveryDate?: string }[]; NextToken?: string } }>("orders", "GET", "/orders/v0/orders", { query });
+    const r = await this.request<{ payload?: { Orders?: { AmazonOrderId: string; PurchaseDate?: string; EarliestDeliveryDate?: string; LatestDeliveryDate?: string }[]; NextToken?: string } }>("orders", "GET", "/orders/v0/orders", { query });
     return {
-      orders: (r.payload?.Orders ?? []).map((o) => ({ orderId: o.AmazonOrderId, purchaseDate: o.PurchaseDate ?? null, latestDeliveryDate: o.LatestDeliveryDate ?? null })),
+      orders: (r.payload?.Orders ?? []).map((o) => ({ orderId: o.AmazonOrderId, purchaseDate: o.PurchaseDate ?? null, earliestDeliveryDate: o.EarliestDeliveryDate ?? null, latestDeliveryDate: o.LatestDeliveryDate ?? null })),
       nextToken: r.payload?.NextToken || null,
     };
+  }
+
+  /**
+   * The same list from Orders v2026-01-01 (searchOrders: GET /orders/2026-01-01/orders), replacing v0 getOrders before
+   * its removal on 27 Mar 2027. fulfillmentStatuses SHIPPED (v0 "Shipped"), includedData FULFILLMENT for the delivery
+   * window; the items (ASINs) come embedded. nextToken goes back as paginationToken. No buyer data is asked for.
+   * Source: developer-docs.amazon/sp-api/docs/orders-api-migration-guide, read 13 Dec 2026.
+   */
+  async shippedOrdersV2026(createdAfter: Date, nextToken?: string | null): Promise<{ orders: ShippedOrder[]; nextToken: string | null }> {
+    const query: Record<string, string> = {
+      marketplaceIds: this.config.marketplaceId, createdAfter: createdAfter.toISOString(), fulfillmentStatuses: "SHIPPED", includedData: "FULFILLMENT", maxResultsPerPage: "100",
+      ...(nextToken ? { paginationToken: nextToken } : {}),
+    };
+    const r = await this.request<{ orders?: OrderV2026[]; pagination?: { nextToken?: string } }>("searchOrders", "GET", "/orders/2026-01-01/orders", { query });
+    return { orders: (r.orders ?? []).map(shippedOrderOfV2026), nextToken: r.pagination?.nextToken || null };
+  }
+
+  /** The ASINs in an order from Orders v2026-01-01 getOrder (items always included). */
+  async orderAsinsV2026(orderId: string): Promise<string[]> {
+    const r = await this.request<{ order?: OrderV2026 } & Partial<OrderV2026>>("getOrder", "GET", `/orders/2026-01-01/orders/${encodeURIComponent(orderId)}`);
+    return shippedOrderOfV2026((r.order ?? r) as OrderV2026).asins ?? [];
   }
 
   /** The ASINs in an order (getOrderItems; only the ASIN is read). */

@@ -36,8 +36,8 @@ export const isTrid = (s: string) => /^\d{10,20}$/.test(s.trim());
 
 /**
  * Waiting periods (days after the event before a claim makes sense: Amazon reconciles or reimburses
- * many on its own) and claim windows (days after the event until the deadline). The defaults are a
- * starting point from Amazon's 2025 policy (most windows 60 days); check them against the policy page.
+ * many on its own) and claim windows (days after the event until the deadline). The defaults follow Amazon UK's
+ * policy as checked on 13 Dec 2026 (docs/AMAZON_RULES.md: reimb.customer-return, reimb.lost-damaged).
  */
 export interface ReimbSettings {
   lostWaitDays: number; lostWindowDays: number;
@@ -50,10 +50,12 @@ export interface ReimbSettings {
   feeMinUnits: number;
 }
 export const DEFAULT_REIMB_SETTINGS: ReimbSettings = {
+  // Lost or damaged in Amazon's warehouse: claim within 60 days of the reported loss. @amazon-rule reimb.lost-damaged
   lostWaitDays: 30, lostWindowDays: 60,
+  // Customer returns (refunded or replaced, not returned; or returned damaged): claim 45 to 105 days after the refund
+  // or replacement. @amazon-rule reimb.customer-return
   refundWaitDays: 45, refundWindowDays: 105,
-  // Amazon reconciles most returns itself within days: nothing is shown before 10.
-  returnWaitDays: 10, returnWindowDays: 60,
+  returnWaitDays: 45, returnWindowDays: 105,
   inboundWaitDays: 15, inboundWindowDays: 75,
   feeChangePct: 5, feeMinUnits: 3,
 };
@@ -343,8 +345,11 @@ function returnDamage(x: CheckInputs, cat: ReturnType<typeof catalogue>): Candid
     const statusReimbursed = /reimburs/i.test(r.status ?? "");
     const reimbursed = statusReimbursed ? r.quantity : Math.max(0, reimbs.reduce((a, z) => a + z.qtyTotal, 0));
     const units = Math.max(0, r.quantity - reimbursed);
-    const date = r.returnDate.slice(0, 10);
     const sku = r.sku ?? (r.fnsku ? cat.skuOfFnsku.get(r.fnsku) ?? null : null);
+    // Amazon counts a customer-return claim from the refund (or replacement): the order's first refund for the
+    // item when it's in the data, else the return date.
+    const refundedAt = x.refunds.filter((z) => r.orderId && z.orderId === r.orderId && (!sku || z.sku === sku)).map((z) => z.postedAt).sort()[0];
+    const date = (refundedAt ?? r.returnDate).slice(0, 10);
     const asin = r.asin ?? (sku ? cat.asinOf.get(sku) ?? null : null);
     const price = cat.unitPrice(sku, asin);
     out.push({

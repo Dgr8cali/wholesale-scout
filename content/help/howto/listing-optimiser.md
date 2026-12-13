@@ -11,7 +11,7 @@ order: 20
 
 Each morning, with the listing guard, WS reads your listing from Amazon (getListingsItem: title, bullets, description, backend search terms, brand, product type and Amazon's listing issues) and the catalog (images and their sizes, browse node), plus whether A+ content is published. **Refresh from Amazon** reads it now. Nothing is changed by reading.
 
-Amazon's limits come from **Product Type Definitions** for the listing's product type (title characters, bullet characters and count, backend bytes), re-read weekly. WS has no limits of its own: until they're read, those checks show as "not scored yet".
+Amazon's limits come from **Product Type Definitions** for the listing's product type (title characters, bullet characters and count, backend bytes, whether it has Item Highlights), re-read weekly. Where Amazon's policy is stricter than the schema, the policy wins: the title is held to **75 characters** (from 27 Jul 2026, every category except Media; the schema still says 200) and the backend to **249 bytes** (the schema says 2,000). Every limit WS uses, with its source and the date it was checked, is in **Settings → Amazon → Rules we depend on**.
 
 ## The score
 
@@ -19,14 +19,15 @@ Amazon's limits come from **Product Type Definitions** for the listing's product
 
 | Check | Passes when |
 |---|---|
-| Title length | Within Amazon's limit for the product type, and using at least half of it |
-| Main keyword | Your top converting search term is in the first 80 characters (what mobile shows) |
+| Title length | 75 characters or fewer, and using at least half of them. Over 75 is an error: Amazon may replace the title with its own AI recommendation or suppress the listing, and Item Highlights don't show |
+| Main keyword | Your top converting search term is in the title, straight after the brand |
+| Item highlights | When the product type has it (attribute `title_differentiation`, "Item Highlight"): filled in, 125 characters or fewer, and no words repeated from the title. Amazon shows it, searchable, next to a title of 75 characters or fewer |
 | Banned characters, promotional words | None of `! $ ? _ { } ^ ¬ ¦ ~ # < > *` outside the brand; no "best", "free", "sale", "guaranteed"… |
 | Bullets | 5 of them, each within Amazon's limit, each opening with a benefit rather than a spec or the brand |
-| Backend | Within Amazon's byte limit for the product type (over it, Amazon ignores the lot); a warning past 250 bytes, as Amazon UK indexes only about the first 250; no title words, ASINs, or brand names (yours or others') |
+| Backend | 249 bytes or fewer: a hard limit, over it Amazon can ignore the whole field (an error, not a warning); no title words, ASINs, or brand names (yours or others') |
 | Images | 7 or more; the main one at least 1000px on its longest side; no image issues from Amazon. You upload images yourself. |
 | Keyword coverage | The top converting search terms of the last 90 days (your ads' search terms and Brand Analytics Search Query Performance), each in the title, bullets or backend. Impressions, clicks and purchases are shown per term. |
-| Listing issues | Amazon reports no errors or warnings; each one is listed with its severity and Amazon's own fix text |
+| Listing issues | Amazon reports no errors or warnings; each one is listed with its severity and Amazon's own fix text. **Mark resolved – stale** on an issue left over from an old rejected submission stops it counting (it shows as "resolved – stale"); if Amazon raises it again after that date it counts again. **Count it again** undoes it. Nothing is sent to Amazon. |
 
 **Fix first** lists the three that matter most: Amazon's errors, then other errors, then warnings.
 
@@ -36,11 +37,13 @@ Drafts and sending are for **your own brand**: the listing's brand is on **Setti
 
 ## Draft with Scout
 
-Scout writes a new title, bullets and backend that keep your brand first and the listing's facts (it adds none), work in the converting terms it's missing, and fit Amazon's limits. WS then trims anything over a limit and cleans the backend (no title words, brands, ASINs or repeats, and at most 249 bytes). The byte count shows next to the backend field. The checks re-run on the draft (one more try if any fail), shown with the old and new side by side. Edit any field inline: the checks re-run as you type. **Save draft** keeps it.
+Scout writes a title of 75 characters or fewer that starts with your brand and then the main keyword, and puts the other key details in **Item highlights** (125 characters or fewer) when the product type has it, otherwise in the bullets. It keeps the listing's facts (it adds none), works in the converting terms it's missing, and fits Amazon's limits. WS then trims anything over a limit and cleans the backend (no title words, brands, ASINs or repeats, and at most 249 bytes). The character and byte counts show next to each field. A draft saved before the 75-character rule with a longer title is marked **Out of date – title too long**, and can't be sent until you redraft it. The checks re-run on the draft (one more try if any fail), shown with the old and new side by side. Edit any field inline: the checks re-run as you type. **Save draft** keeps it.
 
 ## Send to Amazon
 
 Nothing goes to Amazon until you press it, and never from Auto-apply, a rule or the MCP server.
+
+WS refuses to send a title over 75 characters, backend search terms over 249 bytes, or Item highlights over 125 characters or on a product type without them, even if Amazon's own check would pass; the reason shows under the button.
 
 1. **Send to Amazon** lists exactly the fields that change and their new values.
 2. **Check with Amazon** runs patchListingsItem in **VALIDATION_PREVIEW** mode: Amazon checks the change and changes nothing. Its answer and any issues are shown.

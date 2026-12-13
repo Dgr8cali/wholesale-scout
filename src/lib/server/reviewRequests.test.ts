@@ -1,8 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { SpApiClient } from "../spapi/client";
+import { shippedOrderOfV2026, SpApiClient } from "../spapi/client";
 import { __setDbForTests } from "./db";
 import { FakeDb } from "./fakeDb";
-import { advanceReviewRequests, reviewOverview, runReviewRequestsNow, setReviewsEnabled, windowClosed } from "./reviewRequests";
+import { advanceReviewRequests, compareOrderLists, reviewOverview, runReviewRequestsNow, setReviewsEnabled, windowClosed, windowNotOpen } from "./reviewRequests";
 
 const EP = "https://sellingpartnerapi-eu.amazon.com";
 const json = (b: unknown, status = 200, headers: Record<string, string> = {}) => new Response(JSON.stringify(b), { status, headers: { "content-type": "application/json", ...headers } });
@@ -14,7 +14,7 @@ const NOW = new Date("2026-12-12T10:30:00Z");
 const daysAgo = (n: number) => new Date(NOW.getTime() - n * 86_400_000).toISOString();
 
 interface Call { method: string; path: string; query: Record<string, string> }
-type Over = Partial<{ token: () => Response; orders: (q: Record<string, string>, n: number) => Response; actions: (id: string, n: number) => Response; send: (id: string, n: number) => Response }>;
+type Over = Partial<{ v2026: (q: Record<string, string>) => Response; token: () => Response; orders: (q: Record<string, string>, n: number) => Response; actions: (id: string, n: number) => Response; send: (id: string, n: number) => Response }>;
 
 /** A mocked SP-API: LWA, getOrders, getOrderItems, the solicitation actions and the request. */
 function spapi(orders: { id: string; purchase: string; delivery?: string }[], over: Over = {}) {
@@ -31,6 +31,7 @@ function spapi(orders: { id: string; purchase: string; delivery?: string }[], ov
       if (r) return r;
       return json({ payload: { Orders: orders.map((o) => ({ AmazonOrderId: o.id, PurchaseDate: o.purchase, LatestDeliveryDate: o.delivery, OrderStatus: "Shipped" })) } });
     }
+    if (url.pathname === "/orders/2026-01-01/orders" && over.v2026) return over.v2026(call.query);
     let m = url.pathname.match(/^\/orders\/v0\/orders\/([^/]+)\/orderItems$/);
     if (m) return json({ payload: { OrderItems: [{ ASIN: `ASIN-${m[1]}`, SellerSKU: "S" }] } });
     m = url.pathname.match(/^\/solicitations\/v1\/orders\/([^/]+)\/solicitations\/productReviewAndSellerFeedback$/);
@@ -205,5 +206,65 @@ describe("the window", () => {
     expect(windowClosed({ purchase_date: daysAgo(33), latest_delivery_date: daysAgo(31) }, NOW)).toBe(true);
     expect(windowClosed({ purchase_date: daysAgo(36), latest_delivery_date: null }, NOW)).toBe(false);
     expect(windowClosed({ purchase_date: daysAgo(38), latest_delivery_date: null }, NOW)).toBe(true);
+  });
+});
+
+describe("Step 7.6: Amazon's window and Orders v2026-01-01", () => {
+  // From the searchOrders example (developer-docs.amazon/sp-api/reference/searchorders.md, read 13 Dec 2026), trimmed.
+  const V2026 = (id: string, created: string, earliest: string, latest: string) => ({ orderId: id, createdTime: created, fulfillment: { fulfillmentStatus: "SHIPPED", fulfilledBy: "AMAZON", deliverByWindow: { earliestDateTime: earliest, latestDateTime: latest } }, orderItems: [{ orderItemId: "1", quantityOrdered: 1, product: { asin: "B0H9ZKYYHZ", sellerSku: "7P-8CUC-BXQ5" } }] });
+
+  it("the window opens 5 days after the earliest delivery date: before that, no Solicitations call at all", async () => {
+    expect(windowNotOpen({ earliest_delivery_date: daysAgo(4) }, NOW)).toBe(true);
+    expect(windowNotOpen({ earliest_delivery_date: daysAgo(5) }, NOW)).toBe(false);
+    expect(windowNotOpen({ earliest_delivery_date: null }, NOW)).toBe(false);
+    db.tables.review_requests = [{ order_id: "203-1", asin: "B0A", purchase_date: daysAgo(6), earliest_delivery_date: daysAgo(3), latest_delivery_date: daysAgo(1), status: "pending" }];
+    const { sp, sol } = spapi([]);
+    await advanceReviewRequests({ sp, now: NOW, force: true });
+    expect(sol()).toEqual([]);
+    expect(row("203-1")).toMatchObject({ status: "pending", last_error: null });
+  });
+
+  it("getSolicitationActionsForOrder is asked before every request, inside the window", async () => {
+    db.tables.review_requests = [{ order_id: "203-2", asin: "B0A", purchase_date: daysAgo(12), earliest_delivery_date: daysAgo(8), latest_delivery_date: daysAgo(6), status: "pending" }];
+    const { sp, calls } = spapi([]);
+    await advanceReviewRequests({ sp, now: NOW, force: true });
+    const sol = calls.filter((c) => c.path.startsWith("/solicitations"));
+    expect(sol.map((c) => c.method)).toEqual(["GET", "POST"]);
+  });
+
+  it("v2026 orders read as v0's shape: createdTime, the delivery window, the embedded ASINs", () => {
+    expect(shippedOrderOfV2026(V2026("202-1", "2024-12-25T09:15:00Z", "2024-12-27T00:00:00Z", "2024-12-30T23:59:59Z"))).toEqual({
+      orderId: "202-1", purchaseDate: "2024-12-25T09:15:00Z", earliestDeliveryDate: "2024-12-27T00:00:00Z", latestDeliveryDate: "2024-12-30T23:59:59Z", asins: ["B0H9ZKYYHZ"],
+    });
+  });
+
+  it("side by side (the default): v0 is used, v2026 is read with SHIPPED and FULFILLMENT, and the difference is stored", async () => {
+    const { sp, calls } = spapi([{ id: "203-A", purchase: daysAgo(10), delivery: daysAgo(6) }, { id: "203-B", purchase: daysAgo(9), delivery: daysAgo(5) }], {
+      v2026: () => json({ orders: [V2026("203-A", daysAgo(10), daysAgo(8), daysAgo(6)), V2026("203-C", daysAgo(9), daysAgo(8), daysAgo(5))], pagination: {} }),
+    });
+    await advanceReviewRequests({ sp, now: NOW, force: true });
+    const q = calls.find((c) => c.path === "/orders/2026-01-01/orders")!.query;
+    expect(q).toMatchObject({ marketplaceIds: "A1F83G8C2ARO7P", fulfillmentStatuses: "SHIPPED", includedData: "FULFILLMENT", maxResultsPerPage: "100" });
+    expect(rows().map((r) => r.order_id).sort()).toEqual(["203-A", "203-B"]);
+    expect(row("203-A").asin).toBe("B0H9ZKYYHZ");
+    expect(db.tables.orders_api_compare).toMatchObject([{ v0: 2, v2026: 2, only_v0: ["203-B"], only_v2026: ["203-C"], error: null }]);
+  });
+
+  it("v2026 mode uses only searchOrders; v0 mode never calls it", async () => {
+    db.tables.review_request_state[0].orders_api = "v2026";
+    const a = spapi([], { v2026: () => json({ orders: [V2026("203-Z", daysAgo(10), daysAgo(8), daysAgo(6))] }) });
+    await advanceReviewRequests({ sp: a.sp, now: NOW, force: true });
+    expect(a.calls.some((c) => c.path.startsWith("/orders/v0"))).toBe(false);
+    expect(row("203-Z")).toMatchObject({ asin: "B0H9ZKYYHZ" });
+    db.tables.review_request_state[0].orders_api = "v0";
+    db.tables.review_request_state[0].lease_until = null;
+    const b = spapi([], { v2026: () => { throw new Error("must not be called"); } });
+    await advanceReviewRequests({ sp: b.sp, now: NOW, force: true });
+    expect(b.calls.some((c) => c.path.startsWith("/orders/2026"))).toBe(false);
+  });
+
+  it("compareOrderLists: same instant in other formats isn't a difference", () => {
+    const c = compareOrderLists([{ orderId: "1", purchaseDate: "2026-12-01T10:00:00Z", latestDeliveryDate: "2026-12-05T00:00:00.000Z" }], [{ orderId: "1", purchaseDate: "2026-12-01T10:00:00.000Z", latestDeliveryDate: "2026-12-06T00:00:00Z" }]);
+    expect(c.mismatched).toEqual([{ orderId: "1", field: "latestDeliveryDate", v0: "2026-12-05T00:00:00.000Z", v2026: "2026-12-06T00:00:00Z" }]);
   });
 });
