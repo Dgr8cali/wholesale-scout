@@ -10,8 +10,8 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { api } from "@/lib/ui/client";
 import { useDirty } from "@/lib/ui/useDirty";
 
-interface S { lowStockDefault: number; coverTargetDays: number; leadBufferDays: number; restockSafetyDays: number; restockTargetDays: number; supplierTransitDays: number; fbaTransitDays: number; fbaCheckinDays: number }
-const KEYS: (keyof S)[] = ["lowStockDefault", "coverTargetDays", "leadBufferDays", "restockSafetyDays", "restockTargetDays", "supplierTransitDays", "fbaTransitDays", "fbaCheckinDays"];
+interface S { lowStockDefault: number; coverTargetDays: number; leadBufferDays: number; restockSafetyDays: number; restockTargetDays: number; supplierTransitDays: number; fbaTransitDays: number; fbaCheckinDays: number; wholesaleLeadDays: number; cautiousReorderDays: number }
+const KEYS: (keyof S)[] = ["lowStockDefault", "coverTargetDays", "leadBufferDays", "restockSafetyDays", "restockTargetDays", "supplierTransitDays", "fbaTransitDays", "fbaCheckinDays", "wholesaleLeadDays", "cautiousReorderDays"];
 
 /** The Stock workspace's settings: the low-stock default, Reorder's cover and buffer, and the restock plan's safety stock, target cover and default lead times. */
 export function StockSettingsTab() {
@@ -72,6 +72,8 @@ export function StockSettingsTab() {
         {field("supplierTransitDays", "Supplier to home (days)", "Transit after the supplier's lead time. Default 0")}
         {field("fbaTransitDays", "Home to FBA (days)", "Carrier time to Amazon's warehouse. Default 3")}
         {field("fbaCheckinDays", "FBA check-in (days)", "From delivery until Amazon can sell it. Default 7")}
+        {field("wholesaleLeadDays", "Wholesale lead time (days)", "A wholesale supplier with no lead time saved. Private label uses 14. Default 5")}
+        {field("cautiousReorderDays", "Cautious reorder days", "A first order, or one on a low-confidence rate, covers this many days, not the target. Default 30")}
       </div>
     </section>
   );

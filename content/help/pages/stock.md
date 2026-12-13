@@ -28,7 +28,7 @@ Amazon's own sales come from the orders sync, so they're never typed in either. 
 | **Reorder** | When each item needs ordering again and how many: the reorder point, the suggested quantity, and **due** / **soon** / **ok**. **Create purchase** opens the order form ready filled |
 | **Import** | From StockPilot (its raw table export) or a CSV of items, previewed before anything is written: [Stock: importing from StockPilot](/help/howto/stock-importing-from-stockpilot) |
 
-**Settings → Stock** holds the low-stock default (10 units), the days of cover a reorder buys (30), the reorder lead-time buffer (7 days), and the restock plan's safety stock (14 days), target cover (60 days) and default lead times (supplier → home 0, home → FBA 3, FBA check-in 7 days). On [Today](/help/pages/home), **Restock now** counts the SKUs to act on now (send now, reorder now, out of stock while selling), and each is a step.
+**Settings → Stock** holds the low-stock default (10 units), the days of cover a reorder buys (30), the reorder lead-time buffer (7 days), and the restock plan's safety stock (14 days), target cover (60 days) default lead times (supplier → home 0, home → FBA 3, FBA check-in 7 days, a wholesale supplier's lead time 5 days) and the cautious reorder days (30: a first or low-confidence reorder's cover). On [Today](/help/pages/home), **Restock now** counts the SKUs to act on now (send now, reorder now, out of stock while selling), and each is a step.
 
 ## Purchases: from ordered to received
 

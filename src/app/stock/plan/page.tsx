@@ -14,13 +14,15 @@ import { Kpi } from "@/components/ui/kpi";
 import { PageHeader } from "@/components/ui/page-header";
 import { TableSkeleton } from "@/components/ui/skeletons";
 import { StatusChip, type Tone } from "@/components/ui/status-chip";
-import type { RestockPlan, RestockRow } from "@/lib/server/restock";
-import { NOW_STATUSES, STATUS_LABEL, STATUS_RANK, type RestockStatus } from "@/lib/stock/restock";
+import { CONFIDENCE_LABEL, NOW_STATUSES, STATUS_LABEL, STATUS_RANK, type Confidence, type RestockStatus } from "@/lib/stock/restock";
+import type { RestockPlan, RestockRow, RestockSupplier } from "@/lib/server/restock";
+import type { StockSettings } from "@/lib/server/stock";
 import { api, gbp } from "@/lib/ui/client";
 
 const TONE: Record<RestockStatus, Tone> = {
   out: "bad", send_now: "bad", reorder_now: "bad", send_soon: "warn", reorder_soon: "warn", overstock: "info", ok: "good", no_sales: "neutral",
 };
+const CONF_TONE: Record<Confidence, Tone> = { high: "good", medium: "warn", low: "bad" };
 const FROM = { item: "this product", supplier: "the supplier", default: "Settings → Stock" } as const;
 const crumbs = [{ label: "Stock", href: "/stock/levels" }, { label: "Restock and purchases" }, { label: "Plan" }];
 const d1 = (n: number | null | undefined) => (n == null ? "—" : n >= 10 ? String(Math.round(n)) : n.toFixed(1));
@@ -90,10 +92,15 @@ export default function RestockPlanPage() {
     {
       id: "rate", header: "Units a day", numeric: true, sortValue: (r) => r.rate.perDay,
       cell: (r) => (
-        <span title={r.rate.windows.map((w) => `${w.days} days ×${w.weight}: ${w.units} units over ${w.counted} days${w.excluded ? ` (${w.excluded} sold out, left out)` : ""}`).join("\n")}>
+        <span className="block max-w-48" title={[r.rate.confidenceWhy, ...r.rate.windows.map((w) => `${w.days} days${r.rate.basis === "weighted" ? ` ×${w.weight}` : ""}: ${w.units} units over ${w.counted} days (${w.inStock} in stock${w.out ? `, ${w.out} sold out` : ""}${w.notLaunched ? `, ${w.notLaunched} before launch` : ""}${w.unknown ? `, ${w.unknown} unknown` : ""})`)].join("\n")}>
           {d1(r.rate.perDay)}
-          <span className="block text-xs text-muted-foreground">FBA {d1(Math.max(r.rate.fba14, r.rate.fba30))}</span>
+          <span className="block text-xs text-muted-foreground">FBA {d1(Math.max(r.rate.fba14, r.rate.fba30))}{r.rate.basis === "90-day" ? " · 90-day rate" : ""}</span>
+          <span className="mt-0.5 block"><StatusChip tone={CONF_TONE[r.rate.confidence]}>{CONFIDENCE_LABEL[r.rate.confidence]} confidence</StatusChip></span>
+          <span className="num block text-xs text-muted-foreground">in stock {r.rate.windows.map((w) => `${w.inStock}/${w.days}`).join(" · ")}</span>
           {r.rate.excludedDays > 0 && <span className="block text-xs text-warn-ink">{r.rate.excludedDays} sold-out day{r.rate.excludedDays === 1 ? "" : "s"} left out</span>}
+          {r.rate.notLaunchedDays > 0 && <span className="block text-xs text-muted-foreground">{r.rate.notLaunchedDays} days before launch left out</span>}
+          {r.rate.unknownDays > 0 && <span className="block text-xs text-muted-foreground">{r.rate.unknownDays} days with no ledger data</span>}
+          {r.buyBox && <span className="block text-xs text-muted-foreground">Buy Box {Math.round(r.buyBox.share * 100)}% over {r.buyBox.days} in-stock days. Rate assumes similar Buy Box share</span>}
         </span>
       ),
     },
@@ -129,6 +136,7 @@ export default function RestockPlanPage() {
           <span className="font-semibold">{r.plan.reorder.qty}</span>
           <span className="block text-xs text-muted-foreground">by {shortDate(r.plan.reorder.orderBy)}</span>
           <span className="block text-xs text-muted-foreground">{r.plan.reorder.cash != null ? gbp(r.plan.reorder.cash) : "no unit cost"}</span>
+          {r.plan.reorder.fullQty != null && <span className="block text-xs text-warn-ink" title={r.plan.reorder.cappedWhy ?? undefined}>Full plan: {r.plan.reorder.fullQty} units</span>}
         </span>
       ) : r.plan.overstock ? (
         <span className="text-xs">
@@ -138,7 +146,15 @@ export default function RestockPlanPage() {
         </span>
       ) : "—",
     },
-    { id: "risk", header: "£ at risk", numeric: true, sortValue: (r) => r.plan.atRisk, cell: (r) => (r.plan.atRisk > 0 ? <span title={`${Math.round(r.plan.daysAtRisk)} days out × ${d1(r.rate.perDay)} a day × ${gbp(r.profitPerUnit)} profit a unit`}>{gbp(r.plan.atRisk)}</span> : "—") },
+    {
+      id: "risk", header: "£ at risk", numeric: true, sortValue: (r) => r.plan.atRisk,
+      cell: (r) => (
+        <span title={r.margin ? `${Math.round(r.plan.daysAtRisk)} days out × ${d1(r.rate.perDay)} a day × ${gbp(r.margin.perUnit)} margin a unit (price ${gbp(r.margin.price)} − Amazon fees ${gbp(r.margin.fees)} − landed ${gbp(r.margin.landed)}, before ads, over ${r.margin.units} units sold in 90 days)` : "No sales with a landed cost in the last 90 days: no margin to go on"}>
+          {r.plan.atRisk > 0 ? gbp(r.plan.atRisk) : "—"}
+          <span className="block text-xs text-muted-foreground">{r.margin ? `margin ${gbp(r.margin.perUnit)}/unit` : "no margin"}</span>
+        </span>
+      ),
+    },
     {
       id: "lead", header: "Lead times", sortValue: (r) => r.lead.supplierDays + r.lead.transitDays,
       cell: (r) => (
@@ -169,11 +185,12 @@ export default function RestockPlanPage() {
         crumbs={crumbs}
         subtitle={`${now} to act on now · ${soon} soon · ${d.counts.overstock} overstock · worked out ${new Date(d.generatedAt).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })}`}
         info={<>
-          <p><b>Units a day</b>: the last 14 days ×0.5, 30 days ×0.3 and 90 days ×0.2, all channels, leaving out the days FBA had nothing to sell (from Amazon&apos;s inventory ledger{d.ledgerTo ? `, to ${shortDate(d.ledgerTo)}` : ""}), so a sell-out doesn&apos;t look like low demand. FBA&apos;s own rate is the faster of its 14 and 30 days.</p>
-          <p><b>Send to FBA</b> when FBA cover (counting inbound and what you marked sent) is under home → FBA + check-in + {S.restockSafetyDays} safety days, and there&apos;s stock at home: enough for {S.restockTargetDays} days at FBA, in whole cases, up to what&apos;s at home. <b>Reorder</b> when total cover (counting what&apos;s on order) is under the full lead time + {S.restockSafetyDays} days: enough for {S.restockTargetDays} days after it arrives, rounded up to the case pack and MOQ. <b>Soon</b>: due within 7 days. <b>Overstock</b>: over 180 days of cover.</p>
-          <p><b>£ at risk</b>: the days likely without stock if nothing is done × units a day × profit a unit. Nothing here goes to Amazon: create the shipment in Seller Central, then mark it sent.</p>
+          <p><b>Units a day</b>: the last 14 days ×0.5, 30 days ×0.3 and 90 days ×0.2, all channels, leaving out the days FBA had nothing to sell and the days before its first stock at FBA (from Amazon&apos;s inventory ledger{d.ledgerTo ? `, to ${shortDate(d.ledgerTo)}` : ""}; a day with no ledger data counts, as unknown). With under 14 in-stock days in the last 30, the 90-day rate is used. <b>Confidence</b> is low under 21 in-stock days in 90, medium on the 90-day rate or under 7 in-stock days in 14, else high. FBA&apos;s own rate is the faster of its 14 and 30 days. Wholesale rows show your Buy Box share over the in-stock days.</p>
+          <p><b>Send to FBA</b> when FBA cover (counting inbound and what you marked sent) is under home → FBA + check-in + {S.restockSafetyDays} safety days, and there&apos;s stock at home: enough for {S.restockTargetDays} days at FBA, in whole cases, up to what&apos;s at home. <b>Reorder</b> when total cover (counting what&apos;s on order) is under the full lead time + {S.restockSafetyDays} days: enough for {S.restockTargetDays} days after it arrives, rounded up to the case pack and MOQ. A first order, one never reordered, or one on a low-confidence rate covers {S.cautiousReorderDays} days instead (<b>Full plan</b> shows the uncapped quantity). <b>Soon</b>: due within 7 days. <b>Overstock</b>: over 180 days of cover.</p>
+          <p><b>£ at risk</b>: the days likely without stock if nothing is done × units a day × the contribution margin a unit before ads (sale price − Amazon fees − landed cost, last 90 days): a stock-out loses the organic sales too. Nothing here goes to Amazon: create the shipment in Seller Central, then mark it sent.</p>
         </>}
       />
+      {d.noLeadSuppliers.length > 0 && <SupplierLeadBanner suppliers={d.noLeadSuppliers} settings={S} onSaved={reload} />}
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         <Kpi label="To act on now" value={String(now)} hint="send now, reorder now or out of stock" icon={<CalendarClockIcon />} />
         <Kpi label="Cash for reorders" value={gbp(cash, 0)} hint="landed cost of every reorder suggested" />
@@ -297,5 +314,40 @@ function LeadDialog({ row, onClose, onDone }: { row: RestockRow; onClose: () => 
         </form>
       </DialogContent>
     </Dialog>
+  );
+}
+
+/** Suppliers in use with no lead time saved: each editable here (supplier lead time, supplier → home transit). */
+function SupplierLeadBanner({ suppliers, settings, onSaved }: { suppliers: RestockSupplier[]; settings: StockSettings; onSaved: () => void }) {
+  const [v, setV] = useState<Record<string, { lead: string; transit: string }>>(() => Object.fromEntries(suppliers.map((s) => [s.id, { lead: "", transit: s.transitDays != null ? String(s.transitDays) : "" }])));
+  const [busy, setBusy] = useState<string | null>(null);
+  async function save(s: RestockSupplier) {
+    const x = v[s.id];
+    setBusy(s.id);
+    try {
+      await api("/api/stock/restock", { method: "POST", json: { action: "supplier", supplierId: s.id, fields: { lead_time_days: x.lead.trim() === "" ? null : Number(x.lead), transit_days: x.transit.trim() === "" ? null : Number(x.transit) } } });
+      toast.success(`${s.name}: lead time saved`);
+      onSaved();
+    } catch (e) { toast.error((e as Error).message); } finally { setBusy(null); }
+  }
+  return (
+    <section className="panel space-y-3 border-warn/40 p-4" aria-label="Suppliers with no lead time">
+      <div>
+        <p className="font-medium">{suppliers.length} supplier{suppliers.length === 1 ? " has" : "s have"} no lead time saved</p>
+        <p className="text-meta text-muted-foreground">Their products use the default: {settings.wholesaleLeadDays} days for wholesale, 14 for private label (Settings → Stock). Save each supplier&apos;s own times for better dates.</p>
+      </div>
+      <ul className="space-y-2">
+        {suppliers.map((s) => (
+          <li key={s.id}>
+            <form className="flex flex-wrap items-end gap-3" onSubmit={(e) => { e.preventDefault(); save(s); }}>
+              <span className="min-w-40 text-sm font-medium">{s.name}<span className="block text-xs font-normal text-muted-foreground">{s.wholesale ? "wholesale" : "private label"}</span></span>
+              <label className="grid gap-1"><span className="field-label">Lead time (days)</span><Input className="num w-28" type="number" min={0} max={365} value={v[s.id].lead} placeholder={String(s.wholesale ? settings.wholesaleLeadDays : 14)} onChange={(e) => setV({ ...v, [s.id]: { ...v[s.id], lead: e.target.value } })} /></label>
+              <label className="grid gap-1"><span className="field-label">Supplier to home (days)</span><Input className="num w-28" type="number" min={0} max={365} value={v[s.id].transit} placeholder={String(settings.supplierTransitDays)} onChange={(e) => setV({ ...v, [s.id]: { ...v[s.id], transit: e.target.value } })} /></label>
+              <Button type="submit" size="sm" variant="secondary" disabled={v[s.id].lead.trim() === ""} loading={busy === s.id}>Save</Button>
+            </form>
+          </li>
+        ))}
+      </ul>
+    </section>
   );
 }

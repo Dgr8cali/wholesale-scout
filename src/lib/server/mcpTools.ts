@@ -303,19 +303,23 @@ const readTools: ToolDef[] = [
   },
   {
     name: "get_restock_plan", title: "Restock plan", write: false, changesAmazon: false,
-    description: `The restock plan (Stock → Restock and purchases → Plan), per SKU by urgency then £ at risk: status (out of stock while selling, send now, reorder now, send soon, reorder soon, overstock, ok, no sales), units a day (14/30/90-day weighted, all channels; FBA alongside) with the sold-out days left out of the rate, stock by place, total and FBA days of cover, the send to FBA (qty, send-by date) and the supplier reorder (qty, order-by date, cash), overstock with FBA storage a month, £ at risk, lead times and where each comes from. WS never creates a shipment or an order: the seller does. ${READ}`,
+    description: `The restock plan (Stock → Restock and purchases → Plan), per SKU by urgency then £ at risk: status (out of stock while selling, send now, reorder now, send soon, reorder soon, overstock, ok, no sales), units a day (14/30/90-day weighted, or the 90-day rate when the last 30 days had under 14 in-stock days; all channels; FBA alongside) with sold-out and pre-launch days left out, confidence (high/medium/low) and in-stock days, wholesale Buy Box share, stock by place, total and FBA days of cover, the send to FBA (qty, send-by date) and the supplier reorder (qty, capped at the cautious days for a first order or a low-confidence rate with the full plan alongside, order-by date, cash), overstock with FBA storage a month, £ at risk (contribution margin before ads), lead times and where each comes from. WS never creates a shipment or an order: the seller does. ${READ}`,
     input: { status: z.enum([...RESTOCK_STATUSES, "all"]).default("all"), limit: limitArg(50, 200), offset: offsetArg },
     run: async (a, ctx) => {
       const p = await restockPlan(ctx.now ?? new Date());
       const rows = p.rows.filter((r) => a.status === "all" || r.plan.status === a.status).map((r) => ({
         sku: r.sku, asin: r.asin, name: r.name, status: r.plan.status, status_label: STATUS_LABEL[r.plan.status], why: r.plan.why,
-        units_per_day: r.rate.perDay, fba_units_per_day: Math.max(r.rate.fba14, r.rate.fba30), sold_out_days_excluded: r.rate.excludedDays,
+        units_per_day: r.rate.perDay, fba_units_per_day: Math.max(r.rate.fba14, r.rate.fba30), rate_basis: r.rate.basis,
+        confidence: r.rate.confidence, confidence_why: r.rate.confidenceWhy,
+        in_stock_days: { last_14: r.rate.windows[0].inStock, last_30: r.rate.windows[1].inStock, last_90: r.rate.windows[2].inStock },
+        sold_out_days_excluded: r.rate.excludedDays, not_launched_days_excluded: r.rate.notLaunchedDays, unknown_days: r.rate.unknownDays,
+        buy_box_share: r.buyBox ? { share: r.buyBox.share, checks: r.buyBox.checks, note: "Rate assumes similar Buy Box share" } : null,
         stock: { fba_sellable: r.stock.fbaSellable, fba_reserved: r.stock.fbaReserved, fba_inbound: r.stock.fbaInbound, marked_sent: r.pendingToFba, home: r.stock.home, tiktok_fbt: r.stock.tiktokFbt, on_order: r.onOrder },
         total_cover_days: r.plan.totalCoverDays, fba_cover_days: r.plan.fbaCoverDays,
         send_to_fba: r.plan.send ? { qty: r.plan.send.qty, send_by: r.plan.send.sendBy, capped_by_home_stock: r.plan.send.capped } : null,
-        reorder: r.plan.reorder ? { qty: r.plan.reorder.qty, order_by: r.plan.reorder.orderBy, cash_gbp: r.plan.reorder.cash, full_lead_days: r.plan.reorder.fullLeadDays } : null,
+        reorder: r.plan.reorder ? { qty: r.plan.reorder.qty, full_plan_qty: r.plan.reorder.fullQty, capped_why: r.plan.reorder.cappedWhy, order_by: r.plan.reorder.orderBy, cash_gbp: r.plan.reorder.cash, full_lead_days: r.plan.reorder.fullLeadDays } : null,
         overstock: r.plan.overstock ? { fba_units: r.plan.overstock.fbaUnits, storage_gbp_month: r.plan.overstock.storageMonth } : null,
-        at_risk_gbp: r.plan.atRisk, profit_per_unit_gbp: r.profitPerUnit, unit_cost_gbp: r.unitCost,
+        at_risk_gbp: r.plan.atRisk, margin_before_ads_gbp: r.margin ? { per_unit: r.margin.perUnit, price: r.margin.price, amazon_fees: r.margin.fees, landed: r.margin.landed, units: r.margin.units } : null, unit_cost_gbp: r.unitCost,
         lead_times: { supplier_days: r.lead.supplierDays, supplier_to_home_days: r.lead.transitDays, home_to_fba_days: r.lead.fbaTransitDays, fba_checkin_days: r.lead.checkinDays, from: r.lead.from },
         case_pack: r.casePack, moq: r.moq, supplier: r.supplier?.name ?? null,
       }));

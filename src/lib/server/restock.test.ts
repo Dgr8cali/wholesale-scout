@@ -57,13 +57,15 @@ describe("restockPlan", () => {
     // 10 at FBA at 2 a day: 5 days' cover, under 3 + 7 + 14. 60 days' worth less 10, in whole cases of 12.
     expect(by.get("PILL")!.plan).toMatchObject({ status: "send_now", send: { qty: 120, capped: false } });
     expect(by.get("PILL")!.lead).toMatchObject({ supplierDays: 10, from: { supplierDays: "supplier", checkinDays: "default" } });
-    // 5 at home at 1 a day, 14 days' lead + 14 safety: reorder enough for 14 + 60 days, £2 each.
-    expect(by.get("BELT")!.plan).toMatchObject({ status: "reorder_now", reorder: { qty: 69, cash: 138 } });
+    // 5 at home at 1 a day, 14 days' lead + 14 safety: a first order, so 14 + 30 days (full plan 14 + 60), £2 each.
+    expect(by.get("BELT")!.plan).toMatchObject({ status: "reorder_now", reorder: { qty: 39, fullQty: 69, cash: 78, cappedWhy: "A first order: capped at 30 days of cover" } });
     // Amazon-only SKU with no stock item: 500 days of cover.
     expect(by.get("OVER")).toMatchObject({ key: `asin:${C}`, itemId: null, plan: { status: "overstock" } });
     expect(p.rows.map((r) => r.plan.status)).toEqual(["send_now", "reorder_now", "overstock"]);
     expect(p.counts).toMatchObject({ send_now: 1, reorder_now: 1, overstock: 1, ok: 0 });
-    expect(JSON.stringify(db.tables)).toBe(before);
+    // Nothing written: every table as it was (reads only add empty tables to the fake).
+    const after = Object.fromEntries(Object.entries(db.tables).filter(([k, v]) => k in JSON.parse(before) || v.length));
+    expect(JSON.stringify(after)).toBe(before);
     expect(m.getSpApi).not.toHaveBeenCalled();
   });
 
@@ -75,6 +77,67 @@ describe("restockPlan", () => {
     expect(by.get("PILL")!.plan.send).toBeNull();
     expect(by.get("BELT")).toMatchObject({ onOrder: 100 });
     expect(by.get("BELT")!.plan.reorder).toBeNull();
+  });
+});
+
+describe("7.3b accuracy", () => {
+  it("days before the first FBA receipt are 'not launched', not sold out; few in-stock days: low confidence and a cautious order", async () => {
+    const D = "B0LAUNCH01";
+    db.tables.stock_items.push({ id: "i3", sku: "NEW", name: "New launch", asin: D, status: "active", archived_at: null, supplier_id: null, unit_cost: 3, lead_time_days: 20 });
+    db.tables.amazon_inventory.push({ sku: "NEW", asin: D, fulfillable: 2, reserved: 0, inbound: 0 });
+    // Launched 18 days ago with 38 units; 2 a day since; the ledger read covers the whole window.
+    db.tables.reimb_ledger.push({ row_key: "r1", asin: D, date: day(18), quantity: 38, disposition: "SELLABLE", event_type: "Receipts" });
+    for (let i = 1; i <= 18; i++) {
+      db.tables.amazon_sales.push({ asin: D, day: day(i), channel: "Amazon", units: 2 });
+      db.tables.reimb_ledger.push({ row_key: `s${i}`, asin: D, date: day(i), quantity: -2, disposition: "SELLABLE", event_type: "Shipments" });
+    }
+    db.tables.reimb_reports = [{ id: "w1", kind: "ledger", status: "done", window_start: `${day(120)}T00:00:00Z`, window_end: `${day(0)}T00:00:00Z` }];
+    const r = (await restockPlan(NOW)).rows.find((x) => x.sku === "NEW")!;
+    expect(r.rate).toMatchObject({ perDay: 2, excludedDays: 0, notLaunchedDays: 72, unknownDays: 0, confidence: "low", basis: "weighted" });
+    expect(r.rate.windows.map((w) => w.inStock)).toEqual([14, 18, 18]);
+    // 2 a day, 22 days' cover against 20 + 3 + 7 + 14: capped at 30 days after the lead time.
+    expect(r.plan.reorder).toMatchObject({ qty: 2 * (30 + 30) - 2, fullQty: 2 * (30 + 60) - 2, cappedWhy: "Low confidence in the rate: capped at 30 days of cover" });
+  });
+
+  it("a day with no ledger read is unknown, not sold out", async () => {
+    db.tables.amazon_inventory[0].fulfillable = 0;
+    db.tables.amazon_sales = db.tables.amazon_sales.filter((x) => !(x.asin === A && String(x.day) >= day(20)));
+    db.tables.reimb_ledger.push({ row_key: "r0", asin: A, date: day(200), quantity: 500, disposition: "SELLABLE", event_type: "Receipts" });
+    const pill = async () => (await restockPlan(NOW)).rows.find((x) => x.sku === "PILL")!.rate;
+    expect(await pill()).toMatchObject({ unknownDays: 20, excludedDays: 0 });
+    db.tables.reimb_reports = [{ id: "w1", kind: "ledger", status: "done", window_start: `${day(120)}T00:00:00Z`, window_end: `${day(0)}T00:00:00Z` }];
+    expect(await pill()).toMatchObject({ unknownDays: 0, excludedDays: 20 });
+  });
+
+  it("£ at risk on the contribution margin before ads, shown on the row", async () => {
+    m.profitResult.mockResolvedValue({ result: { orders: [
+      { asin: B, date: day(3), kind: "sale", units: 2, sales: 30, promotions: 0, fees: 9, adCost: 8, landed: 4, profit: 9 },
+    ], lossDays: [] } });
+    const belt = (await restockPlan(NOW)).rows.find((x) => x.sku === "BELT")!;
+    expect(belt.margin).toMatchObject({ perUnit: 8.5, price: 15, fees: 4.5, landed: 2, units: 2 });
+    expect(belt.plan.atRisk).toBe(Math.round(belt.plan.daysAtRisk * 1 * 8.5 * 100) / 100);
+  });
+
+  it("wholesale: Buy Box share over the in-stock days; lead-time defaults 5 wholesale, 14 private label; suppliers with none listed", async () => {
+    const snap = (ago: number, mine: boolean) => ({ id: `x${ago}${mine}`, asin: A, checked_at: `${day(ago)}T09:00:00Z`, offers: [{ sellerId: "ME", fba: true, landed: 10, buyBox: mine, me: true }, { sellerId: "X", fba: true, landed: 10, buyBox: !mine, me: false }] });
+    db.tables.listing_offer_snapshots = [snap(1, true), snap(2, true), snap(3, true), snap(4, false)];
+    db.tables.suppliers.push({ id: "sup2", name: "Box Co", kind: "wholesaler", source_type: "upload", delivery_days: null }, { id: "sup3", name: "Factory", kind: "manufacturer", source_type: "manual", delivery_days: null });
+    Object.assign(db.tables.stock_items[1], { supplier_id: "sup2", lead_time_days: null });
+    db.tables.stock_items.push({ id: "i4", sku: "PL", name: "Own brand", asin: "B0OWNBRAND", status: "active", archived_at: null, supplier_id: "sup3", unit_cost: 1, lead_time_days: null });
+    db.tables.listing_watch_products = [{ asin: "B0OWNBRAND", product_type: "own_brand" }];
+    const p = await restockPlan(NOW);
+    const by = new Map(p.rows.map((r) => [r.sku, r]));
+    expect(by.get("PILL")).toMatchObject({ wholesale: true, buyBox: { share: 0.75, checks: 4, days: 4 } });
+    expect(by.get("BELT")!.lead).toMatchObject({ supplierDays: 5, from: { supplierDays: "default" } });
+    expect(by.get("PL")!.lead).toMatchObject({ supplierDays: 14, from: { supplierDays: "default" } });
+    expect(by.get("PL")!.buyBox).toBeNull();
+    expect(p.noLeadSuppliers.map((x) => x.name).sort()).toEqual(["Box Co", "Factory"]);
+  });
+
+  it("reordered before: no cautious cap", async () => {
+    db.tables.purchases.push({ id: "p1", stock_item_id: "i2", asin: B, units: 50, status: "received" }, { id: "p2", stock_item_id: "i2", asin: B, units: 50, status: "received" });
+    const belt = (await restockPlan(NOW)).rows.find((x) => x.sku === "BELT")!;
+    expect(belt).toMatchObject({ purchases: 2, plan: { reorder: { qty: 69, fullQty: null } } });
   });
 });
 

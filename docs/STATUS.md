@@ -1,7 +1,7 @@
 # Wholesale Scout: status
 
 Read this first in a new session. Keep it current: every commit that changes a feature updates
-it (what's built, the backlog, the rough edges). Last updated: 3 Jan 2027 (step 7.3: the restock planner in Stock → Restock and purchases → Plan: demand without sold-out days, send to FBA and reorder recommendations with dates, cash and £ at risk, overstock with FBA storage, Mark sent to FBA and Add to purchase (WS only, nothing to Amazon), one Today line per "now" SKU, the daily Restock email and get_restock_plan in the MCP server; before that, step 7.2d: sidebar readability: sentence-case coloured section headings, 16px between sections, Find products collapsible and remembered, "Your products" and no ampersands in nav labels; the cover chips follow the stock guard's saved thresholds; before that, step 7.2c: days of cover split into total cover and FBA cover, the stock guard reading FBA cover at the faster of 14 and 30 days; the date-range picker on Profit; Reimbursements respect Amazon's verdict: customer-damaged returns For review, a 10-day wait, a portal link and the TRID; before that, step 7.2b: one days of cover and one profit figure on All products and the product page, a date-range picker, the sidebar fits 1366×700, the target ACoS's source in the product header, and the inbound shortfall check reading Fulfillment Inbound v0 for shipments v2024-03-20 doesn't return; before that, step 7.2: the FBA reimbursement finder, read-only, in Money → Profit → Reimbursements, with get_reimbursements in the MCP server; the Profit goal harvests; Defend only for your own brand, with My brands in Settings → Business; before that, navigation reorganised: daily use first, one home per concept, 15 sidebar links, every old address redirected; before that, Ads goal modes, step 7.1: one goal per product from its break-even ACoS, every product on Custom, previews, launch-plan suggestions, set_product_goal in the MCP server; before that, stock in the MCP product tools; the MCP server: Claude, as a claude.ai custom connector, uses WS at /mcp with OAuth 2.1; 13 read tools and 11 write tools through the UI's own functions, logged as source 'mcp'; Settings → Security → Connected apps).
+it (what's built, the backlog, the rough edges). Last updated: 3 Jan 2027 (step 7.3b: restock planner accuracy: in-stock days and confidence per row, the 90-day rate when the last 30 days had under 14 in stock, days before launch and days with no ledger data no longer counted as sold out, wholesale Buy Box share, a cautious cap on first and low-confidence reorders, £ at risk on the margin before ads, and a banner of suppliers with no lead time; before that, step 7.3: the restock planner in Stock → Restock and purchases → Plan: demand without sold-out days, send to FBA and reorder recommendations with dates, cash and £ at risk, overstock with FBA storage, Mark sent to FBA and Add to purchase (WS only, nothing to Amazon), one Today line per "now" SKU, the daily Restock email and get_restock_plan in the MCP server; before that, step 7.2d: sidebar readability: sentence-case coloured section headings, 16px between sections, Find products collapsible and remembered, "Your products" and no ampersands in nav labels; the cover chips follow the stock guard's saved thresholds; before that, step 7.2c: days of cover split into total cover and FBA cover, the stock guard reading FBA cover at the faster of 14 and 30 days; the date-range picker on Profit; Reimbursements respect Amazon's verdict: customer-damaged returns For review, a 10-day wait, a portal link and the TRID; before that, step 7.2b: one days of cover and one profit figure on All products and the product page, a date-range picker, the sidebar fits 1366×700, the target ACoS's source in the product header, and the inbound shortfall check reading Fulfillment Inbound v0 for shipments v2024-03-20 doesn't return; before that, step 7.2: the FBA reimbursement finder, read-only, in Money → Profit → Reimbursements, with get_reimbursements in the MCP server; the Profit goal harvests; Defend only for your own brand, with My brands in Settings → Business; before that, navigation reorganised: daily use first, one home per concept, 15 sidebar links, every old address redirected; before that, Ads goal modes, step 7.1: one goal per product from its break-even ACoS, every product on Custom, previews, launch-plan suggestions, set_product_goal in the MCP server; before that, stock in the MCP product tools; the MCP server: Claude, as a claude.ai custom connector, uses WS at /mcp with OAuth 2.1; 13 read tools and 11 write tools through the UI's own functions, logged as source 'mcp'; Settings → Security → Connected apps).
 
 Wholesale Scout is a single-user Amazon UK seller's workbench: Next.js 16 (App Router, `proxy.ts`
 sign-in gate: passkeys, email links, extension tokens), self-hosted Supabase (Postgres, RLS on, service-role access from the server only),
@@ -677,6 +677,29 @@ Resend), `ALERT_EMAIL_TO`; a test email from Settings → Notifications reached 
 the server: Netcup blocks outbound mail ports (from the host, `mail.dgr8cali.co.uk` timed out on 465 and 587 on 20 Dec), and Resend
 sends over HTTPS. The SMTP path stays in the code and would be preferred again if `SMTP_HOST/USER/PASS` were set.
 
+## Restock planner accuracy (3 Jan 2027)
+
+Step 7.3b. No migration (two new `stock_settings` keys).
+- **Day states** (`fbaDayStates`): in stock / sold out / not launched / unknown. Launch = the first of the ASIN's first
+  ledger `Receipts` (all time), first FBA sale, first day with sellable stock; empty days before it are not launched
+  (left out of the rate, not counted as sold out). Days outside every done `reimb_reports` ledger window are unknown
+  (counted in the rate, not in-stock days). A day with FBA sales is always in stock.
+- **Confidence** (`demandRate`): in-stock days per window on each row. Under 14 in the last 30 → the 90-day in-stock
+  rate (`basis: "90-day"`); under 7 in the last 14 → that window leaves the weighting (one day's sales was setting half
+  of Lifeproof's rate); under 21 in 90 → Low; 90-day basis or thin 14 → Medium; else High.
+- **Buy Box share** for wholesale listings (Listing watch's type): `buyBoxShare` over `listing_offer_snapshots` on
+  in-stock days in the last 90, shown with "Rate assumes similar Buy Box share".
+- **Cautious cap**: a reorder for a SKU with under 2 purchases recorded, or a Low-confidence rate, covers
+  `cautiousReorderDays` (Settings → Stock, 30) after the lead time; `fullQty` is the uncapped "Full plan".
+- **£ at risk** on `contributionMargin` (sale price after promotions − Amazon fees − landed cost; the item's unit cost
+  when an order has none; last 90 days' Profit orders), shown on the row.
+- **Lead times**: wholesale (a wholesaler supplier, or a wholesale listing) defaults to `wholesaleLeadDays` (5), private
+  label to 14; the Plan tab's banner lists suppliers in use with no lead time, each with inline lead time and supplier →
+  home transit. MCP `get_restock_plan` returns confidence, in-stock days, Buy Box share, full plan and the margin.
+- **Tests**: `lib/stock/restock.test.ts` (day states, confidence and the 90-day rate, the thin 14-day window, the cap,
+  the margin), `lib/server/restock.test.ts` (not launched, unknown, margin, Buy Box share, lead-time defaults and the
+  banner's list, reordered SKUs uncapped), `mcpTools.test.ts`.
+
 ## Restock planner (3 Jan 2027)
 
 Step 7.3. Migration 20270103000100 (stock_items and suppliers gain `transit_days`, `fba_transit_days`, `fba_checkin_days`,
@@ -1224,7 +1247,7 @@ The HTTP Basic `APP_PASSWORD` gate is gone. `src/proxy.ts` is the one gate on ev
 
 ## Known rough edges
 
-- **Restock plan's sold-out days and storage are estimates**: no daily FBA history exists, so the sold-out days are rebuilt from the inventory ledger (to its last day, which lags a day or two; a day with FBA sales always counts as in stock), and Amazon's storage fee comes as one sum for the account, shared per unit, not by volume. Several items on one ASIN: Amazon's stock and sales sit on the first. The older **Reorder** tab (30-day rate, reorder point) still runs alongside the plan.
+- **Restock plan's sold-out days and storage are estimates**: no daily FBA history exists, so the sold-out days are rebuilt from the inventory ledger (to its last day, which lags a day or two; a day with FBA sales always counts as in stock; days before launch or outside the ledger reports read are not counted as sold out), and Amazon's storage fee comes as one sum for the account, shared per unit, not by volume. Several items on one ASIN: Amazon's stock and sales sit on the first. The older **Reorder** tab (30-day rate, reorder point) still runs alongside the plan.
 - **No IDR portal API**: Amazon's verdict on a defect and its TRID are read by you in the portal, not by WS.
 - **SB video uploads over 60 MB**: Caddy's `ws.dgr8cali.co.uk` block has `request_body max_size 60MB` (`/etc/caddy/Caddyfile`, not in the repo), so a video above 60 MB is refused with 413 before it reaches the app's streaming upload (cut-off 510 MB). Raise it for `/api/ads/sbsd/assets/upload` (sudo) before uploading a large video.
 - **MCP rate limit is per process** (in memory, like the sign-in limit): a restart resets it. The audit table has no pruning yet.

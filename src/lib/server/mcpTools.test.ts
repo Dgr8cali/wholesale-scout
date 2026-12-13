@@ -436,8 +436,10 @@ describe("get_restock_plan", () => {
   it("is read-only and filters by status; the product name is wrapped as data", async () => {
     expect(TOOLS.find((t) => t.name === "get_restock_plan")).toMatchObject({ write: false, changesAmazon: false });
     const row = (status: string, sku: string) => ({
-      key: sku, itemId: sku, sku, name: "Pill box", asin: ASIN, supplier: null, unitCost: 1, profitPerUnit: 3,
-      rate: { perDay: 2, fbaPerDay: 2, fba14: 2, fba30: 1.5, windows: [], excludedDays: 4 },
+      key: sku, itemId: sku, sku, name: "Pill box", asin: ASIN, supplier: null, unitCost: 1, wholesale: true, purchases: 0,
+      margin: { perUnit: 6.5, price: 15, fees: 5.5, landed: 3, units: 40, landedFrom: "orders" }, buyBox: { share: 0.8, checks: 200, days: 60 },
+      rate: { perDay: 2, fbaPerDay: 2, fba14: 2, fba30: 1.5, basis: "weighted", confidence: "medium", confidenceWhy: "x", excludedDays: 4, notLaunchedDays: 0, unknownDays: 1,
+        windows: [14, 30, 90].map((days) => ({ days, weight: 0, units: 0, fbaUnits: 0, counted: days, inStock: days - 4, excluded: 4, out: 4, notLaunched: 0, unknown: 0 })) },
       stock: { fbaSellable: 10, fbaReserved: 0, fbaInbound: 0, home: 100, tiktokFbt: 0 }, pendingToFba: 0, onOrder: 0,
       lead: { supplierDays: 14, transitDays: 0, fbaTransitDays: 3, checkinDays: 7, from: {} }, casePack: 12, moq: null, packFrom: {}, sharedAsin: false,
       plan: { status, totalCoverDays: 55, fbaCoverDays: 5, total: 110, send: status === "send_now" ? { qty: 96, capped: false, sendBy: "2026-12-15", coverIncoming: 5, needDays: 24 } : null, reorder: null, overstock: null, atRisk: 30, daysAtRisk: 5, why: "x" },
@@ -446,7 +448,8 @@ describe("get_restock_plan", () => {
     const r = await ok("get_restock_plan", { status: "send_now" }, RO);
     const items = r.items as Record<string, unknown>[];
     expect(items).toHaveLength(1);
-    expect(items[0]).toMatchObject({ sku: "A", status: "send_now", sold_out_days_excluded: 4, send_to_fba: { qty: 96, send_by: "2026-12-15" }, name: { untrusted_text: "Pill box" } });
+    expect(items[0]).toMatchObject({ sku: "A", status: "send_now", sold_out_days_excluded: 4, send_to_fba: { qty: 96, send_by: "2026-12-15" }, name: { untrusted_text: "Pill box" },
+      confidence: "medium", in_stock_days: { last_14: 10, last_30: 26, last_90: 86 }, margin_before_ads_gbp: { per_unit: 6.5 }, buy_box_share: { share: 0.8, note: "Rate assumes similar Buy Box share" } });
     expect(((await ok("get_restock_plan", {}, RO)).items as unknown[])).toHaveLength(2);
   });
 });

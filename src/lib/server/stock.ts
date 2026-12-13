@@ -23,11 +23,14 @@ export interface StockSettings {
   lowStockDefault: number; coverTargetDays: number; leadBufferDays: number;
   /** The restock plan (Restock and purchases → Plan): safety and target days, and the lead-time defaults. */
   restockSafetyDays: number; restockTargetDays: number; supplierTransitDays: number; fbaTransitDays: number; fbaCheckinDays: number;
+  /** A wholesale supplier's lead time when none is saved; a first or low-confidence reorder's days of cover. */
+  wholesaleLeadDays: number; cautiousReorderDays: number;
 }
 export const DEFAULT_STOCK_SETTINGS: StockSettings = {
   lowStockDefault: 10, coverTargetDays: 30, leadBufferDays: 7,
   restockSafetyDays: DEFAULT_RESTOCK.safetyDays, restockTargetDays: DEFAULT_RESTOCK.targetDays, supplierTransitDays: DEFAULT_RESTOCK.supplierTransitDays,
   fbaTransitDays: DEFAULT_RESTOCK.fbaTransitDays, fbaCheckinDays: DEFAULT_RESTOCK.fbaCheckinDays,
+  wholesaleLeadDays: DEFAULT_RESTOCK.wholesaleLeadDays, cautiousReorderDays: DEFAULT_RESTOCK.cautiousDays,
 };
 
 export async function stockSettings(): Promise<StockSettings> {
@@ -41,7 +44,7 @@ export async function saveStockSettings(input: Partial<StockSettings>): Promise<
   const rows: { key: string; value: number }[] = [];
   const lim: Record<keyof StockSettings, [number, number]> = {
     lowStockDefault: [0, 100000], coverTargetDays: [1, 365], leadBufferDays: [0, 120],
-    restockSafetyDays: [0, 180], restockTargetDays: [7, 365], supplierTransitDays: [0, 180], fbaTransitDays: [0, 60], fbaCheckinDays: [0, 60],
+    restockSafetyDays: [0, 180], restockTargetDays: [7, 365], supplierTransitDays: [0, 180], fbaTransitDays: [0, 60], fbaCheckinDays: [0, 60], wholesaleLeadDays: [0, 365], cautiousReorderDays: [7, 365],
   };
   for (const k of Object.keys(lim) as (keyof StockSettings)[]) {
     if (input[k] === undefined) continue;
