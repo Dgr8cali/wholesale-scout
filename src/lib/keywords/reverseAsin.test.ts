@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { TopTermsScanner } from "./finder";
 import {
-  assertWeek, defenceAlerts, inListing, opportunities, reverseAsin, targetingMap, topTermsWeeks, TOP_TERMS_WEEKS, type TopRow,
+  assertWeek, defenceAlerts, inListing, opportunities, reverseAsin, targetingMap, topTermsWeeks, TOP_TERMS_WEEKS, inTopTermsWindow, type TopRow,
 } from "./reverseAsin";
 
 const ME = "B0H9ZKYYHZ", C1 = "B0B5S2B5DW", C2 = "B08T6QJ44H", X = "B0018LMGZM";
@@ -18,18 +18,22 @@ describe("Brand Analytics weeks (Step 7.7)", () => {
     expect(() => assertWeek("29/11/2026", "2026-12-05")).toThrow(/Not a date/);
   });
 
-  it("the latest closed week is due from 08:00 UK the Sunday after it; 12 weeks, newest first, all valid", () => {
-    // Sunday 6 Dec 2026, 07:59: the week of 29 Nov (to Sat 5 Dec) isn't due yet.
-    expect(topTermsWeeks("2026-12-06", 7 * 60 + 59)[0]).toEqual({ start: "2026-11-22", end: "2026-11-28" });
-    expect(topTermsWeeks("2026-12-06", 8 * 60)[0]).toEqual({ start: "2026-11-29", end: "2026-12-05" });
+  it("the latest closed week is due from the Monday after it (Step 7.8); 12 weeks, newest first, all valid", () => {
+    // Sunday 6 Dec 2026: the week of 29 Nov (to Sat 5 Dec) isn't due yet (Amazon gave FATAL that Sunday).
+    expect(topTermsWeeks("2026-12-06")[0]).toEqual({ start: "2026-11-22", end: "2026-11-28" });
+    expect(topTermsWeeks("2026-12-07")[0]).toEqual({ start: "2026-11-29", end: "2026-12-05" });
     // Saturday 5 Dec: that week hasn't closed.
-    expect(topTermsWeeks("2026-12-05", 23 * 60)[0]).toEqual({ start: "2026-11-22", end: "2026-11-28" });
+    expect(topTermsWeeks("2026-12-05")[0]).toEqual({ start: "2026-11-22", end: "2026-11-28" });
     // Wednesday 9 Dec.
-    const ws = topTermsWeeks("2026-12-09", 9 * 60);
+    const ws = topTermsWeeks("2026-12-09");
     expect(ws).toHaveLength(TOP_TERMS_WEEKS);
     expect(ws[0]).toEqual({ start: "2026-11-29", end: "2026-12-05" });
     expect(ws[11]).toEqual({ start: "2026-09-13", end: "2026-09-19" });
     for (const w of ws) expect(() => assertWeek(w.start, w.end)).not.toThrow();
+  });
+
+  it("asked for and read only from 02:00 to 05:00 UK", () => {
+    expect([119, 120, 299, 300, 8 * 60].map(inTopTermsWindow)).toEqual([false, true, true, false, false]);
   });
 });
 

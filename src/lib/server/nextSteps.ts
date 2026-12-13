@@ -23,6 +23,7 @@ import { listingScores } from "./listingOptimiser";
 import { amazonWatchFacts } from "./amazonWatch";
 import { competitorFacts } from "./competitors";
 import { defenceFacts } from "./reverseAsin";
+import { visibilityFacts } from "./visibility";
 import { watchSettings } from "./listingWatch";
 import { businessSettings } from "./business";
 import { listingScope, topFixes } from "../listing/optimiser";
@@ -97,6 +98,8 @@ export interface TodayFacts {
   competitors?: { asin: string; title: string | null; count: number; summary: string; opportunity: boolean }[];
   /** Reverse ASIN defence alerts (Step 7.7): unseen, by product. */
   defence?: { asin: string; title: string | null; count: number; summary: string }[];
+  /** Search visibility alerts (Step 7.8): unseen, by product. */
+  visibility?: { asin: string; title: string | null; count: number; summary: string }[];
   amazon?: { changes: { id: string; source: string; label: string; detectedAt: string; added: number; removed: number }[]; recheck: { id: string; rule: string }[] };
   /** Money → Profit → Reimbursements: open possible claims (absent before the migration). */
   money?: { reimb: { open: number; value: number; dueIn7: number; nearest: string | null } | null };
@@ -392,6 +395,17 @@ export function buildSteps(f: TodayFacts, now: Date): NextStep[] {
       title: `${plural(c.count, "top-3 change")} on ${c.title ? c.title.slice(0, 60) : c.asin}'s top search terms`,
       why: `${c.summary[0]?.toUpperCase() ?? ""}${c.summary.slice(1)}. From Brand Analytics, week on week (Amazon's top 3 clicked products only).`,
       cta: { label: "Open Reverse ASIN", href: `/ads/keywords?tab=reverse-asin&asin=${c.asin}` },
+      fingerprint: `${c.count}:${c.summary}`,
+    });
+  }
+
+  /* ---------- Search visibility ---------- */
+  for (const c of f.visibility ?? []) {
+    out.push({
+      id: `ads:visibility:${c.asin}`, workspace: "Ads", minutes: 5, priority: 2, since: nowIso,
+      title: `${plural(c.count, "visibility drop")} on ${c.title ? c.title.slice(0, 60) : c.asin}`,
+      why: `${c.summary[0]?.toUpperCase() ?? ""}${c.summary.slice(1)}, week on week. From Brand Analytics (Amazon doesn't share organic rank).`,
+      cta: { label: "Open Visibility", href: `/products/${c.asin}?tab=keywords` },
       fingerprint: `${c.count}:${c.summary}`,
     });
   }
@@ -733,7 +747,8 @@ export async function gatherFacts(now = new Date()): Promise<{ facts: TodayFacts
   const amazon = await safe(amazonWatchFacts(now), { changes: [], recheck: [] });
   const competitors = await safe(competitorFacts(now), []);
   const defence = await safe(defenceFacts(now), []);
-  const facts: TodayFacts = { system, ads, stock, money: { reimb }, pl, wholesale: w.facts, listings, amazon, competitors, defence };
+  const visibility = await safe(visibilityFacts(now), []);
+  const facts: TodayFacts = { system, ads, stock, money: { reimb }, pl, wholesale: w.facts, listings, amazon, competitors, defence, visibility };
   return {
     facts,
     numbers: {

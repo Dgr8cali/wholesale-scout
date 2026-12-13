@@ -78,8 +78,7 @@ function safeReply(reply, value) {
 }
 
 chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
-  // Rank-check messages are answered by ranks.js.
-  if (!msg || typeof msg.type !== "string" || msg.type.startsWith("rank")) return false;
+  if (!msg || typeof msg.type !== "string") return false;
   const reply = (v) => safeReply(sendResponse, v);
   (async () => {
     if (msg.type === "api") return reply(await api(msg.method || "GET", msg.path, msg.body));
@@ -107,5 +106,3 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   return true; // reply asynchronously
 });
 
-// Rank checks (Ads): a manual run per click from the popup.
-importScripts("ranks.js");

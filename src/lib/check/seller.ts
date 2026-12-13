@@ -14,8 +14,8 @@ export function sellerIdFrom(input: string): string | null {
   return id && SELLER_ID.test(id) ? id : null;
 }
 
-/** The storefront page on Amazon UK. */
-export const storefrontUrl = (sellerId: string) => `https://www.amazon.co.uk/s?me=${sellerId}`;
+/** The seller's profile page on Amazon UK (not the storefront search page: WS links to no search pages). */
+export const storefrontUrl = (sellerId: string) => `https://www.amazon.co.uk/sp?seller=${encodeURIComponent(sellerId)}`;
 
 /** Most ASINs a scan screens; the rest are counted, not screened. */
 export const SCAN_CAP = 2000;

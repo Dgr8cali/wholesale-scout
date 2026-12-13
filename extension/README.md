@@ -7,7 +7,6 @@ Wholesale Scout's verdict on Amazon UK, where you browse:
 - **Competitors' stock** (on request, per click): see below.
 - **Dangerous goods**: "Look up" opens Seller Central for the ASIN; a bar there reads the classification and, when you confirm it, saves it to the product in the app. Hazmat counts in the compliance gate the next time the product is screened.
 - **Opportunity Explorer → Private label** (on request, per click): send a Product Opportunity Explorer niche to the app's Private label workspace for Gates 3 and 5. See below.
-- **Rank checks** (on request, per click, 0.3.0): where an Ads product sits in amazon.co.uk's organic results for its keywords. See below.
 - **Reviews → Private label** (on request, per click, 0.4.0): send a listing's reviews from amazon.co.uk's review pages to a candidate's Gate 4. See below.
 - **Alibaba → Supplier Scout** (on request, per click, 0.5.0): send an alibaba.com search results page's supplier listings to a candidate, scored against its targets. See below.
 
@@ -58,13 +57,9 @@ Seller Central's pages can't be read reliably, so the bar suggests hazmat / not 
 - **Where it goes**: `POST /api/pl/poe` on your app with `{ nicheId, title, raw }` and your token, through `background.js` like every other call. The app stores the capture, reads Gate 3 (search volume, growth, products, top-3 click share, conversion, units per product) and Gate 5 (head-term volume, long-tail count) from it, and attaches it to the candidate whose niche keyword is the niche's title. Otherwise the panel lists your candidates and **Attach** sends it to the one you pick (`/api/pl/poe/attach`). The list's first choice, **Niche only (no candidate)** (0.5.1), touches no candidate: `/api/pl/poe/niche` links the capture to the imported niche with that title or alias (best term conversion on Private label → Niches), or says there's no matching niche yet; the capture is kept and links when its category is imported.
 - **Markets**: `.co.uk` only by default. `.com` and `.de` are optional permissions, registered only while the popup option is on.
 
-## Rank checks: manual, per click
+## Rank checks: removed in 0.10.0
 
-- **Where**: the popup's **Check ranks**. It lists the app's Ads products with their tracked keywords (`GET /api/ads/ranks`: each product's exact keywords, launch head terms and any added).
-- **What it does**: `ranks.js` (background) opens one amazon.co.uk tab and, for each keyword (at most 30 a run), waits a random 3–6 seconds, opens `/s?k=<keyword>`, and `rankread.js` reads the results: every `[data-component-type="s-search-result"]` with an ASIN, skipping sponsored ones (`AdHolder`, the "Sponsored" label, `/sspa/click` links). The product's position among the organic results is 1–48; not on page 1, it reads pages 2 and 3 (each after its own pause) until 48 organic results have been seen; otherwise "not in top 48".
-- **What you see**: a panel at the bottom right of that tab with each keyword's result and **Stop**. A captcha stops the run and says so.
-- **Where it goes**: at the end or on Stop, `POST /api/ads/ranks` with `{ asin, runId, results: [{ keyword, position, page, checkedAt }] }`, through `background.js` with your token.
-- **Limits**: one run at a time, started only by your click, never scheduled. Amazon's Conditions of Use prohibit automated data gathering: keep it to a few runs a week.
+The popup's **Check ranks** (0.3.0 to 0.9.0) opened amazon.co.uk search pages in a tab to read organic positions. WS no longer fetches Amazon search pages at all (AGENTS.md, register row `policy.no-search-pages`), so `ranks.js` and `rankread.js` are gone. Amazon doesn't share organic rank; the app's product page → Keywords → **Visibility** shows your share of search impressions, clicks and purchases from Brand Analytics instead. Rank checks already saved stay readable in the app.
 
 ## Reviews to Private label: per click
 
@@ -83,7 +78,7 @@ Seller Central's pages can't be read reliably, so the bar suggests hazmat / not 
 
 ## Errors in chrome://extensions
 
-The extension shouldn't put anything in the **Errors** list. From 0.5.6: a rank check whose tab you close stops at once with "The rank-check tab was closed" (before, a 30-second load wait failed later as an uncaught "Amazon took over 30 s to load"); every background answer is caught, and one to a tab or popup that has closed is dropped quietly; the .com/.de Opportunity Explorer scripts are registered one request at a time; the popup reads every answer's `lastError`; and the parsers' "N not read" notes are `console.debug` (DevTools → Verbose), once, not warnings. Old entries stay listed until you click **Clear all** there.
+The extension shouldn't put anything in the **Errors** list. From 0.5.6: every background answer is caught, and one to a tab or popup that has closed is dropped quietly; the .com/.de Opportunity Explorer scripts are registered one request at a time; the popup reads every answer's `lastError`; and the parsers' "N not read" notes are `console.debug` (DevTools → Verbose), once, not warnings. Old entries stay listed until you click **Clear all** there.
 
 ## Limits
 
@@ -104,8 +99,6 @@ The app allows the extension 60 checks and 120 other requests a minute from one 
 | `alibaba.js` | The Alibaba panel: Send suppliers to Private label, the candidate picker |
 | `reviews-parse.js` | Amazon reviews → structured reviews: the selectors (`REVIEW_SELECTORS`) and the parser, also run by the popup and the app's tests |
 | `reviews.js` | Review and product pages: the panel, the capture per ASIN, the page watcher, Send reviews to Private label, the candidate picker |
-| `popup.html`, `popup.js` | Settings, the connection test, Capture reviews on this page, and Check ranks |
-| `ranks.js` | Rank checks (background): the run, one keyword at a time, and posting the results |
-| `rankread.js` | Rank checks (in the search tab): reads the organic results and draws the progress panel |
+| `popup.html`, `popup.js` | Settings, the connection test, and Capture reviews on this page |
 
-The app's endpoints are under `/api/extension/`: `check`, `lookup`, `star`, `watch`, `stock`, `dg` and `ping`; Opportunity Explorer captures go to `/api/pl/poe` and `/api/pl/poe/attach`; rank checks to `/api/ads/ranks`.
+The app's endpoints are under `/api/extension/`: `check`, `lookup`, `star`, `watch`, `stock`, `dg` and `ping`; Opportunity Explorer captures go to `/api/pl/poe` and `/api/pl/poe/attach`.

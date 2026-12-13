@@ -60,7 +60,7 @@ function Keywords() {
         subtitle={SUBTITLE[tab]}
         info={<>
           <p><b>Search terms</b>: each customer search the product&apos;s ads matched, with its spend, orders and status. <b>Keyword finder</b>: my search terms (7, 30 or 60 days), Amazon&apos;s keyword recommendations (weekly) and Brand Analytics&apos; Search Query Performance for the latest complete week, each marked Already targeted, Harvested, Negative or New opportunity. <b>Reverse ASIN</b>: any ASIN&apos;s search terms where it is one of Amazon&apos;s top 3 clicked products (Brand Analytics Top Search Terms, 12 weeks kept), compared with the product, then the product&apos;s opportunities and defence alerts. <b>N-grams</b> splits the search terms into words and word pairs. <b>Negatives check</b> lists each negative phrase or exact that blocks searches with purchases (Brand Analytics) or orders (your ads).</p>
-          <p>The product picker applies to every tab. A product&apos;s keyword bank (Add as exact, Add as negative, Track rank) and its listing keywords are on its page, Keywords tab. See <Link className="link" href="/help/howto/ads-keyword-finder">Ads: keyword finder</Link> and <Link className="link" href="/help/howto/ads-keyword-bank">Ads: keyword bank</Link>.</p>
+          <p>The product picker applies to every tab. A product&apos;s keyword bank (Add as exact, Add as negative) and its listing keywords are on its page, Keywords tab. See <Link className="link" href="/help/howto/ads-keyword-finder">Ads: keyword finder</Link> and <Link className="link" href="/help/howto/ads-keyword-bank">Ads: keyword bank</Link>.</p>
         </>}
       />
       {error ? <ErrorState title="Couldn't load the products" message={error} />

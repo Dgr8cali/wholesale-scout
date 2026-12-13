@@ -422,7 +422,7 @@ export class SpApiClient {
   }
 
   /** A finished report read a piece at a time (for reports too big to hold: Top Search Terms), as UTF-8 text. */
-  async reportStream(documentId: string, onText: (text: string) => void): Promise<number> {
+  async reportStream(documentId: string, onText: (text: string) => void | Promise<void>): Promise<number> {
     const d = await this.request<{ url: string; compressionAlgorithm?: string }>("getReportDocument", "GET", `/reports/2021-06-30/documents/${documentId}`);
     const res = await this.fetchImpl(d.url);
     if (!res.ok || !res.body) throw new SpApiError(`Report download ${res.status}`, res.status, undefined);
@@ -433,8 +433,9 @@ export class SpApiClient {
     if (d.compressionAlgorithm === "GZIP") src = src.pipe(createGunzip());
     const dec = new StringDecoder("utf8");
     let bytes = 0;
-    for await (const chunk of src as AsyncIterable<Buffer>) { bytes += chunk.length; onText(dec.write(chunk)); }
-    onText(dec.end());
+    // Awaited, so a paced reader slows the download too (the socket waits). Nothing touches the disk.
+    for await (const chunk of src as AsyncIterable<Buffer>) { bytes += chunk.length; await onText(dec.write(chunk)); }
+    await onText(dec.end());
     return bytes;
   }
 

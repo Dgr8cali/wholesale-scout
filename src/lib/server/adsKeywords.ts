@@ -5,7 +5,7 @@ import { harvestDestination, type HarvestDestination } from "../ads/destination"
 import { listsFor, normTerm, parseList, type KeywordLists, type ProductLists } from "../ads/lists";
 import { conversionTxt, priorConversion, smoothedConversion } from "../ads/smooth";
 import { adsDashboard, adsSettings, loadAll } from "./ads";
-import { rankHistory, setRankKeyword } from "./adsOps";
+import { rankHistory } from "./adsOps";
 import { ngramReport } from "./adsRules";
 import { db, must, selectAll } from "./db";
 
@@ -128,17 +128,13 @@ async function queue(p: { rule: "harvest" | "negative"; key: string; asin: strin
 /**
  * Keyword bank actions: "Add as exact" (into the product's harvest destination at the bid for the target
  * at the term's smoothed conversion), "Add as negative" (negative exact in its broad and auto
- * campaigns) and "Track rank". The first two are queued as approved proposals: they go out with the
- * next bulk sheet from Proposals.
+ * campaigns). Both are queued as approved proposals: they go out with the next bulk sheet from
+ * Proposals. (Rank checks were removed in Step 7.8: WS never fetches Amazon search pages.)
  */
-export async function bankAction(asin: string, action: "exact" | "negative" | "track", texts: string[]) {
+export async function bankAction(asin: string, action: "exact" | "negative", texts: string[]) {
   const a = asin.toUpperCase();
   const terms = parseList(texts);
   if (!terms.length) throw new Error("Pick a term");
-  if (action === "track") {
-    for (const t of terms) await setRankKeyword(a, t, true);
-    return { done: terms.length, skipped: [] as string[] };
-  }
   if (action === "exact") return queueExact(a, terms, { origin: "bank" });
   const [dash, all] = await Promise.all([adsDashboard(), loadAll()]);
   const product = dash.asins.find((x) => x.asin === a);

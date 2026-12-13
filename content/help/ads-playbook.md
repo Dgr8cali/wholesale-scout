@@ -76,7 +76,7 @@ The four campaigns (three for the 2-pack):
 
 **Export → upload → mark uploaded.** **Export approved** makes one bulk sheet (a batch). Upload it in Amazon Ads (Bulk operations → Upload), then **Mark uploaded** on the batch, so the same changes aren't proposed again for 30 days. **Revert** on a batch makes a sheet that puts back the values from before it. See [Ads: rules and proposals](/help/howto/ads-rules-and-proposals#exporting-and-uploading-the-bulk-sheet).
 
-**Rank checks every 2–3 weeks.** With the extension, run the rank check for the product's keywords. On 2 Oct the 2-pack wasn't in the top 48 for "dog seat belt", "dog car seat belt" or "pet seat belt": the baseline. Ranked and Slipping act on the trend. See [Ads: rank checks](/help/howto/ads-rank-checks).
+**Visibility every week.** Amazon doesn't share organic rank. On the product page → Keywords → **Visibility**, check your impression, click and purchase share on the product's main searches, and the markers for listing and ad changes. (The extension's rank checks were removed in Step 7.8.) See [Search visibility](/help/howto/search-visibility).
 
 ## 4. The 60-day arc
 

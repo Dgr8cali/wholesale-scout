@@ -7,7 +7,7 @@
  * Never fill a row from memory: check Amazon's current page, cite it and the date (AGENTS.md).
  */
 
-export type RuleArea = "Listings" | "Reviews" | "Reimbursements" | "SP-API" | "Ads API" | "Reports" | "Anthropic";
+export type RuleArea = "Listings" | "Reviews" | "Reimbursements" | "SP-API" | "Ads API" | "Reports" | "Anthropic" | "Policy";
 
 export interface AmazonRule {
   id: string;
@@ -112,7 +112,31 @@ export const AMAZON_RULES: AmazonRule[] = [
   {
     id: "ba.search-terms.periods", area: "Reports", rule: "Brand Analytics report periods: WEEK runs Sunday to Saturday", value: "reportPeriod DAY, WEEK, MONTH or QUARTER (Search Terms); for WEEK dataStartTime must be a Sunday and dataEndTime a Saturday; a request can't span two periods",
     source: "Report type values: Analytics (updated 18 Nov 2026): \"dataStartTime must be a Sunday and dataEndTime must be a Saturday when reportPeriod=WEEK\"; \"Requests cannot span multiple reporting periods\". No publication time is stated for this report (the 48-hour Monday SLA on that page is for the vendor reports).",
-    sourceUrl: "https://developer-docs.amazon.com/sp-api/docs/report-type-values-analytics", checked: "2026-12-13", how: "docs", usedIn: "Keyword finder: weeks asked for (12-week backfill, then each week from 08:00 UK the Sunday after it closes; a week Amazon hasn't published yet is asked again a day later)", confirmed: "confirmed",
+    sourceUrl: "https://developer-docs.amazon.com/sp-api/docs/report-type-values-analytics", checked: "2026-12-13", how: "docs", usedIn: "Keyword finder: weeks asked for. Search Terms: 12-week backfill, then each week from the Monday after it closes, asked for and read only between 02:00 and 05:00 UK. Search Query Performance: 13-week backfill, then each week from the Monday after it closes. A week Amazon hasn't published yet is asked again a day later", confirmed: "confirmed",
+    note: "The same page states the same WEEK rule for the Search Query Performance report (re-checked 13 Dec 2026).",
+  },
+  {
+    id: "ba.sqp.asin-option", area: "Reports", rule: "Search Query Performance report (GET_BRAND_ANALYTICS_SEARCH_QUERY_PERFORMANCE_REPORT): the asin option", value: "Required; a space-separated list of ASINs, at most 200 characters (18 ASINs: 18 × 10 + 17 spaces = 197); reportPeriod WEEK, MONTH or QUARTER; can only be requested; JSON",
+    source: "Report type values: Analytics (updated 18 Nov 2026), Search Query Performance Report: \"asin (Required) - A space-separated list of ASINs for which you can request the report. There is a 200 character limit.\" Re-checked 13 Dec 2026.",
+    sourceUrl: "https://developer-docs.amazon.com/sp-api/docs/report-type-values-analytics", checked: "2026-12-13", how: "docs", usedIn: "Search visibility: your own-brand ASINs asked for in batches of at most 200 characters", confirmed: "confirmed",
+  },
+  {
+    id: "ba.sqp.fields", area: "Reports", rule: "Search Query Performance report: fields", value: "dataByAsin: startDate, endDate, asin; searchQueryData (searchQuery, searchQueryScore, searchQueryVolume); impressionData, clickData, cartAddData, purchaseData, each with the total count, the ASIN's count and the ASIN's share (plus rates, median prices and shipping-speed counts). No rank field: Amazon doesn't give organic rank",
+    source: "Report type values: Analytics (updated 18 Nov 2026), Search Query Performance Report attribute list; schema sellingPartnerSearchQueryPerformanceReport.json. Rank fields on that page are only in the Market Basket (purchasedWithRank) and Amazon Search Terms (searchFrequencyRank, clickShareRank) reports. Re-checked 13 Dec 2026.",
+    sourceUrl: "https://developer-docs.amazon.com/sp-api/docs/report-type-values-analytics", checked: "2026-12-13", how: "docs", usedIn: "Search visibility (impression, click and purchase share per search query and week); keyword finder's SQP columns", confirmed: "confirmed",
+    note: "Schema: https://github.com/amzn/selling-partner-api-models/blob/main/schemas/reports/sellingPartnerSearchQueryPerformanceReport.json",
+  },
+  {
+    id: "ads.sp-search-term.columns", area: "Ads API", rule: "Ads reporting v3 spSearchTerm: no top-of-search impression share", value: "spSearchTerm has no impression-share column; topOfSearchImpressionShare is only in spCampaigns, sbCampaigns and sbTargeting (a campaign or target figure, not per search term). Search term reports only include impressions that led to at least one click",
+    source: "Amazon Ads API docs, Search term reports (spSearchTerm base metrics list) and the v3 columns page (topOfSearchImpressionShare: \"Report types: spCampaigns, sbCampaigns, sbTargeting\"), read as markdown from Amazon's docs CDN on 13 Dec 2026.",
+    sourceUrl: "https://d3a0d0y2hgofx6.cloudfront.net/en-us/guides/reporting/v3/columns.md", checked: "2026-12-13", how: "docs", usedIn: "Search visibility: the Ads column says Amazon gives no top-of-search share per search term", confirmed: "confirmed",
+    note: "Portal pages: https://advertising.amazon.com/API/docs/en-us/guides/reporting/v3/report-types/search-term and …/guides/reporting/v3/columns",
+  },
+  {
+    id: "policy.no-search-pages", area: "Policy", rule: "WS never fetches amazon.co.uk search pages (no scraping)", value: "No code (app, scripts, extension) loads an Amazon search results page (/s?k=…, /s/…, field-keywords); search visibility comes from Brand Analytics instead. The extension's rank checks, which opened search pages in a tab, were removed on 13 Dec 2026",
+    source: "Your instruction (Step 7.8, 13 Dec 2026). Amazon's Conditions of Use (robots and data mining) couldn't be read: amazon.co.uk answers automated requests with 403.",
+    sourceUrl: null, checked: "2026-12-13", how: "you", usedIn: "A test scans the code for Amazon search-page URLs (src/lib/noSearchPages.test.ts)", confirmed: "partly confirmed (your rule; Amazon's Conditions of Use page couldn't be read)",
+    note: "Conditions of Use (UK): https://www.amazon.co.uk/gp/help/customer/display.html?nodeId=201909000",
   },
   {
     id: "api.reports", area: "SP-API", rule: "Reports API 2021-06-30 rate limits", value: "createReport 0.0167 requests/s, burst 15; getReport 2/s, burst 15; getReportDocument 0.0167/s, burst 15",

@@ -16,6 +16,15 @@ import { advanceKeywordFinder, keywordFinder, needsReport } from "./keywordFinde
 const A = "B0H9ZKYYHZ", B = "B0HM8FBX3T";
 // Saturday 12 Dec 2026, 09:00 UK: the latest complete week is 29 Nov – 5 Dec.
 const NOW = new Date("2026-12-12T09:00:00Z");
+// The same day at 02:30 UK: inside the Top Search Terms window (02:00–05:00).
+const NIGHT = new Date("2026-12-12T02:30:00Z");
+const nightLater = (min: number) => new Date(NIGHT.getTime() + min * 60_000);
+const BOTH = `${A} ${B}`;
+/** Every SQP week (13) already settled for these ASINs, one report each. */
+const sqpSettled = (asins: string[], at: Date) => Array.from({ length: 13 }, (_, i) => {
+  const d = new Date(Date.UTC(2026, 10, 29 - 7 * i)).toISOString().slice(0, 10);
+  return { report_id: `old${i}`, kind: "sqp", asin: asins.join(" "), asins, week_start: d, status: "DONE", requested_at: at.toISOString(), checked_at: at.toISOString() };
+});
 const later = (min: number) => new Date(NOW.getTime() + min * 60_000);
 
 const sqpDoc = (asin: string, week: string, queries: [string, number][]) => ({
@@ -59,22 +68,37 @@ beforeEach(() => {
 });
 
 describe("keyword finder: Brand Analytics pulls", () => {
-  it("asks for one SQP report a tick, newest week first, for each own ASIN; a whole Sunday–Saturday week", async () => {
+  it("asks for one SQP report a tick, newest week first, your own ASINs together in one asin option; a whole Sunday–Saturday week", async () => {
     const f = fakeSp();
     const t1 = await advanceKeywordFinder({ now: NOW, sp: f.sp, ads: noAds });
-    expect(t1).toMatchObject({ state: "done", requested: `sqp ${A} 2026-11-29` });
-    expect(f.created[0]).toEqual({ type: "GET_BRAND_ANALYTICS_SEARCH_QUERY_PERFORMANCE_REPORT", start: "2026-11-29T00:00:00.000Z", end: "2026-12-05T23:59:59.000Z", options: { reportPeriod: "WEEK", asin: A } });
+    expect(t1).toMatchObject({ state: "done", requested: `sqp ${BOTH} 2026-11-29` });
+    expect(f.created[0]).toEqual({ type: "GET_BRAND_ANALYTICS_SEARCH_QUERY_PERFORMANCE_REPORT", start: "2026-11-29T00:00:00.000Z", end: "2026-12-05T23:59:59.000Z", options: { reportPeriod: "WEEK", asin: BOTH } });
+    expect(db.tables.kw_reports[0]).toMatchObject({ asin: BOTH, asins: [A, B] });
     const t2 = await advanceKeywordFinder({ now: later(5), sp: f.sp, ads: noAds });
-    expect(t2.requested).toBe(`sqp ${B} 2026-11-29`);
-    const t3 = await advanceKeywordFinder({ now: later(10), sp: f.sp, ads: noAds });
-    expect(t3.requested).toBe(`sqp ${A} 2026-11-22`);
-    expect(f.created).toHaveLength(3);
+    expect(t2.requested).toBe(`sqp ${BOTH} 2026-11-22`);
+    expect(f.created).toHaveLength(2);
+  });
+
+  it("13 weeks back; more ASINs than fit in 200 characters go in several requests", async () => {
+    const f = fakeSp();
+    db.tables.ads_products = Array.from({ length: 20 }, (_, i) => ({ asin: `B0${String(i).padStart(8, "0")}`, title: null }));
+    const asked: string[] = [];
+    for (let i = 0; i < 30; i++) {
+      const t = await advanceKeywordFinder({ now: later(i * 5), sp: f.sp, ads: noAds });
+      if (t.requested) asked.push(t.requested);
+    }
+    const opts = f.created.map((c) => c.options!.asin);
+    for (const o of opts) expect(o.length).toBeLessThanOrEqual(200);
+    expect(opts.slice(0, 2).map((o) => o.split(" ").length)).toEqual([18, 2]);
+    expect(new Set(f.created.map((c) => c.start.slice(0, 10))).size).toBe(13);
+    expect(f.created.at(-1)!.start.slice(0, 10)).toBe("2026-09-06");
+    expect(asked).toHaveLength(26);
   });
 
   it("stores a finished SQP report's rows; an empty week is noted and not asked for again", async () => {
     const f = fakeSp();
-    await advanceKeywordFinder({ now: NOW, sp: f.sp, ads: noAds }); // r1: A, latest week
-    await advanceKeywordFinder({ now: later(5), sp: f.sp, ads: noAds }); // r2: B, latest week
+    await advanceKeywordFinder({ now: NOW, sp: f.sp, ads: noAds }); // r1: A and B, latest week
+    await advanceKeywordFinder({ now: later(5), sp: f.sp, ads: noAds }); // r2: A and B, the week before
     f.status.set("r1", { status: "DONE", documentId: "d1" });
     f.docs.set("d1", sqpDoc(A, "2026-11-29", [["pill box", 240], ["pill organiser", 90]]));
     f.status.set("r2", { status: "CANCELLED", documentId: null });
@@ -82,10 +106,11 @@ describe("keyword finder: Brand Analytics pulls", () => {
     expect(t.polled).toBe(2);
     expect(db.tables.kw_sqp_weekly.map((r) => `${r.asin} ${r.query} ${r.volume}`)).toEqual([`${A} pill box 240`, `${A} pill organiser 90`]);
     const rep = Object.fromEntries(db.tables.kw_reports.map((r) => [r.report_id, r]));
-    expect(rep.r1).toMatchObject({ status: "DONE", rows: 2 });
+    // Rows per ASIN: B had none that week.
+    expect(rep.r1).toMatchObject({ status: "DONE", rows: 2, asin_rows: { [A]: 2, [B]: 0 } });
     expect(rep.r2).toMatchObject({ status: "CANCELLED", error: "Amazon had no data for this week" });
-    // B's latest week isn't asked for again within a day.
-    expect(f.created.filter((c) => c.options?.asin === B && c.start.startsWith("2026-11-29"))).toHaveLength(1);
+    // The week before (older than the latest) isn't asked for again.
+    expect(f.created.filter((c) => c.start.startsWith("2026-11-22"))).toHaveLength(1);
   });
 
   it("checks an open report at most once a minute", async () => {
@@ -100,22 +125,22 @@ describe("keyword finder: Brand Analytics pulls", () => {
     db.tables.ads_products = [{ asin: A, title: "Pill organiser" }];
     db.tables.ads_search_terms = [{ id: "s1", term: "Dosette Box", campaign: "c" }, { id: "s2", term: "b0aaaaaaaa", campaign: "c" }];
     // Every SQP week already settled. (Amazon repeats some rows: "pill box" #1 comes twice, the first is kept.)
-    db.tables.kw_reports = Array.from({ length: 8 }, (_, i) => {
-      const d = new Date(Date.UTC(2026, 10, 29 - 7 * i)).toISOString().slice(0, 10);
-      return { report_id: `old${i}`, kind: "sqp", asin: A, week_start: d, status: "DONE", requested_at: NOW.toISOString(), checked_at: NOW.toISOString() };
-    });
+    db.tables.kw_reports = sqpSettled([A], NIGHT);
     db.tables.kw_sqp_weekly = [{ asin: A, week_start: "2026-11-29", query: "pill box" }];
-    const t1 = await advanceKeywordFinder({ now: NOW, sp: f.sp, ads: noAds });
+    // Not by day: the Search Terms file is asked for only from 02:00 to 05:00 UK.
+    expect((await advanceKeywordFinder({ now: NOW, sp: f.sp, ads: noAds })).requested).toBeNull();
+    const t1 = await advanceKeywordFinder({ now: NIGHT, sp: f.sp, ads: noAds });
     expect(t1.requested).toBe("top_terms 2026-11-29");
     expect(f.created[0]).toMatchObject({ type: "GET_BRAND_ANALYTICS_SEARCH_TERMS_REPORT", options: { reportPeriod: "WEEK" } });
     f.status.set("r1", { status: "DONE", documentId: "big" });
     const row = (term: string, rank: number, asin: string) => JSON.stringify({ departmentName: "Amazon.co.uk", searchTerm: term, searchFrequencyRank: 9, clickedAsin: asin, clickedItemName: "x", clickShareRank: rank, clickShare: 0.3, conversionShare: 0.2 });
     f.streams.set("big", `{"reportSpecification":{},"dataByDepartmentAndSearchTerm":[${[row("pill box", 1, "B000000001"), row("dosette box", 1, A), row("cat flap", 1, "B000000002"), row("pill box", 1, "B000000009")].join(",")}]}`);
     const jobs: Promise<unknown>[] = [];
-    await advanceKeywordFinder({ now: later(5), sp: f.sp, ads: noAds, background: (p) => jobs.push(p) });
-    expect(db.tables.kw_reports.find((r) => r.report_id === "r1")!.status).toBe("PROCESSING");
+    await advanceKeywordFinder({ now: nightLater(5), sp: f.sp, ads: noAds, background: (p) => jobs.push(p) });
+    expect(jobs).toHaveLength(1); // read in the background
     await Promise.all(jobs);
-    expect(db.tables.kw_reports.find((r) => r.report_id === "r1")).toMatchObject({ status: "DONE", rows: 2 });
+    // The read's peak memory, CPU and wall time are kept.
+    expect(db.tables.kw_reports.find((r) => r.report_id === "r1")).toMatchObject({ status: "DONE", rows: 2, peak_rss_mb: expect.any(Number), cpu_ms: expect.any(Number), wall_ms: expect.any(Number), paused_ms: expect.any(Number) });
     expect(db.tables.kw_top_terms.map((r) => `${r.search_term} ${r.clicked_asin}`).sort()).toEqual([`dosette box ${A}`, "pill box B000000001"]);
   });
 
@@ -204,18 +229,15 @@ describe("the page's rows", () => {
 });
 
 describe("Top Search Terms for Reverse ASIN (Step 7.7)", () => {
-  const settled = (asin: string, now: Date) => Array.from({ length: 8 }, (_, i) => {
-    const d = new Date(Date.UTC(2026, 10, 29 - 7 * i)).toISOString().slice(0, 10);
-    return { report_id: `old${asin}${i}`, kind: "sqp", asin, week_start: d, status: "DONE", requested_at: now.toISOString(), checked_at: now.toISOString() };
-  });
+  const settled = (asin: string, now: Date) => sqpSettled([asin], now);
 
   it("a one-off backfill of 12 weeks, newest first, one request a tick, each a valid Sunday–Saturday week", async () => {
     const f = fakeSp();
     db.tables.ads_products = [{ asin: A, title: "Pill organiser" }];
-    db.tables.kw_reports = settled(A, NOW);
+    db.tables.kw_reports = settled(A, NIGHT);
     const asked: string[] = [];
     for (let i = 0; i < 14; i++) {
-      const t = await advanceKeywordFinder({ now: later(i * 5), sp: f.sp, ads: noAds });
+      const t = await advanceKeywordFinder({ now: nightLater(i * 5), sp: f.sp, ads: noAds });
       if (t.requested) asked.push(t.requested);
     }
     expect(asked).toHaveLength(12);
@@ -228,14 +250,30 @@ describe("Top Search Terms for Reverse ASIN (Step 7.7)", () => {
     }
   });
 
-  it("the week that closed on Saturday is asked for from 08:00 UK on Sunday, not before", async () => {
+  it("the week that closed on Saturday is asked for from 02:00 UK on the Monday after it, not on the Sunday (Step 7.8)", async () => {
     db.tables.ads_products = [{ asin: A, title: "Pill organiser" }];
-    // Sunday 13 Dec 2026 (GMT): every SQP week settled, and the 12 older Top Search Terms weeks already held.
-    const sun = new Date("2026-12-13T07:59:00Z");
-    db.tables.kw_reports = [...settled(A, sun), ...Array.from({ length: 12 }, (_, i) => ({ report_id: `t${i}`, kind: "top_terms", asin: "", week_start: new Date(Date.UTC(2026, 10, 29 - 7 * i)).toISOString().slice(0, 10), status: "DONE", requested_at: sun.toISOString(), checked_at: sun.toISOString(), scanned: 1000 }))];
+    // Monday 14 Dec 2026 (GMT): every SQP week settled (13 weeks to the week of 6 Dec), and the 12 Top Search Terms weeks to 29 Nov held.
+    const sun = new Date("2026-12-13T03:00:00Z"), mon = new Date("2026-12-14T02:00:00Z");
+    const sqp = Array.from({ length: 14 }, (_, i) => ({ report_id: `s${i}`, kind: "sqp", asin: A, asins: [A], week_start: new Date(Date.UTC(2026, 11, 6 - 7 * i)).toISOString().slice(0, 10), status: "DONE", requested_at: sun.toISOString(), checked_at: sun.toISOString() }));
+    db.tables.kw_reports = [...sqp, ...Array.from({ length: 12 }, (_, i) => ({ report_id: `t${i}`, kind: "top_terms", asin: "", week_start: new Date(Date.UTC(2026, 10, 29 - 7 * i)).toISOString().slice(0, 10), status: "DONE", requested_at: sun.toISOString(), checked_at: sun.toISOString(), scanned: 1000 }))];
     const f = fakeSp();
     expect((await advanceKeywordFinder({ now: sun, sp: f.sp, ads: noAds })).requested).toBeNull();
-    expect((await advanceKeywordFinder({ now: new Date("2026-12-13T08:00:00Z"), sp: f.sp, ads: noAds })).requested).toBe("top_terms 2026-12-06");
+    expect((await advanceKeywordFinder({ now: new Date("2026-12-14T01:59:00Z"), sp: f.sp, ads: noAds })).requested).toBeNull();
+    expect((await advanceKeywordFinder({ now: mon, sp: f.sp, ads: noAds })).requested).toBe("top_terms 2026-12-06");
+  });
+
+  it("a finished Search Terms report waits for the night to be read", async () => {
+    db.tables.ads_products = [{ asin: A, title: "Pill organiser" }];
+    db.tables.kw_reports = [...settled(A, NOW), { report_id: "x1", kind: "top_terms", asin: "", week_start: "2026-11-29", status: "IN_QUEUE", requested_at: NOW.toISOString(), checked_at: null }];
+    const f = fakeSp();
+    f.status.set("x1", { status: "DONE", documentId: "d1" });
+    f.streams.set("d1", `{"dataByDepartmentAndSearchTerm":[]}`);
+    const jobs: Promise<unknown>[] = [];
+    await advanceKeywordFinder({ now: NOW, sp: f.sp, ads: noAds, background: (p) => jobs.push(p) });
+    expect(f.raw.getReport).not.toHaveBeenCalled();
+    expect(jobs).toHaveLength(0);
+    await advanceKeywordFinder({ now: new Date("2026-12-13T02:10:00Z"), sp: f.sp, ads: noAds, background: (p) => jobs.push(p) });
+    expect(jobs).toHaveLength(1);
   });
 
   it("keeps rows for tracked competitors' and your ASINs whatever the term; records the file's size and rows read; one file read at a time", async () => {
@@ -252,14 +290,17 @@ describe("Top Search Terms for Reverse ASIN (Step 7.7)", () => {
     const doc = `{"dataByDepartmentAndSearchTerm":[${[row("weekly pill case", 1, "B0COMP0001"), row("cat flap", 2, A), row("dog lead", 1, "B000000002")].join(",")}]}`;
     f.streams.set("d1", doc); f.streams.set("d2", doc);
     const jobs: Promise<unknown>[] = [];
-    await advanceKeywordFinder({ now: later(5), sp: f.sp, ads: noAds, background: (p) => jobs.push(p) });
-    // Only the first is being read; the second waits for it.
-    expect(db.tables.kw_reports.filter((r) => ["x1", "x2"].includes(r.report_id as string)).map((r) => r.status)).toEqual(["PROCESSING", "IN_QUEUE"]);
+    await advanceKeywordFinder({ now: nightLater(5), sp: f.sp, ads: noAds, background: (p) => jobs.push(p) });
+    // Only the first is read; the second waits for it (a later tick).
+    expect(jobs).toHaveLength(1);
+    expect(db.tables.kw_reports.find((r) => r.report_id === "x2")!.status).toBe("IN_QUEUE");
     await Promise.all(jobs);
     expect(db.tables.kw_reports.find((r) => r.report_id === "x1")).toMatchObject({ status: "DONE", rows: 2, scanned: 3, bytes: doc.length });
     expect(db.tables.kw_top_terms.map((r) => `${r.search_term} ${r.clicked_asin}`).sort()).toEqual([`cat flap ${A}`, "weekly pill case B0COMP0001"]);
-    await advanceKeywordFinder({ now: later(10), sp: f.sp, ads: noAds, background: (p) => jobs.push(p) });
-    expect(db.tables.kw_reports.find((r) => r.report_id === "x2")!.status).toBe("PROCESSING");
+    await advanceKeywordFinder({ now: nightLater(10), sp: f.sp, ads: noAds, background: (p) => jobs.push(p) });
+    expect(jobs).toHaveLength(2);
+    await Promise.all(jobs);
+    expect(db.tables.kw_reports.find((r) => r.report_id === "x2")!.status).toBe("DONE");
   });
 
   it("a week that isn't a Sunday–Saturday week is never asked for", async () => {
@@ -302,11 +343,11 @@ describe("weeks read before Step 7.7", () => {
     const f = fakeSp();
     db.tables.ads_products = [{ asin: A, title: "Pill organiser" }];
     db.tables.kw_reports = [
-      ...Array.from({ length: 8 }, (_, i) => ({ report_id: `old${i}`, kind: "sqp", asin: A, week_start: new Date(Date.UTC(2026, 10, 29 - 7 * i)).toISOString().slice(0, 10), status: "DONE", requested_at: NOW.toISOString(), checked_at: NOW.toISOString() })),
-      { report_id: "t-old", kind: "top_terms", asin: "", week_start: "2026-11-29", status: "DONE", requested_at: NOW.toISOString(), checked_at: NOW.toISOString(), rows: 50, scanned: null },
+      ...sqpSettled([A], NIGHT),
+      { report_id: "t-old", kind: "top_terms", asin: "", week_start: "2026-11-29", status: "DONE", requested_at: NIGHT.toISOString(), checked_at: NIGHT.toISOString(), rows: 50, scanned: null },
     ];
-    expect((await advanceKeywordFinder({ now: NOW, sp: f.sp, ads: noAds })).requested).toBe("top_terms 2026-11-29");
+    expect((await advanceKeywordFinder({ now: NIGHT, sp: f.sp, ads: noAds })).requested).toBe("top_terms 2026-11-29");
     db.tables.kw_reports = db.tables.kw_reports.filter((r) => r.report_id !== "r1").map((r) => (r.report_id === "t-old" ? { ...r, scanned: 1000 } : r));
-    expect((await advanceKeywordFinder({ now: later(5), sp: f.sp, ads: noAds })).requested).toBe("top_terms 2026-11-22");
+    expect((await advanceKeywordFinder({ now: nightLater(5), sp: f.sp, ads: noAds })).requested).toBe("top_terms 2026-11-22");
   });
 });

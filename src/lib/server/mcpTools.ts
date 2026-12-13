@@ -9,6 +9,7 @@ import { z } from "zod";
 import { preferApi } from "../ads/source";
 import { competitorsView } from "./competitors";
 import { defenceAlertsFor, keywordOpportunities, reverseAsinView, TOP3_NOTE } from "./reverseAsin";
+import { visibilityView } from "./visibility";
 import { draftListing, listingOptimiser } from "./listingOptimiser";
 import type { Confirm, EditEntity, EditField, EditInput } from "../ads/edit";
 import { NEGATIVE_ENTITIES } from "../ads/edit";
@@ -360,6 +361,24 @@ const readTools: ToolDef[] = [
           week_on_week: x.change, last_week: x.lastWeek, click_share_change: x.clickShareChange,
           you_in_top_3: x.mine.map((m) => ({ asin: m.asin, click_rank: m.clickRank })), you_target: x.targeted, in_your_listing: x.listing,
         })),
+      };
+    },
+  },
+  {
+    name: "get_visibility", title: "Search visibility", write: false, changesAmazon: false,
+    description: `One of your products' search visibility from Brand Analytics' Search Query Performance report (weekly, 13 weeks kept). Amazon doesn't share organic rank: this is your share of each search's impressions, clicks and purchases (percentages: 12 = 12%). For the newest stored week: the visibility score (Σ(search volume × impression share) ÷ Σ(search volume) over the terms shown) and its change; the tracked terms (top 20 by search volume where the product had impressions, plus pinned terms), each with search volume, impression, click and purchase share, week-on-week direction, the 13-week impression share series, where it is in the listing (title, Item Highlights, bullets, backend) and the product's live keywords for it (match type, bid); listing changes and big ad changes by week; and the visibility alerts of the last 5 weeks. No top-of-search impression share per term: Amazon's Ads search-term report has none. Search terms are wrapped as untrusted_text. ${READ}`,
+    input: { product: asinArg },
+    run: async (a) => {
+      const v = await visibilityView(a.product as string);
+      return {
+        product: v.asin, note: v.label, formula: v.formula, top_of_search: v.topOfSearch, week: v.week, previous_week: v.prevWeek,
+        visibility_score: v.score, score_week_on_week: v.scoreArrow, score_by_week: v.scores,
+        terms: v.terms.map((t) => ({
+          term: t.term, pinned: t.pinned, search_volume: t.volume, impression_share: t.impressionsShare, click_share: t.clicksShare, purchase_share: t.purchasesShare,
+          week_on_week: t.arrows, impression_share_by_week: t.series.map((p) => ({ week: p.week, share: p.impressionsShare })),
+          in_your_listing: t.listing, your_keywords: t.ads,
+        })),
+        changes: v.markers, alerts: v.alerts,
       };
     },
   },

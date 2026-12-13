@@ -247,17 +247,6 @@ export async function rankTargets() {
 
 export const RANK_RUN_CAP = 30;
 
-export async function recordRanks(asin: string, runId: string | null, results: { keyword: string; position: number | null; page: number | null; checkedAt?: string }[]) {
-  if (!/^[A-Z0-9]{10}$/.test(asin)) throw new Error("An ASIN is 10 letters and digits");
-  const rows = results.slice(0, RANK_RUN_CAP).filter((r) => typeof r.keyword === "string" && r.keyword.trim()).map((r) => ({
-    asin, keyword: r.keyword.trim().toLowerCase().slice(0, 200), run_id: runId && /^[0-9a-f-]{36}$/i.test(runId) ? runId : null,
-    position: Number.isInteger(r.position) && r.position! >= 1 && r.position! <= 48 ? r.position : null,
-    page: Number.isInteger(r.page) && r.page! >= 1 && r.page! <= 10 ? r.page : null,
-    checked_at: r.checkedAt && !Number.isNaN(Date.parse(r.checkedAt)) ? r.checkedAt : new Date().toISOString(),
-  }));
-  if (rows.length) must(await db().from("ads_rank_checks").insert(rows), "save rank checks");
-  return { saved: rows.length };
-}
 
 /** Rank checks over the last 120 days: product → keyword → checks, oldest first. */
 export async function rankHistory(): Promise<Record<string, Record<string, { position: number | null; page: number | null; checkedAt: string }[]>>> {
@@ -271,12 +260,6 @@ export async function rankHistory(): Promise<Record<string, Record<string, { pos
   return out;
 }
 
-export async function setRankKeyword(asin: string, keyword: string, on: boolean) {
-  const k = keyword.trim().toLowerCase();
-  if (!/^[A-Z0-9]{10}$/.test(asin) || !k) throw new Error("An ASIN and a keyword");
-  if (on) must(await db().from("ads_rank_keywords").upsert({ asin, keyword: k }, { onConflict: "asin,keyword" }), "add rank keyword");
-  else must(await db().from("ads_rank_keywords").delete().eq("asin", asin).eq("keyword", k), "remove rank keyword");
-}
 
 /* ===================== the launcher ===================== */
 

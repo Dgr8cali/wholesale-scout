@@ -11,12 +11,12 @@ order: 22
 
 ## The data
 
-WS asks Amazon for the report for each week (Sunday to Saturday), from 08:00 UK on the Sunday after the week closes; a week Amazon hasn't published yet is asked for again a day later. The first time, it also fetches the 12 weeks before, one at a time. Each file covers the whole UK marketplace, so it's read as it downloads and only these rows are kept:
+WS asks Amazon for the report for each week (Sunday to Saturday) from the Monday after the week closes, and only between 02:00 and 05:00 UK (the server is shared, so the big read runs at night). A week Amazon hasn't published yet is asked for again the next night. The first time, it also fetches the 12 weeks before, one at a time. Each file covers the whole UK marketplace, so it's read as it downloads, never saved to disk, with a pause after every 8 MB so it uses at most about half a CPU core, and only these rows are kept:
 
-- terms your products care about: their Brand Analytics queries, ads search terms, ads keywords, keywords you track rank for and Amazon's recommended keywords;
+- terms your products care about: their Brand Analytics queries, ads search terms, ads keywords, keywords that had rank checks and Amazon's recommended keywords;
 - any term where one of your ASINs, a competitor you track, or one suggested and waiting for your decision, is in the top 3.
 
-The status line at the top of the tab shows each week: rows kept, rows read and the file's size. A competitor you start tracking now shows from the next week fetched.
+The status line at the top of the tab shows each week: rows kept, rows read and the file's size. Each read's peak memory, CPU time and time paused are saved with the report. A competitor you start tracking now shows from the next week fetched.
 
 ## Keywords an ASIN wins
 

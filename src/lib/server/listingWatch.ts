@@ -74,11 +74,16 @@ export async function watchSettings(asins: string[]): Promise<Map<string, WatchS
   const [set, plans, sqp] = await Promise.all([
     d.from("listing_watch_products").select("*").in("asin", asins),
     d.from("ads_launch_plans").select("asin").in("asin", asins),
-    d.from("kw_reports").select("asin, rows").eq("kind", "sqp").eq("status", "DONE").in("asin", asins),
+    // SQP reports cover several ASINs since Step 7.8 (asins, rows per ASIN in asin_rows); one each before.
+    d.from("kw_reports").select("asin, asins, rows, asin_rows").eq("kind", "sqp").eq("status", "DONE"),
   ]);
   const rows = new Map(((set.error ? [] : set.data) as { asin: string; product_type: ProductType | null; undercut_pct: number | null; share_min_pct?: number | null; share_drop_pts?: number | null }[]).map((r) => [r.asin, r]));
   const planned = new Set(((plans.error ? [] : plans.data) as { asin: string }[]).map((r) => r.asin));
-  const branded = new Set(((sqp.error ? [] : sqp.data) as { asin: string; rows: number | null }[]).filter((r) => (r.rows ?? 0) > 0).map((r) => r.asin));
+  const branded = new Set<string>();
+  for (const r of (sqp.error ? [] : sqp.data) as { asin: string; asins: string[] | null; rows: number | null; asin_rows: Record<string, number> | null }[]) {
+    if (r.asin_rows) { for (const [a, n] of Object.entries(r.asin_rows)) if (n > 0) branded.add(a); }
+    else if (!r.asins?.length && (r.rows ?? 0) > 0) branded.add(r.asin);
+  }
   return new Map(asins.map((asin) => {
     const r = rows.get(asin);
     const typeSource: WatchSettings["typeSource"] = r?.product_type ? "set" : planned.has(asin) ? "launch plan" : branded.has(asin) ? "Brand Registry" : "default";

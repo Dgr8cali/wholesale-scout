@@ -13,3 +13,7 @@ This block is written and re-added by `next dev` — verify at `node_modules/nex
 Never use an Amazon limit, rule or API version from memory. Check Amazon's current docs, cite the URL and date, and add or update the row in docs/AMAZON_RULES.md.
 
 The same row goes in `src/lib/amazonRules.ts`, and the code that uses it carries an `@amazon-rule <id>` tag (`src/lib/amazonRules.test.ts` checks both).
+
+# No scraping
+
+WS must never fetch amazon.co.uk search pages (or any Amazon search results page: `/s?k=…`, `/s/…`, `field-keywords`), from the app, a script or the browser extension. Search visibility comes from Brand Analytics (Search Query Performance), not from search pages. Register row `policy.no-search-pages`; `src/lib/noSearchPages.test.ts` scans the code and fails on a search-page URL.

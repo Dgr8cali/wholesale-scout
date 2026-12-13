@@ -19,8 +19,13 @@ const dow = (iso: string) => new Date(`${iso}T00:00:00Z`).getUTCDay();
 /** Weeks kept: the latest closed week and the 11 before it (a one-off backfill, then one a week). */
 // @amazon-rule ba.search-terms.periods
 export const TOP_TERMS_WEEKS = 12;
-/** A week is asked for from 08:00 UK on the Sunday after it closes. */
-export const TOP_TERMS_DUE_MINUTES = 8 * 60;
+/**
+ * The Search Terms file is the whole UK marketplace (500–770 MB a week). The server is shared, so it is
+ * asked for and read only at night: from 02:00 to 05:00 UK (minutes after midnight). A read started
+ * before 05:00 runs to its end.
+ */
+export const TOP_TERMS_WINDOW = { from: 2 * 60, to: 5 * 60 };
+export const inTopTermsWindow = (ukMinutes: number) => ukMinutes >= TOP_TERMS_WINDOW.from && ukMinutes < TOP_TERMS_WINDOW.to;
 
 /**
  * Amazon's rule for reportPeriod WEEK: dataStartTime a Sunday and dataEndTime the Saturday after
@@ -35,14 +40,12 @@ export function assertWeek(start: string, end: string): void {
 }
 
 /**
- * The weeks to hold, newest first: the latest week that has closed (Saturday before today), counted
- * from 08:00 UK on the Sunday after it, and the `n - 1` before it.
+ * The weeks to hold, newest first: the latest week that has closed, due from the Monday after it
+ * (Amazon gave nothing for a week asked for on the Sunday: FATAL on 6 Dec 2026), and the `n - 1` before it.
  */
-export function topTermsWeeks(today: string, ukMinutes: number, n = TOP_TERMS_WEEKS): { start: string; end: string }[] {
-  let end = addDays(today, -1);
+export function topTermsWeeks(today: string, n = TOP_TERMS_WEEKS): { start: string; end: string }[] {
+  let end = addDays(today, -2);
   while (dow(end) !== 6) end = addDays(end, -1);
-  // On the Sunday itself, the week that closed last night is due only from 08:00.
-  if (dow(today) === 0 && ukMinutes < TOP_TERMS_DUE_MINUTES) end = addDays(end, -7);
   return Array.from({ length: n }, (_, i) => ({ start: addDays(end, -6 - 7 * i), end: addDays(end, -7 * i) }));
 }
 

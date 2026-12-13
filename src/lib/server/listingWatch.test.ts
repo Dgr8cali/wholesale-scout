@@ -12,7 +12,7 @@ import { SpApiClient } from "../spapi/client";
 import type { SpApiConfig } from "../spapi/types";
 import { __setDbForTests } from "./db";
 import { FakeDb } from "./fakeDb";
-import { activeAsins, advanceListingWatch, listingsOverview, listingWatch, openListingAlerts, saveWatchSettings } from "./listingWatch";
+import { activeAsins, advanceListingWatch, listingsOverview, listingWatch, openListingAlerts, saveWatchSettings, watchSettings } from "./listingWatch";
 
 const ME = "MYSELLER";
 const OWN = "B0OWNBRAND", WH = "B0WHOLESAL";
@@ -196,5 +196,17 @@ describe("wholesale listings", () => {
     expect(row).toMatchObject({ type: "wholesale", myPrice: 10, lowestPrice: 9, buyBox: { owner: "other", sellerId: "COMP", price: 9 }, offers: 2, fbaStock: 12 });
     expect(row.economics?.profitAtMatch).toBe(0.65);
     expect(o.rows.find((r) => r.asin === OWN)).toMatchObject({ type: "own_brand", buyBox: { owner: "me" }, needsAttention: false, economics: null });
+  });
+});
+
+describe("own brand from Brand Analytics data (Step 7.8: SQP reports cover several ASINs)", () => {
+  it("an ASIN with SQP rows in a batched report is own brand; one with none, or only in an empty report, isn't", async () => {
+    db.tables.kw_reports = [
+      { report_id: "a", kind: "sqp", asin: `${OWN} ${WH}`, asins: [OWN, WH], asin_rows: { [OWN]: 12, [WH]: 0 }, rows: 12, status: "DONE", week_start: "2026-12-06" },
+      { report_id: "b", kind: "sqp", asin: "B0LEGACY01", asins: null, asin_rows: null, rows: 5, status: "DONE", week_start: "2026-11-29" },
+    ];
+    db.tables.listing_watch_products = []; db.tables.ads_launch_plans = [];
+    const s = await watchSettings([OWN, WH, "B0LEGACY01"]);
+    expect([OWN, WH, "B0LEGACY01"].map((a) => `${s.get(a)!.type} ${s.get(a)!.typeSource}`)).toEqual(["own_brand Brand Registry", "wholesale default", "own_brand Brand Registry"]);
   });
 });

@@ -13,7 +13,7 @@ export const GET = handle(async (req: NextRequest) => {
 
 /**
  * { asin, action, terms }: "add" (your own terms), "remove" (one of yours), "exact" / "negative"
- * (queued as approved proposals for the next bulk sheet), "track" (rank checks).
+ * (queued as approved proposals for the next bulk sheet).
  */
 export const POST = handle(async (req: NextRequest) => {
   const b = (await req.json().catch(() => ({}))) as { asin?: string; action?: string; terms?: string[] | string; note?: string };
@@ -22,8 +22,9 @@ export const POST = handle(async (req: NextRequest) => {
   try {
     if (b.action === "add") return Response.json(await addBankTerms(asin, terms, b.note));
     if (b.action === "remove") { await removeBankTerm(asin, terms[0] ?? ""); return Response.json({ ok: true }); }
-    if (b.action === "exact" || b.action === "negative" || b.action === "track") return Response.json(await bankAction(asin, b.action, terms));
-    return Response.json({ error: "action: add, remove, exact, negative or track" }, { status: 400 });
+    if (b.action === "track") return Response.json({ error: "Rank checks were removed: WS never fetches Amazon search pages. See the product's Keywords tab → Visibility." }, { status: 410 });
+    if (b.action === "exact" || b.action === "negative") return Response.json(await bankAction(asin, b.action, terms));
+    return Response.json({ error: "action: add, remove, exact or negative" }, { status: 400 });
   } catch (e) {
     return Response.json({ error: (e as Error).message }, { status: 400 });
   }

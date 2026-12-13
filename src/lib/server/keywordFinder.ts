@@ -4,10 +4,11 @@ import type { AdType } from "../ads/adType";
  * Keyword finder (Step 6.3), read-only against Amazon.
  *
  * Brand Analytics (needs Brand Registry; checked on 12 Dec 2026: Amazon accepts it for this account):
- * Search Query Performance per own ASIN and week (the last 8 complete weeks, newest first, one report
- * request per watchdog tick), then Top Search Terms for the latest week, read as a stream and cut down
- * to the queries that matter to your products (their SQP queries, ad search terms and Amazon's
- * recommended keywords). Amazon Ads: Sponsored Products keyword recommendations per own ASIN, once a
+ * Search Query Performance for your own-brand ASINs, several a request (the asin option, at most 200
+ * characters), per week (the last 13 complete weeks, newest first, one report request per watchdog
+ * tick; Step 7.8's search visibility reads it), then Top Search Terms, read as a stream at night
+ * (02:00–05:00 UK, paced to leave the shared server's CPU free) and cut down to the queries and ASINs
+ * that matter to your products. Amazon Ads: Sponsored Products keyword recommendations per own ASIN, once a
  * week. The page joins these with the ad search terms (7/30/60 days) and marks each keyword against
  * the product's targeting.
  */
@@ -18,16 +19,19 @@ import {
   buildFinder, isAsinTerm, lastCompleteWeek, parseSqp, recentWeeks, termWindows, tooBroad, TopTermsScanner,
   type FinderRow, type TooBroad, type KeywordRec, type SqpRow, type TermFact, type TopTermRow, type WindowDays,
 } from "../keywords/finder";
-import { assertWeek, topTermsWeeks, TOP_TERMS_WEEKS } from "../keywords/reverseAsin";
+import { assertWeek, inTopTermsWindow, topTermsWeeks, TOP_TERMS_WEEKS } from "../keywords/reverseAsin";
+import { asinOption, sqpBatches, SQP_ASIN_CHARS, VISIBILITY_WEEKS } from "../keywords/visibility";
 import { getSpApi, type SpApiClient } from "../spapi/client";
 import { loadAll } from "./ads";
 import { applySettings } from "./adsApply";
 import { queueExact } from "./adsKeywords";
 import { adsSession } from "./adsConnection";
 import { chunks, db, must, selectAll } from "./db";
+import { makePacer, measureRun } from "./lowPriority";
 import { checkDefence } from "./reverseAsin";
+import { checkVisibility, sendVisibilityDigest } from "./visibility";
 
-export const SQP_WEEKS = 8;
+export const SQP_WEEKS = VISIBILITY_WEEKS;
 const LEASE_MS = 5 * 60_000;
 /** A Top Search Terms read that hasn't finished in this long (the server restarted) is read again. */
 const STUCK_MS = 2 * 60 * 60_000;
@@ -42,7 +46,18 @@ const TOP_TYPE = "GET_BRAND_ANALYTICS_SEARCH_TERMS_REPORT";
 /** The one-off test (Step 7.7): whether Amazon Ads suggests keywords for an ASIN that isn't yours. */
 export interface RecsProbe { asin: string; at: string; ok: boolean; count: number; error: string | null; sample: string[] }
 interface State { lease_until: string | null; last_tick_at: string | null; last_error: string | null; ba_error: string | null; recs_error: string | null; recs_fetched: Record<string, string> | null; competitor_recs_probe?: RecsProbe | null }
-interface ReportRow { report_id: string; kind: "sqp" | "top_terms"; asin: string; week_start: string; status: string; requested_at: string; checked_at: string | null; done_at: string | null; rows: number | null; error: string | null; bytes?: number | null; scanned?: number | null }
+interface ReportRow {
+  report_id: string; kind: "sqp" | "top_terms";
+  /** SQP: the asin option as sent (ASINs separated by spaces); '' for Top Search Terms. */
+  asin: string; week_start: string; status: string; requested_at: string; checked_at: string | null; done_at: string | null; rows: number | null; error: string | null;
+  bytes?: number | null; scanned?: number | null;
+  /** SQP (Step 7.8): the ASINs the request covered, and rows per ASIN once read. */
+  asins?: string[] | null; asin_rows?: Record<string, number> | null;
+  /** Top Search Terms (Step 7.8): the read's peak memory, CPU time, wall time and time spent paused. */
+  peak_rss_mb?: number | null; cpu_ms?: number | null; wall_ms?: number | null; paused_ms?: number | null;
+}
+/** The ASINs an SQP report covered (one per report before Step 7.8). */
+export const sqpAsinsOf = (r: Pick<ReportRow, "asin" | "asins">) => (r.asins?.length ? r.asins : r.asin.split(/\s+/).filter(Boolean)).map((a) => a.toUpperCase());
 type AdsCtx = { env: Awaited<ReturnType<typeof adsSession>>["env"]; token: string; profileId: string };
 interface Opts { now?: Date; sp?: SpApiClient | null; ads?: () => Promise<AdsCtx | null>; force?: boolean; background?: (p: Promise<unknown>) => void }
 export interface FinderTick { state: "not configured" | "busy" | "done" | "error"; polled?: number; requested?: string | null; recs?: string | null; error?: string }
@@ -62,6 +77,23 @@ async function setReport(id: string, p: Partial<ReportRow>) {
 }
 
 const ownAsins = async () => (await selectAll<{ asin: string; title: string | null }>("ads_products", "asin, title", ["asin"])).sort((a, b) => a.asin.localeCompare(b.asin));
+
+/**
+ * Your own-brand ASINs for Search Query Performance: the advertised products, and any listing marked own
+ * brand (Listings → product type), less any you set to wholesale.
+ */
+export async function sqpAsins(products: { asin: string }[], now = new Date()): Promise<string[]> {
+  const advertised = new Set(products.map((p) => p.asin.toUpperCase()));
+  const { guardAsins } = await import("./listingGuard");
+  const { watchSettings } = await import("./listingWatch");
+  const all = [...new Set([...advertised, ...(await guardAsins(now).catch(() => [] as string[]))])];
+  const types = await watchSettings(all).catch(() => new Map<string, { type: string; typeSource: string }>());
+  return all.filter((a) => {
+    const t = types.get(a);
+    if (t?.typeSource === "set") return t.type === "own_brand";
+    return advertised.has(a) || t?.type === "own_brand";
+  }).sort();
+}
 
 async function defaultAds(): Promise<AdsCtx | null> {
   try {
@@ -111,7 +143,9 @@ async function wantedAsins(): Promise<Set<string>> {
 export async function storeTopTerms(sp: SpApiClient, r: ReportRow, documentId: string): Promise<number> {
   const [terms, asins] = await Promise.all([wantedTerms(), wantedAsins()]);
   const scanner = new TopTermsScanner(terms, asins);
-  const bytes = await sp.reportStream(documentId, (t) => scanner.push(t));
+  // Low priority on a shared server: sleep as long as it worked after every 8 MB, and measure the read.
+  const pace = makePacer();
+  const { result: bytes, stats } = await measureRun(() => sp.reportStream(documentId, async (t) => { scanner.push(t); await pace(t.length); }));
   const d = db();
   must(await d.from("kw_top_terms").delete().eq("week_start", r.week_start), "top terms");
   // A term can appear more than once (Amazon repeats some rows): one row per term and click rank, the first kept.
@@ -123,13 +157,13 @@ export async function storeTopTerms(sp: SpApiClient, r: ReportRow, documentId: s
       clicked_asin: x.asin, clicked_title: x.title, click_share: x.clickShare, conversion_share: x.conversionShare,
     })), { onConflict: "week_start,search_term,click_rank" }), "top terms");
   }
-  await setReport(r.report_id, { bytes, scanned: scanner.scanned }).catch(() => {});
+  await setReport(r.report_id, { bytes, scanned: scanner.scanned, peak_rss_mb: stats.peakRssMb, cpu_ms: stats.cpuMs, wall_ms: stats.wallMs, paused_ms: Math.round(pace.pausedMs) }).catch(() => {});
   // A new newest week: check the defence alerts against the week before.
   await checkDefence(day(r.week_start)).catch(() => {});
   return unique.length;
 }
 
-async function storeSqp(sp: SpApiClient, documentId: string): Promise<number> {
+async function storeSqp(sp: SpApiClient, documentId: string): Promise<{ n: number; byAsin: Record<string, number>; weeks: string[] }> {
   const rows = parseSqp(await sp.reportJson(documentId));
   const d = db();
   for (const c of chunks(rows, 500)) {
@@ -142,7 +176,9 @@ async function storeSqp(sp: SpApiClient, documentId: string): Promise<number> {
       median_price: x.medianPrice, asin_median_price: x.asinMedianPrice, fetched_at: iso(new Date()),
     })), { onConflict: "asin,week_start,query" }), "search query performance");
   }
-  return rows.length;
+  const byAsin: Record<string, number> = {};
+  for (const r of rows) byAsin[r.asin] = (byAsin[r.asin] ?? 0) + 1;
+  return { n: rows.length, byAsin, weeks: [...new Set(rows.map((r) => r.weekStart))] };
 }
 
 /** Whether a (kind, asin, week) still needs a report: none asked for, or a failed or empty one from a recent week asked over a day ago. */
@@ -175,8 +211,10 @@ export async function advanceKeywordFinder(opts: Opts = {}): Promise<FinderTick>
       try {
         const reports = must(await d.from("kw_reports").select("*"), "keyword reports") as ReportRow[];
         // 1. The open reports.
-        const due = reports.filter((r) => (OPEN.includes(r.status) && (opts.force || !r.checked_at || now.getTime() - Date.parse(r.checked_at) >= POLL_EVERY_MS))
-          || (r.status === "PROCESSING" && r.checked_at && now.getTime() - Date.parse(r.checked_at) > STUCK_MS)).slice(0, 5);
+        // Top Search Terms is asked for, checked and read only at night (02:00–05:00 UK): the server is shared.
+        const night = inTopTermsWindow(ukMinutes(now));
+        const due = reports.filter((r) => (r.kind !== "top_terms" || night) && ((OPEN.includes(r.status) && (opts.force || !r.checked_at || now.getTime() - Date.parse(r.checked_at) >= POLL_EVERY_MS))
+          || (r.status === "PROCESSING" && r.checked_at && now.getTime() - Date.parse(r.checked_at) > STUCK_MS))).slice(0, 5);
         // One Top Search Terms file is read at a time (each is the whole marketplace).
         let reading = reports.some((r) => r.kind === "top_terms" && r.status === "PROCESSING" && !(r.checked_at && now.getTime() - Date.parse(r.checked_at) > STUCK_MS));
         for (const r of due) {
@@ -186,9 +224,13 @@ export async function advanceKeywordFinder(opts: Opts = {}): Promise<FinderTick>
             await setReport(r.report_id, { checked_at: iso(now) }); // read after the one in progress
           } else if (g.status === "DONE" && g.documentId) {
             if (r.kind === "sqp") {
-              const n = await storeSqp(sp, g.documentId);
-              await setReport(r.report_id, { status: "DONE", checked_at: iso(now), done_at: iso(new Date()), rows: n, error: null });
+              const got = await storeSqp(sp, g.documentId);
+              const asinRows = Object.fromEntries(sqpAsinsOf(r).map((a) => [a, got.byAsin[a] ?? 0]));
+              await setReport(r.report_id, { status: "DONE", checked_at: iso(now), done_at: iso(new Date()), rows: got.n, asin_rows: asinRows, error: null });
               r.status = "DONE";
+              r.asin_rows = asinRows;
+              // Visibility alerts for the week just stored (against the week before).
+              await checkVisibility(day(r.week_start), now).catch(() => 0);
             } else {
               // Top Search Terms is big: read in the background; the row says PROCESSING until it's in.
               await setReport(r.report_id, { status: "PROCESSING", checked_at: iso(now) });
@@ -207,21 +249,27 @@ export async function advanceKeywordFinder(opts: Opts = {}): Promise<FinderTick>
             r.status = g.status;
           }
         }
-        // 2. One missing report: SQP for each own ASIN and week (newest first), then Top Search Terms for the latest week.
+        // 2. One missing report: SQP for your own-brand ASINs, in batches within Amazon's 200 characters,
+        // each week (newest first); then Top Search Terms.
         const today = ukDate(now);
         const weeks = recentWeeks(today, SQP_WEEKS);
         const latest = weeks[0].start;
         const of = (kind: string, asin: string, week: string) => reports.filter((r) => r.kind === kind && r.asin === asin && day(r.week_start) === week);
-        let next: { kind: "sqp" | "top_terms"; asin: string; week: { start: string; end: string } } | null = null;
+        const sqpOf = (asin: string, week: string) => reports.filter((r) => r.kind === "sqp" && day(r.week_start) === week && sqpAsinsOf(r).includes(asin));
+        const brand = await sqpAsins(products, now);
+        let next: { kind: "sqp" | "top_terms"; asin: string; asins?: string[]; week: { start: string; end: string } } | null = null;
         for (const w of weeks) {
-          for (const p of products) if (needsReport(of("sqp", p.asin, w.start), w.start, latest, now)) { next = { kind: "sqp", asin: p.asin, week: w }; break; }
-          if (next) break;
+          const missing = brand.filter((a) => needsReport(sqpOf(a, w.start), w.start, latest, now));
+          const batch = sqpBatches(missing)[0];
+          if (batch) { next = { kind: "sqp", asin: asinOption(batch), asins: batch, week: w }; break; }
         }
-        // Top Search Terms: the latest closed week from 08:00 UK the Sunday after it, and the 11 before it
-        // (a one-off backfill, newest first, one request a tick), once the latest SQP week has settled.
-        const latestSqpSettled = products.every((p) => of("sqp", p.asin, latest).some((r) => !OPEN.includes(r.status)));
-        const topWeeks = topTermsWeeks(today, ukMinutes(now), TOP_TERMS_WEEKS);
-        if (!next && latestSqpSettled) {
+        const latestSqpSettled = brand.every((a) => sqpOf(a, latest).some((r) => !OPEN.includes(r.status)));
+        // The week's visibility digest (off unless switched on), once every own ASIN's latest week has settled.
+        if (latestSqpSettled && brand.length) await sendVisibilityDigest(latest, now).catch(() => null);
+        // Top Search Terms: the latest closed week from the Monday after it, and the 11 before it (a one-off
+        // backfill, newest first, one request a tick), only at night, once the latest SQP week has settled.
+        const topWeeks = topTermsWeeks(today, TOP_TERMS_WEEKS);
+        if (!next && latestSqpSettled && night) {
           // A week read before Step 7.7 (no rows-read count) kept only the wanted terms: read once more with the ASIN filter.
           const current = (week: string) => of("top_terms", "", week).filter((r) => !(r.status === "DONE" && r.scanned == null));
           const w = topWeeks.find((x) => needsReport(current(x.start), x.start, topWeeks[0].start, now));
@@ -229,11 +277,13 @@ export async function advanceKeywordFinder(opts: Opts = {}): Promise<FinderTick>
         }
         if (next) {
           assertWeek(next.week.start, next.week.end);
+          // @amazon-rule ba.sqp.asin-option
+          if (next.kind === "sqp" && next.asin.length > SQP_ASIN_CHARS) throw new Error(`The asin option is ${next.asin.length} characters; Amazon allows ${SQP_ASIN_CHARS}`);
           const start = new Date(`${next.week.start}T00:00:00Z`), end = new Date(`${next.week.end}T23:59:59Z`);
           const id = next.kind === "sqp"
             ? await sp.createReport(SQP_TYPE, start, end, { reportPeriod: "WEEK", asin: next.asin })
             : await sp.createReport(TOP_TYPE, start, end, { reportPeriod: "WEEK" });
-          must(await d.from("kw_reports").insert({ report_id: id, kind: next.kind, asin: next.asin, week_start: next.week.start, status: "IN_QUEUE", requested_at: iso(now), checked_at: iso(now) }), "keyword report");
+          must(await d.from("kw_reports").insert({ report_id: id, kind: next.kind, asin: next.asin, ...(next.asins ? { asins: next.asins } : {}), week_start: next.week.start, status: "IN_QUEUE", requested_at: iso(now), checked_at: iso(now) }), "keyword report");
           out.requested = `${next.kind}${next.asin ? ` ${next.asin}` : ""} ${next.week.start}`;
         }
         errors.ba_error = null;
@@ -361,7 +411,7 @@ export interface FinderStatus {
   products: { asin: string; title: string | null }[];
   ba: { weeks: { week: string; done: number; open: number; empty: number; failed: number }[]; topTerms: { week: string; status: string; rows: number | null; error: string | null } | null; error: string | null;
     /** Top Search Terms per week (newest first): status, rows kept, rows read and the file's size. */
-    topWeeks?: { week: string; status: string; rows: number | null; scanned: number | null; bytes: number | null; error: string | null }[] };
+    topWeeks?: { week: string; status: string; rows: number | null; scanned: number | null; bytes: number | null; error: string | null; peakRssMb?: number | null; cpuMs?: number | null; wallMs?: number | null; pausedMs?: number | null }[] };
   recs: { fetched: Record<string, string>; error: string | null };
   lastTickAt: string | null;
 }
@@ -392,7 +442,10 @@ export function topWeeksOf(reports: ReportRow[]) {
     if (!cur || r.requested_at > cur.requested_at) by.set(w, r);
   }
   return [...by.values()].sort((a, b) => day(b.week_start).localeCompare(day(a.week_start)))
-    .map((r) => ({ week: day(r.week_start), status: r.status, rows: r.rows, scanned: r.scanned ?? null, bytes: r.bytes == null ? null : Number(r.bytes), error: r.error }));
+    .map((r) => ({
+      week: day(r.week_start), status: r.status, rows: r.rows, scanned: r.scanned ?? null, bytes: r.bytes == null ? null : Number(r.bytes), error: r.error,
+      peakRssMb: r.peak_rss_mb == null ? null : Number(r.peak_rss_mb), cpuMs: r.cpu_ms == null ? null : Number(r.cpu_ms), wallMs: r.wall_ms == null ? null : Number(r.wall_ms), pausedMs: r.paused_ms == null ? null : Number(r.paused_ms),
+    }));
 }
 
 export interface KeywordFinder {

@@ -82,7 +82,7 @@ export function SellerSource() {
       <form className="panel grid gap-4 p-4 sm:grid-cols-[1fr_auto_auto]" onSubmit={(e) => { e.preventDefault(); if (needsLookup) void lookUp(); }}>
         <div className="space-y-1.5">
           <Label htmlFor="seller">Seller ID or storefront link</Label>
-          <Input id="seller" placeholder="A30PLPOC3L6XYK or https://www.amazon.co.uk/s?me=…" value={input} onChange={(e) => { setInput(e.target.value); setPreview(null); setNeedsLookup(false); }} />
+          <Input id="seller" placeholder="A30PLPOC3L6XYK or a seller page link" value={input} onChange={(e) => { setInput(e.target.value); setPreview(null); setNeedsLookup(false); }} />
           {input && !sellerId && <p className="text-xs text-warn-ink">That isn&apos;t a seller ID (A…) or a link with one (?seller=, ?me=).</p>}
         </div>
         <div className="space-y-1.5">

@@ -9,7 +9,7 @@ import { ukDate, ukMinutes } from "../adsapi/reports";
 import { db, must } from "./db";
 import { appUrl, emailConfigured, escapeHtml, mailerKind, scrub, sendEmail, withPrefix } from "./email";
 
-export const KINDS = ["auto_run", "apply_results", "review_alerts", "system", "watchlist", "hijacker", "listing", "dayparting", "ads_goals", "reimbursements", "restock", "amazon_changes", "competitors"] as const;
+export const KINDS = ["auto_run", "apply_results", "review_alerts", "system", "watchlist", "hijacker", "listing", "dayparting", "ads_goals", "reimbursements", "restock", "amazon_changes", "competitors", "visibility"] as const;
 export type NotifyKind = (typeof KINDS)[number];
 export const KIND_LABEL: Record<NotifyKind, { label: string; about: string; planned?: boolean }> = {
   auto_run: { label: "Auto-run summary", about: "What a scheduled Ads auto-apply run changed, skipped or stopped on." },
@@ -24,6 +24,7 @@ export const KIND_LABEL: Record<NotifyKind, { label: string; about: string; plan
   restock: { label: "Restock", about: "Once a day (08:00 UK): the SKUs that turned to Send now, Reorder now or Out of stock in the restock plan since the day before. Nothing when none did. WS never creates a shipment or an order." },
   amazon_changes: { label: "Amazon changes", about: "Once a day (06:00 UK), only when something changed: what Amazon changed in the SP-API deprecation schedule, the SP-API release notes, the Ads API release notes or the Product Type Definitions of the product types you sell, with the lines added and removed. Check whether a rule in Settings → Amazon → Rules we depend on moved." },
   competitors: { label: "Competitors", about: "Once a day, after the competitor snapshot (from 07:00 UK), only when something changed: per product, the tracked competitors' price changes, coupons and deals starting or ending, out of stock or back, Best Sellers Rank moves, review jumps, rating changes, new titles or main images, each with before and after. Off until you switch it on. WS never changes a bid from these." },
+  visibility: { label: "Visibility", about: "Once a week, when Brand Analytics' Search Query Performance week is in (from Monday): each own-brand product's visibility score (impression share weighted by search volume) and change, and its alerts: a pinned term's impression share down 30% or more, or a term with 1% purchase share or more down to 0. Amazon doesn't share organic rank. Off until you switch it on." },
   dayparting: { label: "Dayparting", about: "Once a day (17:50 UK, so it joins the 18:00 digest): the bids dayparting cut, raised and put back in the last 24 hours, and the estimated saving. A bid it can't put back is emailed straight away as a System problem." },
 };
 
@@ -36,7 +37,7 @@ export interface NotifySettings { enabled: Record<NotifyKind, boolean>; digest: 
 /** Kinds sent straight away even with the daily digest on, until you say otherwise. */
 export const INSTANT_DEFAULT: NotifyKind[] = ["hijacker", "listing"];
 /** Kinds off until you switch them on. */
-export const DEFAULT_OFF: NotifyKind[] = ["reimbursements", "competitors"];
+export const DEFAULT_OFF: NotifyKind[] = ["reimbursements", "competitors", "visibility"];
 export type NotifyResult = { state: "sent" | "queued" | "failed" | "off" | "not configured" | "duplicate"; reason?: string };
 export interface Msg { subject: string; text: string; html: string }
 

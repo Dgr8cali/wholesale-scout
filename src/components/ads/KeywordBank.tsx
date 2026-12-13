@@ -38,8 +38,8 @@ export function KeywordBankPanel({ asin }: { asin: string }) {
 
 /**
  * Every term worth knowing for a product: Opportunity Explorer's, harvested, n-gram winners, rank
- * tracked and yours; with what the ads did with each and where it stands. Add as exact or negative
- * (queued as approved proposals for the next bulk sheet), or track its organic rank.
+ * checked before and yours; with what the ads did with each and where it stands. Add as exact or negative
+ * (queued as approved proposals for the next bulk sheet).
  */
 export function KeywordBank({ asin }: { asin: string }) {
   const [bank, setBank] = useState<Bank | null>(null);
@@ -54,12 +54,12 @@ export function KeywordBank({ asin }: { asin: string }) {
   useEffect(() => { load(); }, [load]);
   if (error) return <ErrorState title="Couldn't load the keyword bank" message={error} onRetry={load} />;
   if (!bank) return <Skeleton className="h-40 rounded-xl" />;
-  const act = async (action: "exact" | "negative" | "track" | "add" | "remove", terms: string[]) => {
+  const act = async (action: "exact" | "negative" | "add" | "remove", terms: string[]) => {
     setBusy(action);
     try {
       const r = await api<{ done?: number; added?: number; skipped?: string[] }>("/api/ads/keywords", { method: "POST", json: { asin, action, terms } });
       const n = r.done ?? r.added ?? 0;
-      const what = { exact: "queued as exact keywords (approved: export them on Proposals)", negative: "queued as negatives (approved: export them on Proposals)", track: "added to rank checks", add: "added", remove: "removed" }[action];
+      const what = { exact: "queued as exact keywords (approved: export them on Proposals)", negative: "queued as negatives (approved: export them on Proposals)", add: "added", remove: "removed" }[action];
       toast.success(`${action === "remove" ? "Removed" : `${n} ${what}`}${r.skipped?.length ? `; skipped: ${r.skipped.join("; ")}` : ""}`);
       if (action === "add") setAdding("");
       setSel(new Set());
@@ -88,7 +88,7 @@ export function KeywordBank({ asin }: { asin: string }) {
       cell: (r) => (
         <span className="inline-flex items-center gap-2">
           <input type="checkbox" className="sm:hidden" aria-label={`Select ${r.text}`} checked={sel.has(r.norm)} onChange={() => toggle(r.norm)} />
-          <span>{r.text}{r.tracked && <span className="ml-1 text-xs text-muted-foreground" title="In the rank checks">tracked</span>}</span>
+          <span>{r.text}</span>
         </span>
       ),
     },
@@ -97,7 +97,7 @@ export function KeywordBank({ asin }: { asin: string }) {
     { id: "clicks", header: "Our clicks", numeric: true, sortValue: (r) => r.clicks, cell: (r) => r.clicks || "—" },
     { id: "orders", header: "Orders", numeric: true, sortValue: (r) => r.orders, cell: (r) => r.orders || "—" },
     { id: "acos", header: "ACoS", numeric: true, mobile: 2, sortValue: (r) => (r.acos != null && Number.isFinite(r.acos) ? r.acos : r.acos == null ? null : 99), cell: (r) => acosTxt(r.acos) },
-    { id: "rank", header: "Organic rank", numeric: true, sortValue: (r) => r.rank?.position ?? (r.rank ? 49 : null), cell: (r) => (r.rank ? (r.rank.position != null ? `#${r.rank.position}` : ">48") : "—") },
+    { id: "rank", header: "Last rank check", numeric: true, sortValue: (r) => r.rank?.position ?? (r.rank ? 49 : null), cell: (r) => (r.rank ? (r.rank.position != null ? `#${r.rank.position}` : ">48") : "—") },
     { id: "status", header: "Status", mobile: 3, sortValue: (r) => r.status, cell: (r) => <StatusChip tone={STATUS_TONE[r.status]}>{sentence(r.status)}</StatusChip> },
     {
       id: "remove", header: <span className="sr-only">Remove</span>, className: "text-right",
@@ -111,21 +111,20 @@ export function KeywordBank({ asin }: { asin: string }) {
         <Button size="sm" variant="secondary" disabled={!adding.trim() || !!busy} loading={busy === "add"} onClick={() => act("add", adding.split(/[,\n]/))}><PlusIcon /> Add</Button>
         <InfoTip label="About the keyword bank">
           <p>{(Object.keys(bank.counts) as BankSource[]).map((k) => `${BANK_SOURCE_LABEL[k]} ${bank.counts[k]}`).join(" · ")}.</p>
-          <p>{!bank.candidate && "Opportunity Explorer's terms come from a linked private-label candidate (Gate 5). "}Terms are merged by their normalised text. Add as exact and Add as negative queue approved proposals for the next bulk sheet; Track rank adds the term to the rank checks.</p>
+          <p>{!bank.candidate && "Opportunity Explorer's terms come from a linked private-label candidate (Gate 5). "}Terms are merged by their normalised text. Add as exact and Add as negative queue approved proposals for the next bulk sheet. Last rank check is from the old rank checks (removed: WS never fetches Amazon search pages); for search visibility see Visibility above.</p>
         </InfoTip>
         {chosen.length > 0 && (
           <>
             <span className="text-sm"><span className="num">{chosen.length}</span> selected</span>
             <Button size="sm" variant="secondary" disabled={!!busy} loading={busy === "exact"} onClick={() => act("exact", chosen)}>Add as exact</Button>
             <Button size="sm" variant="secondary" disabled={!!busy} loading={busy === "negative"} onClick={() => act("negative", chosen)}>Add as negative</Button>
-            <Button size="sm" variant="ghost" disabled={!!busy} loading={busy === "track"} onClick={() => act("track", chosen)}>Track rank</Button>
           </>
         )}
         <Link className="link ml-auto text-meta" href={`/ads/launch?asin=${asin}`}>Launcher (head terms from here) →</Link>
       </div>
       <DataTable rows={bank.rows} columns={columns} getRowId={(r) => r.norm} storageKey="ads.bank" caption="Keyword bank"
         rowClassName={(r) => (sel.has(r.norm) ? "bg-primary-soft/40" : undefined)}
-        empty={{ icon: <TextSearchIcon />, title: "Nothing in the bank yet", description: "Harvests, n-gram winners, rank-tracked terms and what you add here all land in it." }} />
+        empty={{ icon: <TextSearchIcon />, title: "Nothing in the bank yet", description: "Harvests, n-gram winners and what you add here all land in it." }} />
     </div>
   );
 }

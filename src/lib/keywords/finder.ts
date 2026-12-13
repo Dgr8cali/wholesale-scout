@@ -41,7 +41,8 @@ const n = (v: unknown): number | null => (v == null || v === "" || !Number.isFin
 const obj = (v: unknown): Record<string, unknown> => (v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : {});
 const price = (v: unknown) => n(obj(v).amount);
 
-/** The SQP report (GET_BRAND_ANALYTICS_SEARCH_QUERY_PERFORMANCE_REPORT, JSON) as rows. Shares are percentages (25 = 25%). */
+/** The SQP report (GET_BRAND_ANALYTICS_SEARCH_QUERY_PERFORMANCE_REPORT, JSON) as rows. Shares are percentages (25 = 25%). No rank field. */
+// @amazon-rule ba.sqp.fields
 export function parseSqp(json: unknown): SqpRow[] {
   const rows = obj(json).dataByAsin;
   if (!Array.isArray(rows)) return [];
