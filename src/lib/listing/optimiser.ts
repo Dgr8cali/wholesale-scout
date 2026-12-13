@@ -133,13 +133,20 @@ export interface AuditCheck {
   state: "pass" | "fail" | "unknown";
   level: "error" | "warn";
   detail: string; fix: string;
+  /** Part credit, 0–1 (keyword coverage: terms covered ÷ terms checked). Without it a pass is 1 and a fail 0. */
+  share?: number;
+  /** Shown but not scored: it repeats what another check already counts. */
+  info?: true;
 }
 export interface TermStat { term: string; impressions: number; clicks: number; purchases: number; sources: ("ads" | "sqp")[] }
 export interface CoverageRow extends TermStat { inTitle: boolean; inBullets: boolean; inBackend: boolean; covered: boolean }
+/** A converting term marked "Not relevant to this product": left out of coverage and Scout's drafts until restored. */
+export interface DismissedTerm { term: string; reason: string; dismissedAt: string }
 export interface Audit {
   score: number; checks: AuditCheck[];
   groups: { group: CheckGroup; label: string; score: number; max: number; decided: boolean }[];
   coverage: CoverageRow[]; mainKeyword: string | null;
+  dismissed?: DismissedTerm[];
 }
 export interface AuditInput {
   content: Pick<ListingContent, "title" | "bullets" | "backend" | "brand" | "images" | "mainImagePx" | "issues"> & { highlights?: string | null };
@@ -149,6 +156,16 @@ export interface AuditInput {
   terms: TermStat[];
   /** Brand names that must stay out of the backend: yours and competitors'. */
   brands: { own: string[]; competitors: string[] };
+  /** Terms marked "Not relevant to this product". */
+  dismissed?: DismissedTerm[];
+}
+
+/** The same term however it's spaced or cased. */
+export const termKey = (t: string) => t.toLowerCase().replace(/\s+/g, " ").trim();
+/** The search terms left after the ones marked not relevant. */
+export function relevantTerms<T extends { term: string }>(terms: T[], dismissed: { term: string }[] | undefined): T[] {
+  const out = new Set((dismissed ?? []).map((d) => termKey(d.term)));
+  return out.size ? terms.filter((t) => !out.has(termKey(t.term))) : terms;
 }
 
 /** The bullets Amazon shows. */
@@ -208,7 +225,9 @@ export function brandsIn(textValue: string, brands: string[]): string[] {
   }))];
 }
 
-export function auditListing(x: AuditInput): Audit {
+export function auditListing(input: AuditInput): Audit {
+  // Terms marked not relevant count nowhere: not in coverage, not as the main keyword.
+  const x = { ...input, terms: relevantTerms(input.terms, input.dismissed) };
   const { content: c, limits: L } = x;
   const checks: AuditCheck[] = [];
   const add = (ch: AuditCheck) => checks.push(ch);
@@ -314,14 +333,17 @@ export function auditListing(x: AuditInput): Audit {
   const resolvedAt = new Map((x.resolved ?? []).map((r) => [r.code, r.resolvedAt]));
   const open = c.issues.filter((i) => !resolvedAt.has(i.code));
   const imageIssues = open.filter(isImageIssue);
-  add({ id: "images_issues", group: "images", label: "No image issues from Amazon", state: imageIssues.length ? "fail" : "pass", level: "error",
-    detail: imageIssues.length ? imageIssues.map((i) => `${i.code}: ${i.message}`).join(" ") : "Amazon reports no image issues.",
+  // Informational: an image issue is one of Amazon's listing issues and is scored there, once.
+  add({ id: "images_issues", group: "images", label: "No image issues from Amazon", state: imageIssues.length ? "fail" : "pass", level: "error", info: true,
+    detail: imageIssues.length ? `${imageIssues.map((i) => `${i.code}: ${i.message}`).join(" ")} (Counted once, under Amazon's listing issues.)` : "Amazon reports no image issues.",
     fix: imageIssues.length ? "Upload a replacement for the image Amazon names in Seller Central (Manage inventory → Edit → Images)." : "" });
 
   // Keyword coverage
   const coverage = keywordCoverage(c, x.terms);
   const missing = coverage.filter((r) => !r.covered);
   add({ id: "keywords_coverage", group: "keywords", label: "Converting search terms covered", state: coverage.length ? (missing.length ? "fail" : "pass") : "unknown", level: "warn",
+    // Proportional: 7 of 10 covered earns 70% of the group, not nothing.
+    share: coverage.length ? (coverage.length - missing.length) / coverage.length : undefined,
     detail: !coverage.length ? "No search term with a purchase in the last 90 days (ads or Brand Analytics)." : missing.length ? `${plural(missing.length, "converting term")} of ${coverage.length} missing from the title, bullets and backend: ${missing.map((m) => `"${m.term}"`).join(", ")}.` : `All ${coverage.length} top converting terms are in the title, bullets or backend.`,
     fix: missing.length ? `Work ${missing.slice(0, 5).map((m) => `"${m.term}"`).join(", ")} into the title or bullets where they read naturally, the rest into the backend.` : "" });
 
@@ -339,10 +361,10 @@ export function auditListing(x: AuditInput): Audit {
 
   // Score: each group's share of its decided checks (an error counts double), scaled over the groups decided.
   const groups = (Object.keys(GROUP_WEIGHT) as CheckGroup[]).map((g) => {
-    const decided = checks.filter((k) => k.group === g && k.state !== "unknown");
+    const decided = checks.filter((k) => k.group === g && k.state !== "unknown" && !k.info);
     const w = (k: AuditCheck) => (k.level === "error" ? 2 : 1);
     const total = decided.reduce((a, k) => a + w(k), 0);
-    const got = decided.filter((k) => k.state === "pass").reduce((a, k) => a + w(k), 0);
+    const got = decided.reduce((a, k) => a + w(k) * (k.share ?? (k.state === "pass" ? 1 : 0)), 0);
     // An Amazon error on the listing empties the issues group.
     const share = g === "issues" && listed.some((i) => i.severity === "ERROR") ? 0 : total ? got / total : 0;
     return { group: g, label: GROUP_LABEL[g], decided: total > 0, share, max: GROUP_WEIGHT[g] };
@@ -351,7 +373,7 @@ export function auditListing(x: AuditInput): Audit {
   const raw = groups.filter((g) => g.decided).reduce((a, g) => a + g.share * g.max, 0);
   const score = decidedMax ? Math.round((raw / decidedMax) * 100) : 0;
   return {
-    score, checks, coverage, mainKeyword: main,
+    score, checks, coverage, mainKeyword: main, dismissed: input.dismissed ?? [],
     groups: groups.map((g) => ({ group: g.group, label: g.label, max: g.max, decided: g.decided, score: Math.round(g.share * g.max * 10) / 10 })),
   };
 }
@@ -362,7 +384,7 @@ export const isImageIssue = (i: AmazonIssue) => i.attributes.some((a) => /image/
 export function topFixes(a: Audit, k = 3): AuditCheck[] {
   // Amazon's own image issue already says it: the images group's echo of it would take a second slot.
   const amazonIssue = a.checks.some((c) => c.state === "fail" && c.id.startsWith("issue_"));
-  const failed = a.checks.filter((c) => c.state === "fail" && c.fix && !(amazonIssue && c.id === "images_issues"));
+  const failed = a.checks.filter((c) => c.state === "fail" && c.fix && !(amazonIssue && c.info));
   const rank = (c: AuditCheck) => (c.group === "issues" && c.level === "error" ? 0 : c.level === "error" ? 1 : 2);
   return [...failed].sort((x, y) => rank(x) - rank(y)).slice(0, k);
 }

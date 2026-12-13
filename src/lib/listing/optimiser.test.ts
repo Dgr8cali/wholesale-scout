@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  auditListing, BACKEND_MAX_BYTES, buildPatch, HIGHLIGHTS_ATTR, sendProblems, TITLE_MAX_CHARS, fieldChanges, keywordCoverage, listingScope, MAIN_IMAGE_PX, parseListingContent, parsePtdLimits, parseSalesTraffic, sqpShare, termStats, topFixes, undoOf, wordDiff, withText,
+  auditListing, BACKEND_MAX_BYTES, relevantTerms, buildPatch, HIGHLIGHTS_ATTR, sendProblems, TITLE_MAX_CHARS, fieldChanges, keywordCoverage, listingScope, MAIN_IMAGE_PX, parseListingContent, parsePtdLimits, parseSalesTraffic, sqpShare, termStats, topFixes, undoOf, wordDiff, withText,
   type AuditInput, type ListingContent, type PtdLimits, type TermStat,
 } from "./optimiser";
 
@@ -159,6 +159,46 @@ describe("the checks", () => {
     expect(ids).toContain("issue_20015");
     expect(a.checks.find((c) => c.id === "images_issues")!.state).toBe("fail");
     expect(ids).not.toContain("images_issues");
+  });
+});
+
+describe("score fixes (Step 7.5 0b)", () => {
+  const coverageGroup = (x: AuditInput) => auditListing(x).groups.find((g) => g.group === "keywords")!.score;
+  it("keyword coverage scores in proportion: covered ÷ checked × 15", () => {
+    // All three converting terms covered: 15 of 15.
+    expect(coverageGroup(input())).toBe(15);
+    // Two of three (no "puppy travel lead"): 10 of 15, not 0.
+    const twoOfThree = input({ title: "MTIMEDCARE Dog Car Harness, Seat Belt Clip, Padded Vest", backend: "restraint" });
+    expect(check(twoOfThree, "keywords_coverage")).toMatchObject({ state: "fail", share: 2 / 3 });
+    expect(coverageGroup(twoOfThree)).toBe(10);
+    // One of three: 5.
+    expect(coverageGroup(input({ title: "MTIMEDCARE Dog Car Harness", bullets: good.bullets.map((b) => b.replace(/seat belt/i, "")), backend: "restraint" }))).toBe(5);
+  });
+
+  it("an Amazon image issue counts once, under Amazon's listing issues; the images check is informational", () => {
+    const img = { code: "20015", message: "Your image file type isn't supported.", severity: "WARNING" as const, attributes: [], categories: ["INVALID_IMAGE"], enforcement: [] };
+    const a = auditListing(input({ issues: [img] }));
+    const images = a.groups.find((g) => g.group === "images")!;
+    expect(a.checks.find((c) => c.id === "images_issues")).toMatchObject({ state: "fail", info: true });
+    expect(images.score).toBe(15); // count and main image pass: the issue doesn't take points here
+    expect(a.groups.find((g) => g.group === "issues")!.score).toBe(0); // …only here
+    expect(a.score).toBe(85);
+  });
+
+  it("a term marked not relevant leaves coverage, the main keyword and the score; restoring brings it back", () => {
+    const t = [...terms, { term: "dog car harness xl 14 day", impressions: 3000, clicks: 200, purchases: 30, sources: ["ads" as const] }];
+    const before = auditListing(input({}, LIMITS, t));
+    expect(before.mainKeyword).toBe("dog car harness xl 14 day");
+    expect(before.coverage.find((r) => r.term === "dog car harness xl 14 day")!.covered).toBe(false);
+    expect(before.groups.find((g) => g.group === "keywords")!.score).toBe(11.3);
+    const dismissed = [{ term: "Dog Car Harness XL  14 day", reason: "One size; not a 14-day product", dismissedAt: "2026-12-13T15:00:00Z" }];
+    const after = auditListing({ ...input({}, LIMITS, t), dismissed });
+    expect(after.coverage.map((r) => r.term)).not.toContain("dog car harness xl 14 day");
+    expect(after.mainKeyword).toBe("dog car harness");
+    expect(after.groups.find((g) => g.group === "keywords")!.score).toBe(15);
+    expect(after.dismissed).toEqual(dismissed);
+    expect(relevantTerms(t, dismissed).map((x) => x.term)).not.toContain("dog car harness xl 14 day");
+    expect(relevantTerms(t, []).length).toBe(t.length);
   });
 });
 

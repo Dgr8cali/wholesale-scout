@@ -66,10 +66,12 @@ describe("Listing writer (FakeDb, API mocked)", () => {
     expect(g.call).toMatchObject({ cached: false, calls: 2, tokens: { input: 6000, output: 1500, thinking: 0 } });
     // Room for a full answer: 8,000 output tokens to write, 4,000 to repair.
     expect(create.mock.calls.map((x) => (x[0] as { max_tokens: number }).max_tokens)).toEqual([8000, 4000]);
-    // No up-front thinking (Sonnet 5.5: between_tools), and every field capped in the answer format.
-    const req = create.mock.calls[0][0] as { thinking: unknown; output_config: { format: { schema: { properties: Record<string, { type: string; description?: string; items?: { description?: string } }> } } } };
-    expect(create.mock.calls.every((x) => (x[0] as { thinking?: unknown }).thinking !== undefined)).toBe(true);
-    expect(req.thinking).toEqual({ type: "between_tools" });
+    // Listing copy runs on the Listing drafts model (Opus 5.5 by default), which can't turn thinking off: the least
+    // it allows (effort low). Every field capped in the answer format.
+    const req = create.mock.calls[0][0] as { model: string; thinking: unknown; output_config: { effort?: string; format: { schema: { properties: Record<string, { type: string; description?: string; items?: { description?: string } }> } } } };
+    expect(create.mock.calls.every((x) => (x[0] as { model: string }).model === "claude-opus-5-5")).toBe(true);
+    expect(req.thinking).toBeUndefined();
+    expect(req.output_config.effort).toBe("low");
     const props = req.output_config.format.schema.properties;
     expect(props.title.description).toMatch(/at most 200 characters/);
     expect(props.bullets.items!.description).toMatch(/at most 250 characters/);

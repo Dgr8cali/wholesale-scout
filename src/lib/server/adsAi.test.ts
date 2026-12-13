@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { leanThinking, REVIEW_TOOL, TARGETS_TOOL } from "../ads/ai";
-import { __setAnthropicForTests, askModel, CutOffError, MAX_TOKENS_CAP, strictSchema } from "./adsAi";
+import { __setAnthropicForTests, aiSettings, askModel, CutOffError, MAX_TOKENS_CAP, saveAiSettings, strictSchema } from "./adsAi";
 import { __setDbForTests } from "./db";
 import { FakeDb } from "./fakeDb";
 
@@ -31,9 +31,9 @@ describe("the AI call (API mocked)", () => {
     expect(body.output_config.format.schema).toMatchObject({ additionalProperties: false, required: ["launch_target_pct", "steady_target_pct", "justification", "confidence"] });
     expect(body.system).toMatch(/Never propose a specific bid or budget/);
     expect(r).toMatchObject({ result: answer, cached: false, tokens: { input: 1800, output: 400 } });
-    // 1,800 × $3 + 400 × $15 per million = $0.0114 → £0.009 at 0.79.
-    expect(r.costUsd).toBeCloseTo(0.0114, 6);
-    expect(r.costGbp).toBeCloseTo(0.009006, 6);
+    // 1,800 × $2 + 400 × $10 per million = $0.0076 → £0.006 at 0.79 (Sonnet 5.5, Anthropic's price on 13 Dec 2026).
+    expect(r.costUsd).toBeCloseTo(0.0076, 6);
+    expect(r.costGbp).toBeCloseTo(0.006004, 6);
     expect(db.tables.ads_ai_calls).toHaveLength(1);
     expect(db.tables.ads_ai_calls[0]).toMatchObject({ feature: "targets", subject: "B0H9ZKYYHZ", input_tokens: 1800, output_tokens: 400, trigger: "user", error: null });
   });
@@ -71,8 +71,8 @@ describe("the AI call (API mocked)", () => {
     const r = await askModel({ feature: "targets", subject: "B0H9ZKYYHZ", context: { break_even_acos_pct: 48.7 }, instruction: "Propose targets.", tool: TARGETS_TOOL, maxTokens: 3000 });
     expect(limits(c)).toEqual([3000, 6000]);
     expect(r).toMatchObject({ result: answer, cached: false, tokens: { input: 3600, output: 3500 } });
-    // (3,600 × $3 + 3,500 × $15) per million = $0.0633.
-    expect(r.costUsd).toBeCloseTo(0.0633, 6);
+    // (3,600 × $2 + 3,500 × $10) per million = $0.0422.
+    expect(r.costUsd).toBeCloseTo(0.0422, 6);
     expect(db.tables.ads_ai_calls).toHaveLength(2);
     expect(db.tables.ads_ai_calls[0]).toMatchObject({ result: null, error: "Cut off at 3000 tokens (stop: max_tokens): retried at 6000", output_tokens: 3000 });
     expect(db.tables.ads_ai_calls[1]).toMatchObject({ result: answer, error: null });
@@ -153,5 +153,39 @@ describe("the AI call (API mocked)", () => {
     expect(sc.properties.recommendations.minItems).toBeUndefined();
     expect(sc.properties.recommendations.items).toMatchObject({ additionalProperties: false, required: ["rank", "title", "detail", "expected_profit_gbp_month", "maps_to"] });
     expect(REVIEW_TOOL.input_schema.properties.recommendations.maxItems).toBe(3); // the original is untouched
+  });
+});
+
+describe("AI model per job (Step 7.5)", () => {
+  let db: FakeDb;
+  beforeEach(() => { db = new FakeDb(); __setDbForTests(db); process.env.ANTHROPIC_API_KEY = "test"; });
+  afterEach(() => { __setAnthropicForTests(null); __setDbForTests(null); });
+  const ask = (job?: "listing") => askModel({ feature: job ? "listing_draft" : "review", subject: "B0H9ZKYYHZ", context: { a: 1 }, instruction: "Write.", tool: TARGETS_TOOL, job });
+
+  it("defaults: Sonnet 5.5 for reviews and the rest, Opus 5.5 for listing drafts, at the shared table's prices", async () => {
+    expect(await aiSettings()).toMatchObject({ model: "claude-sonnet-5-5", inUsd: 2, outUsd: 10, draftModel: "claude-opus-5-5", draftInUsd: 4, draftOutUsd: 20 });
+  });
+
+  it("listing copy runs on the Listing drafts model and is costed at its price; other jobs keep the main model", async () => {
+    const c = fakeClient({ launch_target_pct: 1, steady_target_pct: 1, justification: "x", confidence: "low" }, { input_tokens: 1_000_000, output_tokens: 100_000 });
+    __setAnthropicForTests(c as never);
+    const draft = await ask("listing");
+    const review = await ask();
+    const models = (c.create.mock.calls as unknown as [{ model: string }][]).map((x) => x[0].model);
+    expect(models).toEqual(["claude-opus-5-5", "claude-sonnet-5-5"]);
+    expect(draft).toMatchObject({ model: "claude-opus-5-5", costUsd: 6 }); // $4 + 0.1 × $20
+    expect(review).toMatchObject({ model: "claude-sonnet-5-5", costUsd: 3 }); // $2 + 0.1 × $10
+  });
+
+  it("saves the drafts model and its prices separately from the main model", async () => {
+    const s = await saveAiSettings({ model: "claude-sonnet-5-5", draftModel: "claude-haiku-5-5", draftInUsd: 0.1, draftOutUsd: 0.5 });
+    expect(s).toMatchObject({ model: "claude-sonnet-5-5", inUsd: 2, draftModel: "claude-haiku-5-5", draftInUsd: 0.1, draftOutUsd: 0.5 });
+    await expect(saveAiSettings({ draftModel: "gpt-5" })).rejects.toThrow(/Claude model id/);
+  });
+
+  it("cache hits on Opus 5.5 cost 5% of input, not 10%", async () => {
+    const c = fakeClient({ launch_target_pct: 1, steady_target_pct: 1, justification: "x", confidence: "low" }, { input_tokens: 0, output_tokens: 0, cache_read_input_tokens: 1_000_000, cache_creation_input_tokens: 1_000_000 } as never);
+    __setAnthropicForTests(c as never);
+    expect((await ask("listing")).costUsd).toBeCloseTo(0.2 + 5, 6);
   });
 });

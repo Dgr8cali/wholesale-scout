@@ -76,6 +76,10 @@ const RATE_LIMITS: Record<string, { rate: number; burst: number }> = {
   // Finances v0: listFinancialEvents and listFinancialEventGroups, 0.5/s with a burst of 30. Removed 27 Aug 2027. @amazon-rule api.finances-v0
   finEvents: { rate: 0.5, burst: 30 },
   finGroups: { rate: 0.5, burst: 30 },
+  // Product Pricing v2022-05-01 getCompetitiveSummary: 0.033/s, burst 1, 20 ASINs a request. @amazon-rule api.pricing-competitive-summary
+  competitiveSummary: { rate: 0.033, burst: 1 },
+  // Product Pricing v0 getItemOffers (one ASIN): 0.5/s, burst 1. Fallback only. @amazon-rule api.pricing-item-offers-v0
+  itemOffers: { rate: 0.5, burst: 1 },
   // Fulfillment Inbound v2024-03-20 (listInboundPlans, getInboundPlan, getShipment, listShipmentItems): 2/s, burst 6.
   inbound: { rate: 2, burst: 6 },
   // Fulfillment Inbound v0 (getShipments, getShipmentItemsByShipmentId): 2/s, burst 30.
@@ -727,6 +731,43 @@ export class SpApiClient {
     // An ASIN Amazon left out of the answer is tried again too.
     for (const a of chunk) if (!seen.has(a)) out.throttled.push(a);
     return out;
+  }
+
+  /**
+   * Competitive summary for up to 20 ASINs (Product Pricing v2022-05-01 getCompetitiveSummary, read-only): featured offer,
+   * up to 20 lowest New offers, reference prices (WasPrice…). A 429 on the whole batch is thrown at once (failFast429) so
+   * the caller backs off; each ASIN's own status comes back in its response.
+   * Source: developer-docs.amazon.com/sp-api/reference/getcompetitivesummary (read 13 Dec 2026). @amazon-rule api.pricing-competitive-summary
+   */
+  async competitiveSummary(asins: string[]): Promise<{ responses?: { status?: { statusCode?: number; reasonPhrase?: string }; body?: unknown }[] }> {
+    if (asins.length > 20) throw new Error("getCompetitiveSummary takes at most 20 ASINs a request");
+    return this.request("competitiveSummary", "POST", "/batches/products/pricing/2022-05-01/items/competitiveSummary", {
+      failFast429: true,
+      body: {
+        requests: asins.map((asin) => ({
+          asin, marketplaceId: this.config.marketplaceId, includedData: ["featuredBuyingOptions", "referencePrices", "lowestPricedOffers"],
+          lowestPricedOffersInputs: [{ itemCondition: "New", offerType: "Consumer" }],
+          method: "GET", uri: "/products/pricing/2022-05-01/items/competitiveSummary",
+        })),
+      },
+    });
+  }
+
+  /** One ASIN's New offers (Product Pricing v0 getItemOffers, read-only): the fallback when the batch call fails for it. @amazon-rule api.pricing-item-offers-v0 */
+  async itemOffersV0(asin: string): Promise<unknown> {
+    const r = await this.request<{ payload?: unknown }>("itemOffers", "GET", `/products/pricing/v0/items/${encodeURIComponent(asin)}/offers`, {
+      failFast429: true, query: { MarketplaceId: this.config.marketplaceId, ItemCondition: "New", CustomerType: "Consumer" },
+    });
+    return r.payload ?? null;
+  }
+
+  /** Raw catalog items for up to 20 ASINs (searchCatalogItems: summaries, images, salesRanks, relationships). @amazon-rule api.catalog-items */
+  async catalogItemsRaw(asins: string[]): Promise<unknown[]> {
+    if (asins.length > 20) throw new Error("searchCatalogItems takes at most 20 identifiers a request");
+    const res = await this.request<{ items?: unknown[] }>("catalog", "GET", "/catalog/2022-04-01/items", {
+      query: { identifiers: asins.join(","), identifiersType: "ASIN", marketplaceIds: this.config.marketplaceId, includedData: "summaries,images,salesRanks,relationships", pageSize: "20" },
+    });
+    return res.items ?? [];
   }
 
   /** Your listing for a SKU (getListingsItem, read-only): summaries, attributes, issues, offers. Null when Amazon has none (404). */

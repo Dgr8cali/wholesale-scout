@@ -1,7 +1,7 @@
 "use client";
 
 import {
-  BanknoteIcon, HistoryIcon, KeyRoundIcon, LayoutDashboardIcon, MegaphoneIcon, PackageIcon, ShieldCheckIcon, StarIcon,
+  BanknoteIcon, HistoryIcon, KeyRoundIcon, LayoutDashboardIcon, MegaphoneIcon, PackageIcon, ShieldCheckIcon, StarIcon, UsersIcon,
 } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -36,14 +36,15 @@ import { COVER_DAYS, FBA_FAST_DAYS, fbaCoverTone, type GuardThresholds } from "@
 import type { TodayView } from "@/lib/server/nextSteps";
 import { api } from "@/lib/ui/client";
 import { useTab } from "@/lib/ui/useTab";
+import { CompetitorsPanel } from "./CompetitorsPanel";
 
-export const PRODUCT_TABS = ["overview", "ads", "keywords", "listing", "reviews", "stock", "profit", "history"] as const;
+export const PRODUCT_TABS = ["overview", "ads", "keywords", "listing", "competitors", "reviews", "stock", "profit", "history"] as const;
 type Tab = (typeof PRODUCT_TABS)[number];
 const TAB_LABEL: Record<Tab, string> = {
-  overview: "Overview", ads: "Ads", keywords: "Keywords", listing: "Listing & Buy Box", reviews: "Reviews", stock: "Stock", profit: "Profit", history: "History",
+  overview: "Overview", ads: "Ads", keywords: "Keywords", listing: "Listing & Buy Box", competitors: "Competitors", reviews: "Reviews", stock: "Stock", profit: "Profit", history: "History",
 };
 const TAB_ICON: Record<Tab, React.ReactNode> = {
-  overview: <LayoutDashboardIcon />, ads: <MegaphoneIcon />, keywords: <KeyRoundIcon />, listing: <ShieldCheckIcon />, reviews: <StarIcon />,
+  overview: <LayoutDashboardIcon />, ads: <MegaphoneIcon />, keywords: <KeyRoundIcon />, listing: <ShieldCheckIcon />, competitors: <UsersIcon />, reviews: <StarIcon />,
   stock: <PackageIcon />, profit: <BanknoteIcon />, history: <HistoryIcon />,
 };
 
@@ -145,6 +146,8 @@ export function ProductPage({ asin }: { asin: string }) {
           <ListingWatchPanel asin={asin} withSettings={!a} />
           <ListingGuardPanel asin={asin} />
         </TabsContent>
+
+        <TabsContent value="competitors"><CompetitorsPanel asin={asin} /></TabsContent>
 
         <TabsContent value="reviews"><ReviewsPanel asin={asin} /></TabsContent>
 

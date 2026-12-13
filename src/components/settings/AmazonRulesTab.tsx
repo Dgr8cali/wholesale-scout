@@ -12,7 +12,7 @@ import type { AmazonRulesView } from "@/lib/server/amazonWatch";
 import { api, when } from "@/lib/ui/client";
 
 const dateOf = (d: string) => new Date(`${d}T12:00:00Z`).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
-const HOW: Record<string, string> = { docs: "Amazon docs", api: "Amazon's API", notice: "Seller Central notice", you: "given by you" };
+const HOW: Record<string, string> = { docs: "published docs", api: "Amazon's API", notice: "Amazon notice", you: "given by you" };
 
 /**
  * Settings → Amazon → Rules we depend on (Step 7.6): every Amazon limit, window, API version and removal date
@@ -51,12 +51,14 @@ export function AmazonRulesTab() {
                 <span className="font-medium">{r.rule}</span>
                 <span className="text-xs text-muted-foreground">{r.area}</span>
                 {r.flags.map((f) => <StatusChip key={f} tone={f === "re-check" ? "warn" : "neutral"}>{f}</StatusChip>)}
+                <StatusChip tone={r.confirmed.startsWith("confirmed") ? "good" : r.confirmed.startsWith("partly") ? "neutral" : "warn"}>{r.confirmed.replace(/ \(.*$/, "")}</StatusChip>
               </div>
               <p>{r.value}</p>
               <p className="text-xs text-muted-foreground">
                 {r.sourceUrl ? <a className="link inline-flex items-center gap-0.5" href={r.sourceUrl} target="_blank" rel="noreferrer">{r.source} <ArrowUpRightIcon className="size-3" aria-hidden /></a> : r.source}
                 {" · "}{r.checked ? `checked ${dateOf(r.checked)} (${HOW[r.how]})` : "not checked yet"}{" · "}used in {r.usedIn}
               </p>
+              {/\(/.test(r.confirmed) && <p className="text-xs text-muted-foreground">{r.confirmed[0].toUpperCase() + r.confirmed.slice(1)}</p>}
               {r.note && <p className="text-xs text-muted-foreground">{r.note}</p>}
               <p className="text-xs text-muted-foreground"><code>{r.id}</code></p>
             </li>

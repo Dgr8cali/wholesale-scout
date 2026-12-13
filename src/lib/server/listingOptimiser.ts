@@ -12,8 +12,8 @@ import "server-only";
  */
 import { ukDate } from "../adsapi/reports";
 import {
-  applyOf, auditListing, backendLimit, buildPatch, brandKey, highlightsLimit, sendProblems, titleLimit, fieldChanges, fieldValues, listingScope, parseListingContent, parsePtdLimits, parseSalesTraffic, sqpShare, termStats, topFixes, undoOf, withText,
-  type Audit, type AuditCheck, type FieldChange, type ListingContent, type ListingText, type PtdLimits, type RawCatalogItem, type RawListingItem, type TermStat, type TrafficWindow,
+  applyOf, auditListing, relevantTerms, termKey, backendLimit, buildPatch, brandKey, highlightsLimit, sendProblems, titleLimit, fieldChanges, fieldValues, listingScope, parseListingContent, parsePtdLimits, parseSalesTraffic, sqpShare, termStats, topFixes, undoOf, withText,
+  type Audit, type AuditCheck, type DismissedTerm, type FieldChange, type ListingContent, type ListingText, type PtdLimits, type RawCatalogItem, type RawListingItem, type TermStat, type TrafficWindow,
 } from "../listing/optimiser";
 import { bytes } from "../pl/listing";
 import { AMAZON_BRANDS } from "../pl/amazon-brands";
@@ -112,6 +112,31 @@ export async function resolveIssue(asin: string, code: string, note: string | nu
   return listingOptimiser(asin, now);
 }
 
+/** Converting terms marked "Not relevant to this product" (Step 7.5). */
+export async function dismissedTerms(asin: string): Promise<DismissedTerm[]> {
+  const r = await db().from("listing_term_dismissals").select("term, reason, dismissed_at").eq("asin", asin);
+  return r.error ? [] : ((r.data ?? []) as { term: string; reason: string; dismissed_at: string }[])
+    .map((x) => ({ term: x.term, reason: x.reason, dismissedAt: x.dismissed_at })).sort((a, b) => a.term.localeCompare(b.term));
+}
+
+/**
+ * Mark a converting term "Not relevant to this product" with a reason ("pill dispenser 14 day" on a 7-day box): it leaves
+ * keyword coverage, the main keyword and Scout's drafts until restored. WS only; nothing goes to Amazon.
+ */
+export async function dismissTerm(asin: string, term: string, reason: string, now = new Date()) {
+  const t = termKey(term), why = reason.replace(/\s+/g, " ").trim();
+  if (!t || t.length > 200) throw new Error("Which term? (up to 200 characters)");
+  if (!why) throw new Error("Say why it isn't relevant (e.g. \"14-day organiser; this box is 7-day\")");
+  must(await db().from("listing_term_dismissals").upsert({ asin, term: t, reason: why.slice(0, 300), dismissed_at: iso(now) }, { onConflict: "asin,term" }), "dismiss term");
+  return listingOptimiser(asin, now);
+}
+
+/** Bring a dismissed term back into coverage and drafts. */
+export async function restoreTerm(asin: string, term: string) {
+  must(await db().from("listing_term_dismissals").delete().eq("asin", asin).eq("term", termKey(term)), "restore term");
+  return listingOptimiser(asin);
+}
+
 /** Undo "Resolved – stale": the issue counts again. */
 export async function unresolveIssue(asin: string, code: string) {
   must(await db().from("listing_issue_resolutions").delete().eq("asin", asin).eq("code", code), "unresolve issue");
@@ -194,7 +219,7 @@ export async function brandLists(asin: string, ownBrand: string | null) {
 
 export interface ListingOptimiserView {
   asin: string; content: (ListingContent & { fetchedAt: string }) | null; limits: (PtdLimits & { fetchedAt: string }) | null;
-  audit: Audit | null; topFixes: AuditCheck[]; terms: TermStat[];
+  audit: Audit | null; topFixes: AuditCheck[]; terms: TermStat[]; dismissed: DismissedTerm[];
   scope: { editable: boolean; why: string; type: "own_brand" | "wholesale" };
   brands: { own: string[]; competitors: string[] };
   draft: (ListingText & { source: string; updatedAt: string; model: string | null; costGbp: number | null; outOfDate: string | null }) | null;
@@ -208,10 +233,11 @@ export interface ListingOptimiserView {
 export async function auditAndStore(asin: string, now = new Date()) {
   const content = await storedContent(asin);
   if (!content) return null;
-  const [limits, terms, brands, resolved] = await Promise.all([ptdLimits(content.productType), listingTerms(asin, now), brandLists(asin, content.brand), resolutions(asin)]);
-  const audit = auditListing({ content, limits, terms, brands, resolved });
+  const [limits, allTerms, brands, resolved, dismissed] = await Promise.all([ptdLimits(content.productType), listingTerms(asin, now), brandLists(asin, content.brand), resolutions(asin), dismissedTerms(asin)]);
+  const audit = auditListing({ content, limits, terms: allTerms, brands, resolved, dismissed });
   must(await db().from("listing_content").update({ score: audit.score, audit, audited_at: iso(now) }).eq("asin", asin), "listing audit");
-  return { content, limits, terms, brands, audit };
+  // The terms left after "Not relevant": what the terms table shows and what Scout's drafts work from.
+  return { content, limits, terms: relevantTerms(allTerms, dismissed), brands, audit, dismissed, resolved };
 }
 
 async function scopeOf(asin: string, brand: string | null) {
@@ -230,7 +256,7 @@ export async function listingOptimiser(asin: string, now = new Date()): Promise<
   ]);
   const dr = draftRow.error ? null : (draftRow.data as { title: string; highlights: string | null; bullets: string[]; backend: string; source: string; updated_at: string; model: string | null; cost_gbp: number | null } | null);
   return {
-    asin, content: a?.content ?? null, limits: a?.limits ?? null, audit: a?.audit ?? null, topFixes: a ? topFixes(a.audit) : [], terms: (a?.terms ?? []).slice(0, 50),
+    asin, content: a?.content ?? null, limits: a?.limits ?? null, audit: a?.audit ?? null, topFixes: a ? topFixes(a.audit) : [], terms: (a?.terms ?? []).slice(0, 50), dismissed: a?.dismissed ?? [],
     scope, brands: { own: a?.brands.own ?? [], competitors: a?.brands.competitors ?? [] },
     draft: dr ? { title: dr.title, highlights: dr.highlights ?? "", bullets: dr.bullets ?? [], backend: dr.backend, source: dr.source, updatedAt: dr.updated_at, model: dr.model, costGbp: dr.cost_gbp == null ? null : Number(dr.cost_gbp), outOfDate: draftOutOfDate(dr, a?.limits ?? null) } : null,
     resolved: await resolutions(asin),
@@ -338,21 +364,21 @@ export async function draftListing(asin: string, opts: { save?: boolean; force?:
     extra,
   ].filter(Boolean).join("\n");
   let run = await askModel<{ title: string; highlights?: string; bullets: string[]; backend: string; notes: string[] }>({
-    feature: "listing_draft", subject: asin, context, instruction: instruction(), system: DRAFT_SYSTEM, tool: DRAFT_TOOL, force: opts.force, maxTokens: 3000, lean: true,
+    feature: "listing_draft", subject: asin, context, instruction: instruction(), system: DRAFT_SYSTEM, tool: DRAFT_TOOL, force: opts.force, maxTokens: 3000, lean: true, job: "listing",
   });
   const brandsAll = [...brands.own, ...brands.competitors];
   let draft = tidyDraft({ title: run.result.title ?? "", highlights: run.result.highlights ?? "", bullets: run.result.bullets ?? [], backend: run.result.backend ?? "" }, { brand: content.brand, limits, brands: brandsAll });
-  let check = auditListing({ content: withText(content, draft), limits, terms, brands });
+  let check = auditListing({ content: withText(content, draft), limits, terms, brands, resolved: a.resolved });
   let cost = run.costGbp;
   const fails = (c: Audit) => c.checks.filter((k) => k.state === "fail" && DRAFT_GROUPS.has(k.group) && k.id !== "keywords_coverage");
   if (fails(check).length) {
     run = await askModel({
-      feature: "listing_draft", subject: asin, context: { ...context, previousDraft: draft }, system: DRAFT_SYSTEM, tool: DRAFT_TOOL, force: true, maxTokens: 3000, lean: true,
+      feature: "listing_draft", subject: asin, context: { ...context, previousDraft: draft }, system: DRAFT_SYSTEM, tool: DRAFT_TOOL, force: true, maxTokens: 3000, lean: true, job: "listing",
       instruction: instruction(`Your previous draft (previousDraft) failed these checks; fix them: ${fails(check).map((k) => `${k.label}: ${k.detail}`).join(" | ")}`),
     });
     cost += run.costGbp;
     draft = tidyDraft({ title: run.result.title ?? "", highlights: run.result.highlights ?? "", bullets: run.result.bullets ?? [], backend: run.result.backend ?? "" }, { brand: content.brand, limits, brands: brandsAll });
-    check = auditListing({ content: withText(content, draft), limits, terms, brands });
+    check = auditListing({ content: withText(content, draft), limits, terms, brands, resolved: a.resolved });
   }
   if (opts.save !== false) await saveDraft(asin, draft, { source: "scout", model: run.model, costGbp: cost });
   const current = textOf(content);
@@ -387,9 +413,10 @@ export const draftOutOfDate = (d: { title: string } | null, limits: PtdLimits | 
 export async function checkDraft(asin: string, d: ListingText, now = new Date()) {
   const content = await storedContent(asin);
   if (!content) throw new Error("No listing content yet");
-  const [limits, terms, brands] = await Promise.all([ptdLimits(content.productType), listingTerms(asin, now), brandLists(asin, content.brand)]);
+  // The same inputs as the listing's own audit (resolved issues, terms marked not relevant), so the two scores compare.
+  const [limits, terms, brands, resolved, dismissed] = await Promise.all([ptdLimits(content.productType), listingTerms(asin, now), brandLists(asin, content.brand), resolutions(asin), dismissedTerms(asin)]);
   const current = textOf(content);
-  return { audit: auditListing({ content: withText(content, d), limits, terms, brands }), changes: fieldChanges(current, d) };
+  return { audit: auditListing({ content: withText(content, d), limits, terms, brands, resolved, dismissed }), changes: fieldChanges(current, d) };
 }
 
 /* ===================== Send to Amazon ===================== */

@@ -118,6 +118,11 @@ interface RawKeepaProduct {
   images?: { l?: string | null; m?: string | null }[] | null;
   /** Keepa's FBA fee estimate; pickAndPackFee in pence. */
   fbaFees?: { pickAndPackFee?: number } | null;
+  /** Keepa's Product object (keepacom/api_backend Product.java, read 13 Dec 2026): two entries, a one-time coupon's and a
+   * Subscribe & Save coupon's discount; null when the product has none. */
+  coupon?: number[] | null;
+  /** Active deals on the Buy Box; absent when none. */
+  deals?: unknown[] | null;
   referralFeePercent?: number | null;
   /** Amazon's "bought in past month" (e.g. 200 for "200+"); absent or -1 when not shown. */
   monthlySold?: number | null;
@@ -175,6 +180,8 @@ export function parseKeepaProduct(p: RawKeepaProduct, now = Date.now(), buyBoxFe
     ratingNow: ratingNow == null ? null : ratingNow / 10,
     ratingHistory,
     reviewsNow,
+    couponNow: Array.isArray(p.coupon) ? p.coupon.some((v) => Number(v) !== 0) : p.coupon === null ? false : null,
+    dealNow: Array.isArray(p.deals) ? p.deals.length > 0 : p.deals === null ? false : null,
     rankDrops90: p.stats?.salesRankDrops90 != null && p.stats.salesRankDrops90 >= 0 ? p.stats.salesRankDrops90 : null,
     leafCategory: p.categoryTree?.length && p.categoryTree.length > 1 ? { id: p.categoryTree.at(-1)!.catId ?? null, name: p.categoryTree.at(-1)!.name } : null,
     rootCategoryId: p.rootCategory && p.rootCategory > 0 ? p.rootCategory : null,

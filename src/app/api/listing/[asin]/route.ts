@@ -1,7 +1,7 @@
 import type { NextRequest } from "next/server";
 import { handle } from "@/lib/server/http";
 import {
-  cancelPush, checkDraft, checkPushStatus, draftListing, listingOptimiser, previewPush, refreshListing, resolveIssue, saveDraft, submitPush, undoPush, unresolveIssue,
+  cancelPush, checkDraft, checkPushStatus, draftListing, dismissTerm, listingOptimiser, previewPush, refreshListing, resolveIssue, restoreTerm, saveDraft, submitPush, undoPush, unresolveIssue,
 } from "@/lib/server/listingOptimiser";
 import type { ListingText } from "@/lib/listing/optimiser";
 
@@ -32,7 +32,7 @@ export const GET = handle(async (_req: NextRequest, ctx: Ctx) => {
 export const POST = handle(async (req: NextRequest, ctx: Ctx) => {
   try {
     const asin = await asinOf(ctx);
-    const b = (await req.json().catch(() => ({}))) as { action?: string; draft?: unknown; changeId?: unknown; force?: unknown; code?: unknown; note?: unknown };
+    const b = (await req.json().catch(() => ({}))) as { action?: string; draft?: unknown; changeId?: unknown; force?: unknown; code?: unknown; note?: unknown; term?: unknown; reason?: unknown };
     const code = typeof b.code === "string" ? b.code.slice(0, 20) : "";
     const id = typeof b.changeId === "string" ? b.changeId : "";
     switch (b.action) {
@@ -48,6 +48,9 @@ export const POST = handle(async (req: NextRequest, ctx: Ctx) => {
       // WS only (nothing goes to Amazon): an issue from an old rejected submission stops counting until Amazon reports it again.
       case "resolve_issue": return Response.json(await resolveIssue(asin, code, typeof b.note === "string" ? b.note : null));
       case "unresolve_issue": return Response.json(await unresolveIssue(asin, code));
+      // WS only: a converting term that doesn't fit this product leaves coverage and Scout's drafts until restored.
+      case "dismiss_term": return Response.json(await dismissTerm(asin, String(b.term ?? ""), String(b.reason ?? "")));
+      case "restore_term": return Response.json(await restoreTerm(asin, String(b.term ?? "")));
       default: throw new Error("Unknown action");
     }
   } catch (e) {

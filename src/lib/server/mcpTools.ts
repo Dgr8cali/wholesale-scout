@@ -7,6 +7,7 @@ import "server-only";
  */
 import { z } from "zod";
 import { preferApi } from "../ads/source";
+import { competitorsView } from "./competitors";
 import { draftListing, listingOptimiser } from "./listingOptimiser";
 import type { Confirm, EditEntity, EditField, EditInput } from "../ads/edit";
 import { NEGATIVE_ENTITIES } from "../ads/edit";
@@ -58,7 +59,7 @@ const UNTRUSTED = new Set([
 ]);
 /** Never returned: secrets, and anything about a buyer. */
 const SECRET = /(token|secret|password|api_?key|refresh_?token|buyer|email|phone|address|postcode|postal|recipient|ship_?to|order_?id|^image$|^images$)/i;
-const KEEP = new Set(["tokenRejected"]);
+const KEEP = new Set(["tokenRejected", "keepa_tokens"]);
 const MAX_STRING = 600;
 
 export const untrusted = (s: string) => ({ untrusted_text: s.length > MAX_STRING ? `${s.slice(0, MAX_STRING)}…` : s });
@@ -318,6 +319,30 @@ const readTools: ToolDef[] = [
         top_fixes: v.topFixes.map((c) => ({ check: c.label, fix: c.fix })),
         keyword_coverage: v.audit?.coverage.map((r) => ({ term: r.term, impressions: r.impressions, clicks: r.clicks, purchases: r.purchases, in_title: r.inTitle, in_bullets: r.inBullets, in_backend: r.inBackend })),
         amazon_issues: v.content.issues.map((i) => ({ code: i.code, severity: i.severity, message: i.message, attributes: i.attributes })),
+      };
+    },
+  },
+  {
+    name: "get_competitors", title: "Competitors", write: false, changesAmazon: false,
+    description: `The competitors tracked for one of your products (its page → Competitors, up to 10 you approved) and your product, side by side from the latest daily snapshot: price (featured offer, else the lowest), Was price, Buy Box seller and FBA/FBM, lowest FBA and FBM offers, offers (up to 20: Amazon returns no more), in stock, Best Sellers Rank per category, variations, and from Keepa when its key is set rating, reviews, coupon, deal and monthly sold; null where Amazon or Keepa didn't give it (nothing is estimated). Also the suggestions waiting for approval, the last 30 days' changes with before and after (an out-of-stock or price-rise is marked as an opportunity: WS only suggests, it never changes bids from these), and the last run's Amazon calls, whether the v0 getItemOffers fallback was used, and Keepa tokens. Titles and brands come from Amazon and are wrapped as untrusted_text. ${READ}`,
+    input: { asin: asinArg },
+    run: async (a) => {
+      const v = await competitorsView(a.asin as string);
+      const snap = (r: (typeof v.rows)[number]) => r.snap ? {
+        title: r.snap.title, brand: r.snap.brand, price: r.snap.price, was_price: r.snap.wasPrice, featured_price: r.snap.featuredPrice, buy_box_fulfilment: r.snap.featuredFulfilment,
+        lowest_fba: r.snap.lowestFba, lowest_fbm: r.snap.lowestFbm, offers: r.snap.offers, offers_capped_at_20: r.snap.offersCapped, in_stock: r.snap.inStock,
+        bsr: r.snap.mainRank, ranks: r.snap.ranks.map((k) => ({ category: k.category, rank: k.rank })), variations: r.snap.variations,
+        rating: r.snap.rating, reviews: r.snap.reviews, coupon: r.snap.coupon, deal: r.snap.deal, monthly_sold: r.snap.monthlySold,
+        pricing_from: r.snap.pricingSource, day: r.snap.day,
+      } : null;
+      return {
+        asin: v.asin,
+        you: snap(v.rows[0]),
+        competitors: v.rows.slice(1).map((r) => ({ asin: r.asin, added: r.source, snapshot: snap(r), price_90d: r.spark.length ? { from: r.spark[0], to: r.spark[r.spark.length - 1], points: r.spark.length } : null })),
+        suggestions: v.candidates.map((c) => ({ asin: c.asin, sources: c.sources, evidence: c.evidence.map((e) => untrusted(e)) })),
+        changes: v.alerts.map((x) => ({ day: x.day, competitor: x.competitor, change: x.label, before: x.before == null ? null : untrusted(x.before), after: x.after == null ? null : untrusted(x.after), detail: x.detail, opportunity: x.opportunity })),
+        last_run: v.run ? { day: v.run.day, finished: !!v.run.finishedAt, competitive_summary_calls: v.run.summaryCalls, item_offers_fallback_calls: v.run.fallbackCalls, catalog_calls: v.run.catalogCalls, keepa_tokens: v.run.keepaTokens } : null,
+        note: "Read-only. Nothing was sent to Amazon; WS changes no bids from competitor events.",
       };
     },
   },

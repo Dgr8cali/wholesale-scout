@@ -2,10 +2,11 @@ import "server-only";
 import Anthropic from "@anthropic-ai/sdk";
 import { createHash } from "node:crypto";
 import {
-  AI_MODELS, DEFAULT_AI_MODEL, DEFAULT_USD_GBP, EXPLAIN_TOOL, REVIEW_TOOL, SYSTEM_PROMPT, TARGETS_TOOL,
+  DEFAULT_AI_MODEL, DEFAULT_DRAFT_MODEL, DEFAULT_USD_GBP, EXPLAIN_TOOL, REVIEW_TOOL, SYSTEM_PROMPT, TARGETS_TOOL,
   buildExplainContext, buildReviewContext, buildTargetsContext, checkReview, checkTargets, costOf, estimateTokens, uncitedNumbers,
   leanThinking, type ExplainInput, type ExplainResult, type ReviewInput, type ReviewResult, type TargetsInput, type TargetsResult, type Usage, type Window14,
 } from "../ads/ai";
+import { priceOf, withCacheRates } from "../ai/prices";
 import { dailySignals, windowOf, type DailyRow } from "../ads/daily";
 import type { BulkChange } from "../ads/bulk";
 import { RULE_LABEL, type RuleId } from "../ads/rules";
@@ -15,29 +16,54 @@ import { db, must, selectAll } from "./db";
 
 /* ===================== settings ===================== */
 
-export interface AiSettings { model: string; inUsd: number; outUsd: number; gbpPerUsd: number; reviewSchedule: boolean; keySet: boolean }
+export interface AiSettings {
+  model: string; inUsd: number; outUsd: number; gbpPerUsd: number; reviewSchedule: boolean; keySet: boolean;
+  /** Listing copy (Draft with Scout, the Listing Writer) runs on its own model. */
+  draftModel: string; draftInUsd: number; draftOutUsd: number;
+}
+
+/** Which model a job uses: listing copy has its own; everything else (reviews, supplier search, Ask Scout) the main one. */
+export type AiJob = "general" | "listing";
 
 export async function aiSettings(): Promise<AiSettings> {
   const res = await db().from("ads_ai_settings").select("key, value");
   const v: Record<string, string> = res.error ? {} : Object.fromEntries((res.data as { key: string; value: string }[]).map((r) => [r.key, r.value]));
-  const model = v.model || DEFAULT_AI_MODEL;
-  const base = AI_MODELS.find((m) => m.id === model) ?? AI_MODELS[0];
   const num = (s: string | undefined, d: number) => (s != null && Number.isFinite(Number(s)) ? Number(s) : d);
+  const priced = (model: string) => {
+    const base = priceOf(model) ?? priceOf(DEFAULT_AI_MODEL)!;
+    return { inUsd: num(v[`priceIn:${model}`], base.inUsd), outUsd: num(v[`priceOut:${model}`], base.outUsd) };
+  };
+  const model = v.model || DEFAULT_AI_MODEL, draftModel = v.draftModel || DEFAULT_DRAFT_MODEL;
+  const main = priced(model), draft = priced(draftModel);
   return {
-    model, inUsd: num(v[`priceIn:${model}`], base.inUsd), outUsd: num(v[`priceOut:${model}`], base.outUsd),
+    model, ...main, draftModel, draftInUsd: draft.inUsd, draftOutUsd: draft.outUsd,
     gbpPerUsd: num(v.gbpPerUsd, DEFAULT_USD_GBP), reviewSchedule: v.reviewSchedule === "1", keySet: !!process.env.ANTHROPIC_API_KEY,
   };
 }
 
-export async function saveAiSettings(x: Partial<{ model: string; inUsd: number; outUsd: number; gbpPerUsd: number; reviewSchedule: boolean }>): Promise<AiSettings> {
+/** The model and price a job runs on, with the cache rates kept in proportion to the (possibly edited) input price. */
+export function jobModel(s: AiSettings, job: AiJob = "general") {
+  const model = job === "listing" ? s.draftModel : s.model;
+  const price = job === "listing" ? withCacheRates(model, s.draftInUsd, s.draftOutUsd) : withCacheRates(model, s.inUsd, s.outUsd);
+  return { model, price, gbpPerUsd: s.gbpPerUsd };
+}
+
+const MODEL_ID = /^claude-[a-z0-9.-]+$/;
+
+export async function saveAiSettings(x: Partial<{ model: string; inUsd: number; outUsd: number; draftModel: string; draftInUsd: number; draftOutUsd: number; gbpPerUsd: number; reviewSchedule: boolean }>): Promise<AiSettings> {
   const cur = await aiSettings();
-  const model = x.model?.trim() || cur.model;
-  if (!/^claude-[a-z0-9.-]+$/.test(model)) throw new Error("A Claude model id, e.g. claude-sonnet-5-5");
-  const rows: { key: string; value: string }[] = [{ key: "model", value: model }];
-  for (const [k, v, lo, hi] of [["inUsd", x.inUsd, 0, 1000], ["outUsd", x.outUsd, 0, 1000], ["gbpPerUsd", x.gbpPerUsd, 0.1, 5]] as const) {
+  const model = x.model?.trim() || cur.model, draftModel = x.draftModel?.trim() || cur.draftModel;
+  for (const m of [model, draftModel]) if (!MODEL_ID.test(m)) throw new Error("A Claude model id, e.g. claude-sonnet-5-5");
+  const rows: { key: string; value: string }[] = [{ key: "model", value: model }, { key: "draftModel", value: draftModel }];
+  const prices = [["inUsd", x.inUsd, `priceIn:${model}`, 0, 1000], ["outUsd", x.outUsd, `priceOut:${model}`, 0, 1000],
+    ["draftInUsd", x.draftInUsd, `priceIn:${draftModel}`, 0, 1000], ["draftOutUsd", x.draftOutUsd, `priceOut:${draftModel}`, 0, 1000],
+    ["gbpPerUsd", x.gbpPerUsd, "gbpPerUsd", 0.1, 5]] as const;
+  for (const [k, v, key, lo, hi] of prices) {
     if (v === undefined) continue;
     if (!(Number(v) >= lo && Number(v) <= hi)) throw new Error(`${k} must be ${lo}–${hi}`);
-    rows.push({ key: k === "inUsd" ? `priceIn:${model}` : k === "outUsd" ? `priceOut:${model}` : k, value: String(v) });
+    // One model in both places: the draft's figures win only when the main ones weren't sent.
+    if (rows.some((r) => r.key === key) && model === draftModel && k.startsWith("draft")) continue;
+    rows.push({ key, value: String(v) });
   }
   if (x.reviewSchedule !== undefined) rows.push({ key: "reviewSchedule", value: x.reviewSchedule ? "1" : "0" });
   must(await db().from("ads_ai_settings").upsert(rows.map((r) => ({ ...r, updated_at: new Date().toISOString() })), { onConflict: "key" }), "save AI settings");
@@ -129,24 +155,26 @@ export async function askModel<T>(x: {
   cutOffHint?: string;
   /** No up-front thinking (or the least the model allows): for calls that only fill in a format. */
   lean?: boolean;
+  /** "listing": listing copy, on the Listing drafts model. */
+  job?: AiJob;
 }): Promise<AiRun<T>> {
-  const s = await aiSettings();
+  const { model, price, gbpPerUsd } = jobModel(await aiSettings(), x.job);
   // The prompt, the format and the thinking setting are part of what's asked: change any and it's a new answer.
-  const lean = x.lean ? leanThinking(s.model) : {};
-  const dataHash = hashOf({ context: x.context, tool: x.tool.name, model: s.model, v: 1, ...(x.lean ? { ask: hashOf({ i: x.instruction, s: x.system, f: x.tool.input_schema, lean }) } : {}) });
+  const lean = x.lean ? leanThinking(model) : {};
+  const dataHash = hashOf({ context: x.context, tool: x.tool.name, model, v: 1, ...(x.lean ? { ask: hashOf({ i: x.instruction, s: x.system, f: x.tool.input_schema, lean }) } : {}) });
   const d = db();
   if (!x.force) {
     const hit = (must(await d.from("ads_ai_calls").select("*").eq("feature", x.feature).eq("subject", x.subject).eq("data_hash", dataHash).is("error", null).order("created_at", { ascending: false }).limit(1), "cache") as Record<string, unknown>[])[0];
     if (hit) return { result: hit.result as T, cached: true, model: String(hit.model), at: String(hit.created_at), costGbp: Number(hit.cost_gbp), costUsd: Number(hit.cost_usd), tokens: { input: Number(hit.input_tokens), output: Number(hit.output_tokens), thinking: Number(hit.thinking_tokens ?? 0) }, contextTokens: estimateTokens(x.context) };
   }
-  const base = { feature: x.feature, subject: x.subject, data_hash: dataHash, model: s.model, trigger: x.trigger ?? "user" };
+  const base = { feature: x.feature, subject: x.subject, data_hash: dataHash, model, trigger: x.trigger ?? "user" };
   const spent = { usd: 0, gbp: 0, input: 0, output: 0, thinking: 0 };
   let limit = Math.min(x.maxTokens ?? 2000, MAX_TOKENS_CAP);
   for (let attempt = 1; ; attempt++) {
     let msg: Anthropic.Message;
     try {
       msg = await client().messages.create({
-        model: s.model, max_tokens: limit,
+        model, max_tokens: limit,
         system: x.system ?? SYSTEM_PROMPT,
         ...(lean.thinking ? { thinking: lean.thinking } : {}),
         output_config: { format: { type: "json_schema", schema: strictSchema(x.tool.input_schema) }, ...(lean.effort ? { effort: lean.effort } : {}) },
@@ -157,7 +185,7 @@ export async function askModel<T>(x: {
       throw new Error(`The AI call failed: ${(e as Error).message}`);
     }
     const use = msg.usage as Usage;
-    const cost = costOf(use, s, s.gbpPerUsd);
+    const cost = costOf(use, price, gbpPerUsd);
     const thinking = use.output_tokens_details?.thinking_tokens ?? 0;
     spent.usd += cost.usd; spent.gbp += cost.gbp; spent.input += use.input_tokens; spent.output += use.output_tokens; spent.thinking += thinking;
     const cutOff = msg.stop_reason === "max_tokens";
@@ -175,7 +203,7 @@ export async function askModel<T>(x: {
     if (retry) { limit = Math.min(limit * 2, MAX_TOKENS_CAP); continue; }
     if (!result) throw cutOff ? new CutOffError(x.cutOffHint) : new Error(error!);
     const round = (n: number, dp: number) => Math.round(n * 10 ** dp) / 10 ** dp;
-    return { result, cached: false, model: s.model, at: saved.created_at, costGbp: round(spent.gbp, 6), costUsd: round(spent.usd, 6), tokens: { input: spent.input, output: spent.output, thinking: spent.thinking }, contextTokens: estimateTokens(x.context) };
+    return { result, cached: false, model, at: saved.created_at, costGbp: round(spent.gbp, 6), costUsd: round(spent.usd, 6), tokens: { input: spent.input, output: spent.output, thinking: spent.thinking }, contextTokens: estimateTokens(x.context) };
   }
 }
 

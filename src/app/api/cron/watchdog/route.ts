@@ -20,6 +20,7 @@ import { advanceDayparting } from "@/lib/server/daypart";
 import { advanceGoalPhases } from "@/lib/server/adsGoals";
 import { advanceRestock } from "@/lib/server/restock";
 import { advanceAmazonWatch } from "@/lib/server/amazonWatch";
+import { advanceCompetitors } from "@/lib/server/competitors";
 
 /**
  * Restart processing chains that have died (Supabase pg_cron calls this every minute; see
@@ -62,7 +63,9 @@ export const GET = handle(async (req: NextRequest) => {
   const restock = await advanceRestock().catch((e: Error) => ({ error: e.message.slice(0, 200) }));
   // Amazon changes: once a day from 06:00 UK, Amazon's deprecation schedule, release notes and your product types' definitions compared with yesterday's (read-only).
   const amazonWatch = await advanceAmazonWatch().catch((e: Error) => ({ error: e.message.slice(0, 200) }));
+  // Competitors: once a day from 07:00 UK, one getCompetitiveSummary batch of up to 20 ASINs a minute, catalog and Keepa (read-only).
+  const competitors = await advanceCompetitors().catch((e: Error) => ({ error: e.message.slice(0, 200) }));
   // Email notifications: failed sends retried (at most 3 times), and the daily digest at 18:00 UK when it's switched on.
   const notify = await advanceNotify().catch((e: Error) => ({ error: e.message.slice(0, 200) }));
-  return Response.json({ restarted: stalled, hunts, sync, ads, reviews, autoApply, profit, reimbursements, reviewTracker, keywordFinder, listingWatch, listingGuard, listingOptimiser, dayparting, goals, restock, amazonWatch, notify });
+  return Response.json({ restarted: stalled, hunts, sync, ads, reviews, autoApply, profit, reimbursements, reviewTracker, keywordFinder, listingWatch, listingGuard, listingOptimiser, dayparting, goals, restock, amazonWatch, competitors, notify });
 });

@@ -127,7 +127,7 @@ describe("Gate 4 review dumps (FakeDb, API mocked)", () => {
     expect(sent).toContain("\"negative_reviews\":30");
     expect(sent).not.toContain("\"theme\":\"smells\"");
     expect(db.tables.ads_ai_calls[0]).toMatchObject({ feature: "pl_reviews", subject: CAND, input_tokens: 3000, output_tokens: 300, error: null });
-    expect(r.costGbp).toBeCloseTo((3000 * 3 + 300 * 15) / 1e6 * 0.79, 6);
+    expect(r.costGbp).toBeCloseTo((3000 * 2 + 300 * 10) / 1e6 * 0.79, 6);
     expect(r.uncited).toEqual(["73%"]);
     // Asked again with the same data: the stored answer, no call.
     expect((await summariseReviews(CAND)).cached).toBe(true);

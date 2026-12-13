@@ -5,21 +5,15 @@
  * recommendations map to a rule or a manual action. The model never sets a bid or a budget: it
  * writes narrative and proposes targets; changes still come from the rules. Pure.
  */
+import { DEFAULT_AI_MODEL, DEFAULT_DRAFT_MODEL, MODEL_PRICES } from "../ai/prices";
 import { RULES, RULE_IDS } from "./rules";
 
 /* ===================== models and cost ===================== */
 
 export interface AiModel { id: string; label: string; inUsd: number; outUsd: number }
-/**
- * Price per million tokens (USD) to start from: check anthropic.com/pricing and edit them in
- * Advertising → Automation → Ad settings if they differ. Cache reads cost 10% of input, cache writes 125%.
- */
-export const AI_MODELS: AiModel[] = [
-  { id: "claude-sonnet-5-5", label: "Claude Sonnet 5.5 (balanced, default)", inUsd: 3, outUsd: 15 },
-  { id: "claude-haiku-4-5-20251001", label: "Claude Haiku 4.5 (fastest, cheapest)", inUsd: 1, outUsd: 5 },
-  { id: "claude-opus-5-5", label: "Claude Opus 5.5 (most capable)", inUsd: 5, outUsd: 25 },
-];
-export const DEFAULT_AI_MODEL = "claude-sonnet-5-5";
+/** The models offered in Ad settings → AI, from the shared price table (src/lib/ai/prices.ts). */
+export const AI_MODELS: AiModel[] = MODEL_PRICES.map(({ id, label, inUsd, outUsd }) => ({ id, label, inUsd, outUsd }));
+export { DEFAULT_AI_MODEL, DEFAULT_DRAFT_MODEL };
 /** £ per $1, to show costs in pounds (editable). */
 export const DEFAULT_USD_GBP = 0.79;
 
@@ -44,8 +38,13 @@ export function leanThinking(model: string): { thinking?: { type: "between_tools
   return {};
 }
 
-export function costOf(u: Usage, price: { inUsd: number; outUsd: number }, gbpPerUsd: number): { usd: number; gbp: number } {
-  const usd = (u.input_tokens * price.inUsd + u.output_tokens * price.outUsd + (u.cache_read_input_tokens ?? 0) * price.inUsd * 0.1 + (u.cache_creation_input_tokens ?? 0) * price.inUsd * 1.25) / 1_000_000;
+/**
+ * What a call cost. Cache hits and 5-minute cache writes at the price's own rates when it has them (the shared
+ * table's), otherwise 10% and 125% of input.
+ */
+export function costOf(u: Usage, price: { inUsd: number; outUsd: number; cacheReadUsd?: number; cacheWriteUsd?: number }, gbpPerUsd: number): { usd: number; gbp: number } {
+  const read = price.cacheReadUsd ?? price.inUsd * 0.1, write = price.cacheWriteUsd ?? price.inUsd * 1.25;
+  const usd = (u.input_tokens * price.inUsd + u.output_tokens * price.outUsd + (u.cache_read_input_tokens ?? 0) * read + (u.cache_creation_input_tokens ?? 0) * write) / 1_000_000;
   return { usd: Math.round(usd * 1e6) / 1e6, gbp: Math.round(usd * gbpPerUsd * 1e6) / 1e6 };
 }
 

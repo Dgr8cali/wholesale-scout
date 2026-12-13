@@ -2,7 +2,7 @@ import "server-only";
 import type Anthropic from "@anthropic-ai/sdk";
 import { createHash } from "node:crypto";
 import { costOf, leanThinking, type Usage } from "../ads/ai";
-import { aiClient, aiSettings, strictSchema } from "./adsAi";
+import { aiClient, aiSettings, jobModel, strictSchema } from "./adsAi";
 import { ALLOWED, MAX_PROPOSALS, PROPOSE_TOOL, appHref, neverAllowed, resolveAction, type ActionLog, type ProposedAction } from "./askScoutActions";
 import { TOOLS, runTool } from "./askScoutTools";
 import { db, must } from "./db";
@@ -130,7 +130,7 @@ export async function askScout(question: string, now = new Date()): Promise<AskR
         output_config: { format: { type: "json_schema", schema: strictSchema(ANSWER_SCHEMA) }, ...(lean.effort ? { effort: lean.effort } : {}) },
       } as Anthropic.MessageCreateParamsNonStreaming);
       const use = msg.usage as Usage;
-      const c = costOf(use, s, s.gbpPerUsd);
+      const c = costOf(use, jobModel(s).price, s.gbpPerUsd);
       spent.input += use.input_tokens; spent.output += use.output_tokens; spent.usd += c.usd; spent.gbp += c.gbp;
 
       if (msg.stop_reason === "tool_use") {

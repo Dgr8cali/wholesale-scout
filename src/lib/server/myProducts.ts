@@ -11,6 +11,7 @@ import { listingsOverview, type ListingRow } from "./listingWatch";
 import { profitResult } from "./profit";
 import { stockForAsins } from "./stock";
 import { listingScores } from "./listingOptimiser";
+import { competitorCounts } from "./competitors";
 import { watchSettings } from "./listingWatch";
 import { businessSettings } from "./business";
 import { listingScope } from "../listing/optimiser";
@@ -32,6 +33,8 @@ export interface MyProductRow {
   launching: boolean;
   /** The listing optimiser's score (as last read), Amazon's open issues, and whether WS may edit it (own brand). */
   listing: { score: number | null; issues: number; editable: boolean } | null;
+  /** Competitors tracked (Step 7.5). */
+  competitors: number;
 }
 
 const r2 = (n: number) => Math.round(n * 100) / 100;
@@ -62,7 +65,7 @@ export async function myProducts(now = new Date(), range: DateRange = presetRang
   const plans = new Set((await launchPlans()).map((p) => p.asin));
   const [listings, d] = await Promise.all([listingsOverview(now), adsDashboard([...plans])]);
   const asins = [...new Set([...listings.rows.map((r) => r.asin), ...d.asins.map((a) => a.asin), ...plans])];
-  const [stock, profit, guard, scores, types, biz] = await Promise.all([stockForAsins(asins), profitForRange(range, now), guardThresholds(), listingScores().catch(() => new Map()), watchSettings(asins).catch(() => new Map()), businessSettings().catch(() => ({ myBrands: [] as string[] }))]);
+  const [stock, profit, guard, scores, types, biz, comps] = await Promise.all([stockForAsins(asins), profitForRange(range, now), guardThresholds(), listingScores().catch(() => new Map()), watchSettings(asins).catch(() => new Map()), businessSettings().catch(() => ({ myBrands: [] as string[] })), competitorCounts().catch(() => new Map<string, number>())]);
   const listing = new Map(listings.rows.map((r) => [r.asin, r]));
   const ads = new Map(d.asins.map((a) => [a.asin, a]));
   const rows = asins.map((asin): MyProductRow => {
@@ -80,6 +83,7 @@ export async function myProducts(now = new Date(), range: DateRange = presetRang
       openAlerts: l?.openAlerts ?? 0, alertKinds: l?.alertKinds ?? [], needsAttention: l?.needsAttention ?? false, reasons: l?.reasons ?? [],
       autoApply: !!a?.autoApply, autoApplyDays: a?.autoApplyDays ?? null,
       launching: !a && plans.has(asin),
+      competitors: comps.get(asin) ?? 0,
       listing: (() => {
         const sc = scores.get(asin);
         if (!sc) return null;

@@ -7,7 +7,9 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { SectionTitle } from "@/components/ui/info-tip";
 import { StatusChip } from "@/components/ui/status-chip";
+import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
+import { costTxt } from "@/lib/ads/ai";
 import { bytes } from "@/lib/pl/listing";
 import { backendLimit, highlightsLimit, sendProblems, titleLimit, wordDiff, type Audit, type AuditCheck, type FieldChange, type ListingText } from "@/lib/listing/optimiser";
 import type { ListingChangeView, ListingOptimiserView } from "@/lib/server/listingOptimiser";
@@ -27,6 +29,8 @@ function CheckRow({ c, onIssue }: { c: AuditCheck; onIssue?: IssueAction }) {
       <Icon aria-hidden className={`mt-0.5 size-4 flex-none ${c.state === "pass" ? "text-success" : c.state === "fail" ? (c.level === "error" ? "text-danger" : "text-warn-ink") : "text-muted-foreground"}`} />
       <span className="min-w-0">
         <span className="font-medium">{c.label}</span>
+        {c.info && <StatusChip tone="neutral" className="ml-2" title="Shown for reference; not scored here">not scored here</StatusChip>}
+        {c.share != null && c.share > 0 && c.share < 1 && <span className="num ml-2 text-xs text-muted-foreground">{Math.round(c.share * 100)}% credit</span>}
         <span className="sr-only">: {c.state === "pass" ? "passed" : c.state === "fail" ? "failed" : "not known"}</span>
         <span className="text-muted-foreground"> · {c.detail}</span>
         {c.fix && c.state !== "pass" && <span className="block text-foreground">Fix: {c.fix}</span>}
@@ -153,6 +157,7 @@ export function ListingOptimiser({ asin }: { asin: string }) {
   const [draft, setDraft] = useState<ListingText | null>(null);
   const [check, setCheck] = useState<{ audit: Audit; changes: FieldChange[] } | null>(null);
   const [send, setSend] = useState<{ preset: Parameters<typeof SendDialog>[0]["preset"] } | null>(null);
+  const [dismissing, setDismissing] = useState<{ term: string; reason: string } | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const load = useCallback(() => {
@@ -181,6 +186,8 @@ export function ListingOptimiser({ asin }: { asin: string }) {
       if (action === "status") toast.success(`Status: ${String(r.status)}`);
       if (action === "resolve_issue") toast.success(`Issue ${String(extra.code)} marked resolved – stale: it comes back if Amazon still reports it after the next refresh`);
       if (action === "unresolve_issue") toast.success(`Issue ${String(extra.code)} counts again`);
+      if (action === "dismiss_term") { setDismissing(null); toast.success(`"${String(extra.term)}" left out of coverage and Scout's drafts`); }
+      if (action === "restore_term") toast.success(`"${String(extra.term)}" counts again`);
       load();
     } catch (e) { toast.error((e as Error).message); } finally { setBusy(null); }
   };
@@ -217,21 +224,47 @@ export function ListingOptimiser({ asin }: { asin: string }) {
 
       {v.audit && <Checks audit={v.audit} onIssue={v.scope.editable ? (k, code) => act(k === "resolve" ? "resolve_issue" : "unresolve_issue", { code }) : undefined} />}
 
-      {v.audit && v.audit.coverage.length > 0 && (
+      {v.audit && (v.audit.coverage.length > 0 || v.dismissed.length > 0) && (
         <section className="panel overflow-x-auto p-4" aria-label="Keyword coverage">
           <p className="font-medium">Top converting search terms, last 90 days (ads and Brand Analytics)</p>
-          <table className="mt-2 w-full text-sm">
-            <thead><tr className="text-left text-muted-foreground"><th scope="col" className="py-1 font-normal">Term</th><th scope="col" className="num font-normal">Impressions</th><th scope="col" className="num font-normal">Clicks</th><th scope="col" className="num font-normal">Purchases</th><th scope="col" className="font-normal">Title</th><th scope="col" className="font-normal">Bullets</th><th scope="col" className="font-normal">Backend</th></tr></thead>
-            <tbody>
-              {v.audit.coverage.map((r) => (
-                <tr key={r.term} className="border-t">
-                  <td className="py-1">{r.term}{!r.covered && <StatusChip tone="warn" className="ml-2">missing</StatusChip>}</td>
-                  <td className="num">{n(r.impressions)}</td><td className="num">{n(r.clicks)}</td><td className="num">{n(r.purchases)}</td>
-                  <td>{r.inTitle ? "yes" : "—"}</td><td>{r.inBullets ? "yes" : "—"}</td><td>{r.inBackend ? "yes" : "—"}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+          {v.audit.coverage.length > 0 && (
+            <table className="mt-2 w-full text-sm">
+              <thead><tr className="text-left text-muted-foreground"><th scope="col" className="py-1 font-normal">Term</th><th scope="col" className="num font-normal">Impressions</th><th scope="col" className="num font-normal">Clicks</th><th scope="col" className="num font-normal">Purchases</th><th scope="col" className="font-normal">Title</th><th scope="col" className="font-normal">Bullets</th><th scope="col" className="font-normal">Backend</th>{v.scope.editable && <th scope="col" className="font-normal"><span className="sr-only">Relevance</span></th>}</tr></thead>
+              <tbody>
+                {v.audit.coverage.map((r) => (
+                  <tr key={r.term} className="border-t align-top">
+                    <td className="py-1">{r.term}{!r.covered && <StatusChip tone="warn" className="ml-2">missing</StatusChip>}
+                      {dismissing?.term === r.term && (
+                        <form className="mt-1 flex flex-wrap items-center gap-2" onSubmit={(e) => { e.preventDefault(); act("dismiss_term", { term: r.term, reason: dismissing.reason }); }}>
+                          <label className="sr-only" htmlFor={`why-${r.term}`}>Why it isn&apos;t relevant</label>
+                          <Input id={`why-${r.term}`} autoFocus className="h-8 w-64" placeholder="Why? e.g. 14-day organiser; this box is 7-day" value={dismissing.reason} onChange={(e) => setDismissing({ term: r.term, reason: e.target.value })} />
+                          <Button size="sm" type="submit" disabled={!!busy || !dismissing.reason.trim()}>Leave it out</Button>
+                          <Button size="sm" type="button" variant="ghost" onClick={() => setDismissing(null)}>Cancel</Button>
+                        </form>
+                      )}
+                    </td>
+                    <td className="num">{n(r.impressions)}</td><td className="num">{n(r.clicks)}</td><td className="num">{n(r.purchases)}</td>
+                    <td>{r.inTitle ? "yes" : "—"}</td><td>{r.inBullets ? "yes" : "—"}</td><td>{r.inBackend ? "yes" : "—"}</td>
+                    {v.scope.editable && <td>{dismissing?.term !== r.term && <Button size="sm" variant="ghost" title="Leave this term out of keyword coverage and Scout's drafts (you can restore it)" onClick={() => setDismissing({ term: r.term, reason: "" })}>Not relevant</Button>}</td>}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+          {v.dismissed.length > 0 && (
+            <div className="mt-3 border-t pt-3 text-sm">
+              <p className="font-medium">Not relevant to this product</p>
+              <p className="text-xs text-muted-foreground">Left out of keyword coverage and Scout&apos;s drafts.</p>
+              <ul className="mt-1 space-y-1">
+                {v.dismissed.map((d) => (
+                  <li key={d.term} className="flex flex-wrap items-center gap-2">
+                    <span>{d.term}</span><span className="text-muted-foreground">· {d.reason} · {when(d.dismissedAt)}</span>
+                    {v.scope.editable && <Button size="sm" variant="ghost" disabled={!!busy} onClick={() => act("restore_term", { term: d.term })}><Undo2Icon /> Restore</Button>}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
         </section>
       )}
 
@@ -251,7 +284,7 @@ export function ListingOptimiser({ asin }: { asin: string }) {
         <section className="space-y-3" aria-label="Draft">
           <div className="flex flex-wrap items-center gap-2">
             <p className="font-medium">Draft</p>
-            {v.draft && <span className="text-xs text-muted-foreground">{v.draft.source === "scout" ? `by Scout (${v.draft.model ?? "AI"})` : "edited"} · saved {when(v.draft.updatedAt)}</span>}
+            {v.draft && <span className="text-xs text-muted-foreground">{v.draft.source === "scout" ? "by Scout" : "edited"}{v.draft.model ? ` · ${v.draft.source === "scout" ? "" : "Scout's draft: "}${v.draft.model}${v.draft.costGbp != null ? `, ${costTxt(v.draft.costGbp)}` : ""}` : ""} · saved {when(v.draft.updatedAt)}</span>}
             {v.draft?.outOfDate && <StatusChip tone="bad">{v.draft.outOfDate}</StatusChip>}
             <span className="ml-auto flex flex-wrap gap-2">
               <Button size="sm" disabled={!!busy} onClick={() => act("draft", { force: !!v.draft })}><SparklesIcon /> {busy === "draft" ? "Drafting…" : "Draft with Scout"}</Button>

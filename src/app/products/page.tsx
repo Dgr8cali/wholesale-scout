@@ -97,6 +97,10 @@ const columns = (range: DateRange, guard: GuardThresholds): DataColumn<MyProduct
     ),
   },
   {
+    id: "competitors", header: "Competitors", numeric: true, sortValue: (r) => r.competitors,
+    cell: (r) => <Link href={`/products/${r.asin}?tab=competitors`} className="num" title="Competitors tracked (up to 10): open the Competitors tab">{r.competitors || <span className="text-muted-foreground">—</span>}</Link>,
+  },
+  {
     id: "alerts", header: "Open alerts", sortValue: (r) => r.openAlerts,
     cell: (r) => r.openAlerts ? <span className="text-xs" title={r.alertKinds.map((k) => ALERT_TITLE[k]).join(", ")}><StatusChip tone="bad">{r.openAlerts}</StatusChip> {[...new Set(r.alertKinds.map((k) => ALERT_TITLE[k]))].slice(0, 2).join(", ")}</span>
       : r.needsAttention ? <span className="text-xs text-warn-ink">{r.reasons.join(", ")}</span> : <span className="text-xs text-muted-foreground">none</span>,

@@ -104,17 +104,25 @@ export function AdsSettingsTab() {
   );
 }
 
-interface AiSet { model: string; inUsd: number; outUsd: number; gbpPerUsd: number; reviewSchedule: boolean; keySet: boolean }
+interface AiSet { model: string; inUsd: number; outUsd: number; draftModel: string; draftInUsd: number; draftOutUsd: number; gbpPerUsd: number; reviewSchedule: boolean; keySet: boolean }
 interface AiSpend { calls: number; totalGbp: number; last30Gbp: number; last30Calls: number }
 
-/** The research layer (Claude): model, prices for the cost line, the monthly schedule (off by default), and what it has cost. */
+/**
+ * The research layer (Claude): the model for reviews, Explain, targets and Ask Scout; the Listing drafts model for
+ * listing copy (Draft with Scout, the Listing Writer); prices for the cost line, the monthly schedule (off by
+ * default), and what it has cost.
+ */
 function AiSettings() {
   const [data, setData] = useState<{ settings: AiSet; models: AiModel[]; spend: AiSpend } | null>(null);
-  const [draft, setDraft] = useState<{ model: string; inUsd: string; outUsd: string; gbpPerUsd: string; reviewSchedule: boolean } | null>(null);
+  const [draft, setDraft] = useState<{ model: string; inUsd: string; outUsd: string; draftModel: string; draftInUsd: string; draftOutUsd: string; gbpPerUsd: string; reviewSchedule: boolean } | null>(null);
   const { dirty, settle } = useDirty(draft);
   const take = (r: { settings: AiSet; models: AiModel[]; spend: AiSpend }) => {
     setData(r);
-    const d = { model: r.settings.model, inUsd: String(r.settings.inUsd), outUsd: String(r.settings.outUsd), gbpPerUsd: String(r.settings.gbpPerUsd), reviewSchedule: r.settings.reviewSchedule };
+    const d = {
+      model: r.settings.model, inUsd: String(r.settings.inUsd), outUsd: String(r.settings.outUsd),
+      draftModel: r.settings.draftModel, draftInUsd: String(r.settings.draftInUsd), draftOutUsd: String(r.settings.draftOutUsd),
+      gbpPerUsd: String(r.settings.gbpPerUsd), reviewSchedule: r.settings.reviewSchedule,
+    };
     setDraft(d);
     settle(d);
   };
@@ -127,9 +135,13 @@ function AiSettings() {
     const m = data.models.find((x) => x.id === id);
     setDraft({ ...draft, model: id, inUsd: String(m?.inUsd ?? draft.inUsd), outUsd: String(m?.outUsd ?? draft.outUsd) });
   };
+  const pickDraftModel = (id: string) => {
+    const m = data.models.find((x) => x.id === id);
+    setDraft({ ...draft, draftModel: id, draftInUsd: String(m?.inUsd ?? draft.draftInUsd), draftOutUsd: String(m?.outUsd ?? draft.draftOutUsd) });
+  };
   const save = async () => {
     try {
-      await api("/api/ads/ai/settings", { method: "PUT", json: { model: draft.model, inUsd: Number(draft.inUsd), outUsd: Number(draft.outUsd), gbpPerUsd: Number(draft.gbpPerUsd), reviewSchedule: draft.reviewSchedule } });
+      await api("/api/ads/ai/settings", { method: "PUT", json: { model: draft.model, inUsd: Number(draft.inUsd), outUsd: Number(draft.outUsd), draftModel: draft.draftModel, draftInUsd: Number(draft.draftInUsd), draftOutUsd: Number(draft.draftOutUsd), gbpPerUsd: Number(draft.gbpPerUsd), reviewSchedule: draft.reviewSchedule } });
       take(await api("/api/ads/ai/settings"));
       toast.success("AI review settings saved");
     } catch (e) {
@@ -149,7 +161,7 @@ function AiSettings() {
       </div>
       <div className="flex flex-wrap items-end gap-4">
         <label className="block space-y-1.5">
-          <span className="field-label">Model</span>
+          <span className="field-label">Model (reviews, Explain, targets, Ask Scout)</span>
           <NativeSelect value={draft.model} onChange={(e) => pickModel(e.target.value)}>
             {data.models.map((m) => <NativeSelectOption key={m.id} value={m.id}>{m.label}</NativeSelectOption>)}
             {!data.models.some((m) => m.id === draft.model) && <NativeSelectOption value={draft.model}>{draft.model}</NativeSelectOption>}
@@ -163,12 +175,29 @@ function AiSettings() {
           <span className="field-label">$ per M tokens out</span>
           <Input className="num" type="number" step="any" min={0} value={draft.outUsd} onChange={(e) => setDraft({ ...draft, outUsd: e.target.value })} />
         </label>
+      </div>
+      <div className="flex flex-wrap items-end gap-4">
+        <label className="block space-y-1.5">
+          <span className="field-label">Listing drafts model (Draft with Scout, Listing Writer)</span>
+          <NativeSelect value={draft.draftModel} onChange={(e) => pickDraftModel(e.target.value)}>
+            {data.models.map((m) => <NativeSelectOption key={m.id} value={m.id}>{m.label}</NativeSelectOption>)}
+            {!data.models.some((m) => m.id === draft.draftModel) && <NativeSelectOption value={draft.draftModel}>{draft.draftModel}</NativeSelectOption>}
+          </NativeSelect>
+        </label>
+        <label className="block w-32 space-y-1.5">
+          <span className="field-label">$ per M tokens in</span>
+          <Input className="num" type="number" step="any" min={0} value={draft.draftInUsd} onChange={(e) => setDraft({ ...draft, draftInUsd: e.target.value })} />
+        </label>
+        <label className="block w-32 space-y-1.5">
+          <span className="field-label">$ per M tokens out</span>
+          <Input className="num" type="number" step="any" min={0} value={draft.draftOutUsd} onChange={(e) => setDraft({ ...draft, draftOutUsd: e.target.value })} />
+        </label>
         <label className="block w-28 space-y-1.5">
           <span className="field-label">£ per $</span>
           <Input className="num" type="number" step="any" min={0.1} value={draft.gbpPerUsd} onChange={(e) => setDraft({ ...draft, gbpPerUsd: e.target.value })} />
         </label>
       </div>
-      <p className="text-xs text-muted-foreground">Prices are the cost line&apos;s defaults per model; check them against Anthropic&apos;s pricing page and edit if they differ.</p>
+      <p className="text-xs text-muted-foreground">Prices come from one table (Anthropic&apos;s pricing page, checked 13 Dec 2026; Settings → Amazon → Rules we depend on). Edit them here if Anthropic changes them. Supplier search always runs on Sonnet 5.5.</p>
       <label className="flex cursor-pointer items-center gap-2 text-sm"><Switch checked={draft.reviewSchedule} onCheckedChange={(v) => setDraft({ ...draft, reviewSchedule: v })} /> Run the monthly review on the 1st at 06:00 (last month; off by default)</label>
     </div>
   );

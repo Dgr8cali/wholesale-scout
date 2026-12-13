@@ -82,7 +82,7 @@ export function ListingSection({ candidateId }: { candidateId: string }) {
     setBusy(what);
     try {
       const r = (await f()) as { call?: Call };
-      if (r?.call) toast.success(`${ok ?? "Written"}${r.call.cached ? " (from the cache: same inputs, no new call)" : ` · ${(r.call.calls ?? 1) > 1 ? `${r.call.calls} calls (draft + repair), ` : ""}£${r.call.costGbp.toFixed(3)}, ${r.call.tokens.input.toLocaleString("en-GB")} in / ${r.call.tokens.output.toLocaleString("en-GB")} out${r.call.tokens.thinking ? ` (${r.call.tokens.thinking.toLocaleString("en-GB")} of it thinking)` : ""}`}`);
+      if (r?.call) toast.success(`${ok ?? "Written"}${r.call.cached ? " (from the cache: same inputs, no new call)" : ` · ${r.call.model}, ${(r.call.calls ?? 1) > 1 ? `${r.call.calls} calls (draft + repair), ` : ""}£${r.call.costGbp.toFixed(3)}, ${r.call.tokens.input.toLocaleString("en-GB")} in / ${r.call.tokens.output.toLocaleString("en-GB")} out${r.call.tokens.thinking ? ` (${r.call.tokens.thinking.toLocaleString("en-GB")} of it thinking)` : ""}`}`);
       else if (ok) toast.success(ok);
       await load();
     } catch (e) {

@@ -243,3 +243,40 @@ describe("Step 7.6: Resolved – stale", () => {
     await expect(resolveIssue(ASIN, "99999")).rejects.toThrow("Amazon doesn't report issue 99999 on this listing now");
   });
 });
+
+describe("Step 7.5: converting terms marked not relevant", () => {
+  const NOW = new Date("2026-12-13T15:00:00Z");
+  beforeEach(async () => {
+    await storeListingContent(fakeSp().sp, ASIN, SKU, listingRaw(), catalogRaw, new Date("2026-12-13T11:50:00Z"));
+    db.tables.kw_sqp_weekly = [
+      { asin: ASIN, query: "dog car harness", week_start: "2026-11-30", impressions_asin: 900, clicks_asin: 40, purchases_asin: 9 },
+      { asin: ASIN, query: "dog car harness 14 day", week_start: "2026-11-30", impressions_asin: 500, clicks_asin: 30, purchases_asin: 12 },
+    ];
+  });
+
+  it("needs a reason; leaves coverage, the terms table and Scout's draft; listed with its reason; restorable", async () => {
+    const { dismissTerm, restoreTerm, draftListing } = await import("./listingOptimiser");
+    const { __setAnthropicForTests } = await import("./adsAi");
+    const before = await listingOptimiser(ASIN, NOW);
+    expect(before.audit!.coverage.map((r) => r.term)).toContain("dog car harness 14 day");
+    await expect(dismissTerm(ASIN, "dog car harness 14 day", "  ")).rejects.toThrow(/Say why/);
+
+    const v = await dismissTerm(ASIN, "Dog Car Harness 14 Day", "7-day box", NOW);
+    expect(v.dismissed).toEqual([{ term: "dog car harness 14 day", reason: "7-day box", dismissedAt: NOW.toISOString() }]);
+    expect(v.audit!.coverage.map((r) => r.term)).toEqual(["dog car harness"]);
+    expect(v.terms.map((t) => t.term)).not.toContain("dog car harness 14 day");
+    expect(v.audit!.score).toBeGreaterThan(before.audit!.score);
+
+    const create = vi.fn(async () => ({ stop_reason: "end_turn", usage: { input_tokens: 10, output_tokens: 10 }, content: [{ type: "text", text: JSON.stringify({ title: TITLE, bullets: draft.bullets, backend: "restraint", notes: [] }) }] }));
+    __setAnthropicForTests({ messages: { create } } as never);
+    process.env.ANTHROPIC_API_KEY = "test";
+    await draftListing(ASIN, { save: false, now: NOW });
+    const sent = JSON.stringify((create.mock.calls as unknown as [{ messages: { content: string }[] }][])[0][0].messages);
+    expect(sent).not.toContain("14 day");
+    __setAnthropicForTests(null);
+
+    const back = await restoreTerm(ASIN, "dog car harness 14 day");
+    expect(back.dismissed).toEqual([]);
+    expect(back.audit!.coverage.map((r) => r.term)).toContain("dog car harness 14 day");
+  });
+});

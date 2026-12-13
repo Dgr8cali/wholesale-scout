@@ -1,8 +1,9 @@
+import { MODEL_PRICES, priceOf, withCacheRates } from "../ai/prices";
 import { describe, expect, it } from "vitest";
 import explainFixture from "./__fixtures__/explain-input.json";
 import targetsFixture from "./__fixtures__/targets-input.json";
 import {
-  CONTEXT_TOKEN_CAP, buildExplainContext, buildReviewContext, buildTargetsContext, checkReview, checkTargets, costOf, costTxt, estimateTokens, fitContext, uncitedNumbers,
+  AI_MODELS, CONTEXT_TOKEN_CAP, DEFAULT_AI_MODEL, DEFAULT_DRAFT_MODEL, buildExplainContext, buildReviewContext, buildTargetsContext, checkReview, checkTargets, costOf, costTxt, estimateTokens, fitContext, uncitedNumbers,
   type ExplainInput, type TargetsInput,
 } from "./ai";
 
@@ -78,5 +79,33 @@ describe("guardrails and cost", () => {
     expect(c.usd).toBeCloseTo(0.015, 6);
     expect(c.gbp).toBeCloseTo(0.01185, 5);
     expect([costTxt(0.004), costTxt(0.0412)]).toEqual(["under £0.01", "£0.04"]);
+  });
+  it("uses a price's own cache rates when it has them", () => {
+    const u = { input_tokens: 0, output_tokens: 0, cache_read_input_tokens: 1_000_000, cache_creation_input_tokens: 1_000_000 };
+    expect(costOf(u, { inUsd: 2, outUsd: 10 }, 1).usd).toBeCloseTo(0.2 + 2.5, 6);
+    expect(costOf(u, priceOf("claude-sonnet-5-5")!, 1).usd).toBeCloseTo(0.1 + 2.5, 6);
+  });
+});
+
+describe("one Claude price table (Step 7.5)", () => {
+  it("matches Anthropic's pricing page as read on 13 Dec 2026", () => {
+    const p = (id: string) => { const m = priceOf(id)!; return [m.inUsd, m.outUsd, m.cacheReadUsd, m.cacheWriteUsd]; };
+    expect(p("claude-opus-5-5")).toEqual([4, 20, 0.2, 5]);
+    expect(p("claude-sonnet-5-5")).toEqual([2, 10, 0.1, 2.5]);
+    expect(p("claude-haiku-5-5")).toEqual([0.1, 0.5, 0.01, 0.125]);
+    expect(p("claude-haiku-4-5")).toEqual([1, 5, 0.1, 1.25]);
+    expect(priceOf("claude-unknown")).toBeNull();
+  });
+  it("Ad settings offers exactly the table's models, and the defaults split listing copy from the rest", () => {
+    expect(AI_MODELS.map((m) => m.id)).toEqual(MODEL_PRICES.map((m) => m.id));
+    expect(AI_MODELS.find((m) => m.id === "claude-opus-5-5")).toMatchObject({ inUsd: 4, outUsd: 20 });
+    expect([DEFAULT_AI_MODEL, DEFAULT_DRAFT_MODEL]).toEqual(["claude-sonnet-5-5", "claude-opus-5-5"]);
+  });
+  it("an edited input price keeps the model's cache proportions", () => {
+    expect(withCacheRates("claude-opus-5-5", 8, 40)).toMatchObject({ cacheReadUsd: 0.4, cacheWriteUsd: 10 });
+  });
+  it("no other price table is left in the code", async () => {
+    const { readFileSync } = await import("node:fs");
+    for (const f of ["src/lib/ads/ai.ts", "src/lib/supplierSearch/extract.ts"]) expect(readFileSync(f, "utf8")).not.toMatch(/inUsd:\s*\d/);
   });
 });

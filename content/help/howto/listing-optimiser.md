@@ -25,9 +25,13 @@ Amazon's limits come from **Product Type Definitions** for the listing's product
 | Banned characters, promotional words | None of `! $ ? _ { } ^ ¬ ¦ ~ # < > *` outside the brand; no "best", "free", "sale", "guaranteed"… |
 | Bullets | 5 of them, each within Amazon's limit, each opening with a benefit rather than a spec or the brand |
 | Backend | 249 bytes or fewer: a hard limit, over it Amazon can ignore the whole field (an error, not a warning); no title words, ASINs, or brand names (yours or others') |
-| Images | 7 or more; the main one at least 1000px on its longest side; no image issues from Amazon. You upload images yourself. |
-| Keyword coverage | The top converting search terms of the last 90 days (your ads' search terms and Brand Analytics Search Query Performance), each in the title, bullets or backend. Impressions, clicks and purchases are shown per term. |
+| Images | 7 or more; the main one at least 1000px on its longest side. You upload images yourself. "No image issues from Amazon" is shown for information only (marked **not scored here**): an Amazon image issue counts once, under Amazon's listing issues. |
+| Keyword coverage | The top converting search terms of the last 90 days (your ads' search terms and Brand Analytics Search Query Performance), each in the title, bullets or backend. Scored in proportion: 7 of 10 covered earns 70% of the 15 points. Impressions, clicks and purchases are shown per term. |
 | Listing issues | Amazon reports no errors or warnings; each one is listed with its severity and Amazon's own fix text. **Mark resolved – stale** on an issue left over from an old rejected submission stops it counting (it shows as "resolved – stale"); if Amazon raises it again after that date it counts again. **Count it again** undoes it. Nothing is sent to Amazon. |
+
+## Terms that don't fit this product
+
+A converting term can be wrong for the product ("pill dispenser 14 day" on a 7-day box). **Not relevant** next to the term asks for a reason, then **Leave it out**: the term stops counting in keyword coverage and in the main keyword check, and Scout's drafts leave it out. Those terms are listed under the terms table, **Not relevant to this product**, with the reason; **Restore** brings one back. Nothing is sent to Amazon.
 
 **Fix first** lists the three that matter most: Amazon's errors, then other errors, then warnings.
 
@@ -37,7 +41,7 @@ Drafts and sending are for **your own brand**: the listing's brand is on **Setti
 
 ## Draft with Scout
 
-Scout writes a title of 75 characters or fewer that starts with your brand and then the main keyword, and puts the other key details in **Item highlights** (125 characters or fewer) when the product type has it, otherwise in the bullets. It keeps the listing's facts (it adds none), works in the converting terms it's missing, and fits Amazon's limits. WS then trims anything over a limit and cleans the backend (no title words, brands, ASINs or repeats, and at most 249 bytes). The character and byte counts show next to each field. A draft saved before the 75-character rule with a longer title is marked **Out of date – title too long**, and can't be sent until you redraft it. The checks re-run on the draft (one more try if any fail), shown with the old and new side by side. Edit any field inline: the checks re-run as you type. **Save draft** keeps it.
+Scout writes a title of 75 characters or fewer that starts with your brand and then the main keyword, and puts the other key details in **Item highlights** (125 characters or fewer) when the product type has it, otherwise in the bullets. It keeps the listing's facts (it adds none), works in the converting terms it's missing, and fits Amazon's limits. WS then trims anything over a limit and cleans the backend (no title words, brands, ASINs or repeats, and at most 249 bytes). The character and byte counts show next to each field. A draft saved before the 75-character rule with a longer title is marked **Out of date – title too long**, and can't be sent until you redraft it. The checks re-run on the draft (one more try if any fail), shown with the old and new side by side. Edit any field inline: the checks re-run as you type. **Save draft** keeps it. The draft's header shows the model that wrote it and what it cost. Drafts use the **Listing drafts model** (Advertising → Automation → Ad settings → AI; Claude Opus 5.5 by default), separate from the model used for reviews.
 
 ## Send to Amazon
 

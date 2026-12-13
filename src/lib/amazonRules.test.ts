@@ -69,3 +69,25 @@ describe("Amazon rules register (Step 7.6)", () => {
     expect(ruleFlags({ ...base, sourceUrl: null }, new Date("2026-12-14T12:00:00Z"))).toEqual(["add source"]);
   });
 });
+
+describe("register sources (Step 7.5 R)", () => {
+  const SOURCED = ["listing.backend.max-bytes", "solicitations.review-window", "reimb.customer-return", "reimb.lost-damaged", "api.ads-reporting-v3",
+    "api.pricing-competitive-summary", "api.pricing-item-offers-v0", "api.catalog-items", "ai.anthropic-prices"];
+  it("each row checked on 13 Dec 2026 has a public https URL and says how far it is confirmed", () => {
+    for (const id of SOURCED) {
+      const r = ruleById(id)!;
+      expect(r, id).toBeTruthy();
+      expect(r.sourceUrl, id).toMatch(/^https:\/\/[a-z0-9.-]+\//);
+      expect(r.checked, id).toBe("2026-12-13");
+    }
+    for (const r of AMAZON_RULES) expect(r.confirmed, r.id).toMatch(/^(confirmed|partly confirmed \(.+\)|not confirmed \(.+\))/);
+  });
+  it("no confirmed row still says it was given by you", () => {
+    expect(AMAZON_RULES.filter((r) => r.confirmed.startsWith("confirmed") && (r.how === "you" || /given by you/i.test(r.source))).map((r) => r.id)).toEqual([]);
+  });
+  it("the UK return windows are partly confirmed; the Ads v3 end date isn't confirmed", () => {
+    expect(ruleById("reimb.customer-return")!.confirmed).toBe("partly confirmed (US announcement; UK page not yet found)");
+    expect(ruleById("api.ads-reporting-v3")!.confirmed).toMatch(/^not confirmed/);
+    expect(ruleById("api.pricing-competitive-summary")!.value).toMatch(/0\.033 requests\/s, burst 1; up to 20 ASINs/);
+  });
+});

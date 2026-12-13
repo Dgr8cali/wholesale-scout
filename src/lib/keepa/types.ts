@@ -85,6 +85,10 @@ export interface KeepaProduct {
   ratingHistory?: Point[];
   /** Keepa's own count of rank drops in 90 days (stats.salesRankDrops90). */
   rankDrops90?: number | null;
+  /** A coupon on the product now (Keepa's coupon field); null when Keepa's answer didn't say. */
+  couponNow?: boolean | null;
+  /** A deal on the Buy Box now (Keepa's deals field); null when Keepa's answer didn't say. */
+  dealNow?: boolean | null;
   /** The earlier of Amazon's listing date and Keepa's first tracking. */
   firstSeen?: string | null;
   /** The most specific browse category (the last of the category tree), when it's below the root. */

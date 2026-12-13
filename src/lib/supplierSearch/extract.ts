@@ -7,6 +7,7 @@
  */
 import type Anthropic from "@anthropic-ai/sdk";
 import { costOf, leanThinking, type Usage } from "../ads/ai";
+import { priceOf } from "../ai/prices";
 
 export type SupplierType = "manufacturer" | "wholesaler" | "distributor" | "marketplace" | "retailer" | "unknown";
 export type Confidence = "low" | "medium" | "high";
@@ -27,15 +28,9 @@ export interface Checked extends Extraction { unitPrice: number | null; tldHint:
 export type CountryFields = Pick<Extraction, "country" | "countryEvidence" | "countrySource" | "countryConfidence">;
 export type MessagesClient = { messages: { create: (body: Anthropic.MessageCreateParamsNonStreaming) => Promise<Anthropic.Message> } };
 
-/** $ per million tokens, from Anthropic's price list. Not the app's AI_MODELS table, which is out of date. */
-const PRICES: Record<string, { inUsd: number; outUsd: number }> = {
-  "claude-sonnet-5-5": { inUsd: 2, outUsd: 10 },
-  "claude-haiku-5-5": { inUsd: 0.1, outUsd: 0.5 },
-  "claude-opus-5-5": { inUsd: 4, outUsd: 20 },
-};
-
+/** $ spent on one call, at the shared price table's rates (src/lib/ai/prices.ts). */
 export function spendUsd(usage: Usage, model: string): number {
-  const price = PRICES[model];
+  const price = priceOf(model);
   if (!price) throw new Error(`No known price for ${model}`);
   return costOf(usage, price, 1).usd;
 }
