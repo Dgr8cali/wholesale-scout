@@ -25,7 +25,7 @@ const base64 = (u: Uint8Array) => { let s = ""; for (let i = 0; i < u.length; i 
 const LABEL: Record<string, string> = { ...REPORT_LABEL, bulk: "Bulk export" };
 
 /**
- * Campaigns & launch → Import (a sheet): drop an Amazon Ads bulk export (or CSV reports), see what was
+ * Campaigns and launch → Import (a sheet): drop an Amazon Ads bulk export (or CSV reports), see what was
  * read, import. The reading and the import calls are exactly the old Imports page's.
  */
 export function ImportFlow({ onImported }: { onImported: () => void }) {
@@ -116,7 +116,7 @@ export function ImportFlow({ onImported }: { onImported: () => void }) {
   );
 }
 
-/** Campaigns & launch → Imports: every import, newest first, each one undoable. */
+/** Campaigns and launch → Imports: every import, newest first, each one undoable. */
 export function ImportsHistory({ refresh = 0 }: { refresh?: number }) {
   const [past, setPast] = useState<ImportRow[] | null>(null);
   const { confirm } = useDialogs();

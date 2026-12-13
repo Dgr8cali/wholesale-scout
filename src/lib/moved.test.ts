@@ -36,7 +36,7 @@ describe("merged pages", () => {
 
   it("send every old Ads, Suppliers and Products address to its new home, keeping asin, tab, run and the rest", () => {
     const cases: [string, string, string | null][] = [
-      // The Ads dashboard: a product → its page; the import → Campaigns & launch; the rest → All products.
+      // The Ads dashboard: a product → its page; the import → Campaigns and launch; the rest → All products.
       ["/ads/dashboard", "", "/products"],
       ["/ads/dashboard", "?asin=B0H9ZKYYHZ", "/products/B0H9ZKYYHZ"],
       ["/ads/dashboard", "?asin=b0h9zkyyhz&tab=overview", "/products/B0H9ZKYYHZ"],

@@ -52,11 +52,20 @@ export function coverPair(total: number | null, fba: number | null): string {
   return `${d(total)} total · ${d(fba)} at FBA`;
 }
 
-/** The stock guard's default thresholds (Ads → Rules can change them): pause under 3 days of FBA cover, slow under 10. */
+/** The stock guard's default thresholds: pause under 3 days of FBA cover, slow under 10. Automation → Rules → Stock guard changes them. */
 export const GUARD_PAUSE_DAYS = 3;
 export const GUARD_SLOW_DAYS = 10;
+/** The guard's thresholds as saved (Automation → Rules → Stock guard), for the cover chips. */
+export interface GuardThresholds { pauseDays: number; slowDays: number }
+export const DEFAULT_GUARD: GuardThresholds = { pauseDays: GUARD_PAUSE_DAYS, slowDays: GUARD_SLOW_DAYS };
 
-/** A chip's tone for FBA cover against the guard: red where it pauses, amber where it slows. */
-export function fbaCoverTone(fba: number | null, pause = GUARD_PAUSE_DAYS, slow = GUARD_SLOW_DAYS): "bad" | "warn" | null {
-  return fba == null ? null : fba < pause ? "bad" : fba < slow ? "warn" : null;
+/** A chip's tone for FBA cover against the guard: red where it pauses, amber where it slows (no end, 9999+, is neither). */
+export function fbaCoverTone(fba: number | null, guard: GuardThresholds = DEFAULT_GUARD): "bad" | "warn" | null {
+  return fba == null || fba >= 9999 ? null : fba < guard.pauseDays ? "bad" : fba < guard.slowDays ? "warn" : null;
+}
+
+/** The cover chip's tone (All products, the product header): FBA cover's against the guard, else total cover's (red under 3, amber under 10, plain to 21, green above). */
+export function coverChipTone(total: number | null, fba: number | null, guard: GuardThresholds = DEFAULT_GUARD): "bad" | "warn" | "neutral" | "good" {
+  const t = total == null || total >= 9999 ? null : total;
+  return fbaCoverTone(fba, guard) ?? (t == null ? "neutral" : t < 3 ? "bad" : t < 10 ? "warn" : t <= 21 ? "neutral" : "good");
 }

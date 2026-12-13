@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { cover, coverDays, coverPair, coverStock } from "./cover";
+import { cover, coverChipTone, coverDays, coverPair, coverStock, fbaCoverTone } from "./cover";
 
 describe("days of cover", () => {
   it("counts FBA sellable, reserved and inbound plus your own stock; a negative own balance counts as none", () => {
@@ -28,5 +28,17 @@ describe("cover: total and FBA", () => {
   it("coverPair", () => {
     expect(coverPair(720.7, 47.6)).toBe("721 d total · 48 d at FBA");
     expect(coverPair(null, null)).toBe("∞ total · ∞ at FBA");
+  });
+});
+
+describe("cover chip tone", () => {
+  it("FBA cover against the guard's thresholds as given, else total cover", () => {
+    expect(fbaCoverTone(8)).toBe("warn");
+    expect(fbaCoverTone(8, { pauseDays: 3, slowDays: 7 })).toBeNull();
+    expect(fbaCoverTone(8, { pauseDays: 9, slowDays: 14 })).toBe("bad");
+    expect(fbaCoverTone(9999)).toBeNull();
+    expect(coverChipTone(721, 47)).toBe("good");
+    expect(coverChipTone(721, 47, { pauseDays: 3, slowDays: 60 })).toBe("warn");
+    expect(coverChipTone(5, null)).toBe("warn");
   });
 });

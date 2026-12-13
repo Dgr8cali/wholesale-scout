@@ -40,7 +40,7 @@ When two rules want to change the same keyword's bid, one wins: pause, then bid 
 
 ### The daily reports (for Bid up, Budget and Revive)
 
-In Amazon Ads: **Measurement & reporting → Sponsored ads reports → Create report**, Sponsored Products, report type **Campaign**, time unit **Daily**, the last 30 days (at least 14), download the CSV and drop it on **Advertising → Campaigns & launch → Imports** with the bulk export. Each row is one campaign on one day. The **Placement** report with time unit **Daily** is read and kept too.
+In Amazon Ads: **Measurement & reporting → Sponsored ads reports → Create report**, Sponsored Products, report type **Campaign**, time unit **Daily**, the last 30 days (at least 14), download the CSV and drop it on **Advertising → Campaigns and launch → Imports** with the bulk export. Each row is one campaign on one day. The **Placement** report with time unit **Daily** is read and kept too.
 
 From the daily rows the rules work out:
 

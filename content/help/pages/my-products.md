@@ -6,7 +6,7 @@ route: /products
 workspace: ads
 order: 3
 ---
-**All products** (under My products in the sidebar) lists the products you sell on Amazon: every ASIN with ads, a launch plan or FBA stock. It replaces the old Ads Dashboard product picker and Ads → Listings. Products you only screened for wholesale are on [Sourced products](/help/pages/products).
+**All products** (under Your products in the sidebar) lists the products you sell on Amazon: every ASIN with ads, a launch plan or FBA stock. It replaces the old Ads Dashboard product picker and Ads → Listings. Products you only screened for wholesale are on [Sourced products](/help/pages/products).
 
 ## The table
 
@@ -21,7 +21,7 @@ order: 3
 | **Open alerts** | Listing alerts not yet resolved or dismissed (also counted on Today). |
 | **Auto-apply** | Whether the rules apply this product's proposals on their own. |
 
-**Needs attention** keeps the products with an open listing alert, no Buy Box, someone else holding your own brand's Buy Box, or a wholesale Buy Box share under your minimum. **Import ads data** opens the import on [Campaigns & launch](/help/pages/ads). Below the table, campaigns without a product, and archived campaigns.
+**Needs attention** keeps the products with an open listing alert, no Buy Box, someone else holding your own brand's Buy Box, or a wholesale Buy Box share under your minimum. **Import ads data** opens the import on [Campaigns and launch](/help/pages/ads). Below the table, campaigns without a product, and archived campaigns.
 
 ## A product's page
 

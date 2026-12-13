@@ -22,10 +22,10 @@ describe("navigation", () => {
   it("is daily use first: Today, my products, advertising, money, stock, then finding products", () => {
     expect(NAV.map((g) => [g.label, g.items.map((n) => n.label)])).toEqual([
       [null, ["Today"]],
-      ["My products", ["All products"]],
-      ["Advertising", ["Proposals", "Campaigns & launch", "Keywords", "Automation"]],
+      ["Your products", ["All products"]],
+      ["Advertising", ["Proposals", "Campaigns and launch", "Keywords", "Automation"]],
       ["Money", ["Profit"]],
-      ["Stock", ["Stock levels", "Restock & purchases", "Records"]],
+      ["Stock", ["Stock levels", "Restock and purchases", "Records"]],
       ["Find products", ["Wholesale", "Private label", "Suppliers"]],
     ]);
     expect(FOOTER_NAV.map((n) => n.label)).toEqual(["Settings", "Help"]);
@@ -35,7 +35,7 @@ describe("navigation", () => {
     expect(tabs("Wholesale")).toEqual(["Runs", "New run", "Sourced products", "Shortlist", "Sellers", "Brands", "Order planner"]);
     expect(tabs("Private label")).toEqual(["Pipeline", "Candidates", "Niches"]);
     expect(tabs("Suppliers")).toEqual(["Suppliers", "Find suppliers"]);
-    expect(tabs("Restock & purchases")).toEqual(["Reorder", "Purchases"]);
+    expect(tabs("Restock and purchases")).toEqual(["Reorder", "Purchases"]);
     expect(tabs("Records")).toEqual(["Movements", "Sales", "Import"]);
   });
 
@@ -54,7 +54,7 @@ describe("navigation", () => {
     expect(navItemFor("/pl/candidates/abc")?.label).toBe("Private label");
     expect(navItemFor("/find-suppliers")?.label).toBe("Suppliers");
     expect(navItemFor("/suppliers/123")?.label).toBe("Suppliers");
-    expect(navItemFor("/stock/purchases")?.label).toBe("Restock & purchases");
+    expect(navItemFor("/stock/purchases")?.label).toBe("Restock and purchases");
     expect(navItemFor("/stock/sales")?.label).toBe("Records");
     expect(navItemFor("/ads/automation")?.label).toBe("Automation");
     expect(navItemFor("/settings")?.label).toBe("Settings");
@@ -77,7 +77,7 @@ describe("navigation", () => {
     expect(settingsGroupOf("security")?.id).toBe("general");
   });
 
-  it("knows which Help section a page belongs to; Today, My products, Settings and Help belong to all", () => {
+  it("knows which Help section a page belongs to; Today, Your products, Settings and Help belong to all", () => {
     expect(workspaceForPath("/runs/abc")).toBe("wholesale");
     expect(workspaceForPath("/sourced-products/B0ABC12345")).toBe("wholesale");
     expect(workspaceForPath("/find-suppliers")).toBe("wholesale");

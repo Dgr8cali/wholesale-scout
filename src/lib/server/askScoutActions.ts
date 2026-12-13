@@ -48,7 +48,7 @@ const NEVER_RULES: (Never & { re: RegExp })[] = [
     re: new RegExp(`${ASK}(?:pause|enable|launch|start|stop|create|archive)\\b.*\\b(?:campaign|ad group|keyword|listing|on amazon)`, "i") },
   { k: "delete", what: "delete anything", href: "/", page: "the page the record is on",
     re: new RegExp(`${ASK}(?:delete|remove|erase|clear|get rid of|archive)\\b`, "i") },
-  { k: "upload", what: "upload files", href: "/ads/launch?tab=imports&import=1", page: "Campaigns & launch → Import (or New run → Upload file)",
+  { k: "upload", what: "upload files", href: "/ads/launch?tab=imports&import=1", page: "Campaigns and launch → Import (or New run → Upload file)",
     re: new RegExp(`${ASK}(?:upload|import)\\b`, "i") },
   { k: "purchase", what: "make purchases or place orders", href: "/stock/purchases", page: "Stock → Purchases",
     re: new RegExp(`${ASK}(?:buy|purchase|place (?:an |the )?order|order (?:\\d+|more|some|another|samples|stock|units)|reorder)\\b`, "i") },

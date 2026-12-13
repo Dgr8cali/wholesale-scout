@@ -8,7 +8,8 @@ import { priorConversion } from "../ads/smooth";
 import { adsDashboard, adsSettings, saveAdsProduct } from "./ads";
 import { keywordBank, listsByAsin } from "./adsKeywords";
 import { stockForAsins } from "./stock";
-import { COVER_DAYS, FBA_FAST_DAYS } from "../stock/cover";
+import { COVER_DAYS, FBA_FAST_DAYS, type GuardThresholds } from "../stock/cover";
+import { mergeRules } from "../ads/rules";
 import { syncStock } from "./amazonSync";
 import { chunks, db, must, selectAll } from "./db";
 
@@ -142,6 +143,16 @@ export interface Stock {
   unitsPerDay: number | null; daysOfCover: number | null; source: string; updatedAt: string | null;
   /** FBA cover, for the stock guard: FBA sellable ÷ Amazon's FBA units a day, the faster of 14 and 30 days. */
   fbaUnitsPerDay: number; fbaDaysOfCover: number; fbaSource: string;
+  /** The stock guard's thresholds as saved, so the chips colour where the guard acts. */
+  guard: GuardThresholds;
+}
+
+/** The stock guard's pause and slow-down thresholds, as saved in Automation → Rules → Stock guard (else the defaults). */
+export async function guardThresholds(): Promise<GuardThresholds> {
+  const r = await db().from("ads_rules").select("rule, thresholds").eq("rule", "stock_guard").maybeSingle();
+  const saved = (r.data as { thresholds: Record<string, number> } | null)?.thresholds;
+  const t = mergeRules(saved ? { stock_guard: { thresholds: saved } } : {}).stock_guard.thresholds;
+  return { pauseDays: t.pauseDays, slowDays: t.slowDays };
 }
 /** "No end": stock and no sales. */
 export const NO_END = 9999;
@@ -153,9 +164,10 @@ export const NO_END = 9999;
  */
 export async function stockByAsin(asins: string[]): Promise<Record<string, Stock>> {
   if (!asins.length) return {};
-  const [all, sync] = await Promise.all([
+  const [all, sync, guard] = await Promise.all([
     stockForAsins(asins),
     db().from("amazon_sync").select("finished_at").eq("id", 1).maybeSingle(),
+    guardThresholds(),
   ]);
   const synced = (sync.data as { finished_at: string | null } | null)?.finished_at ?? null;
   const stale = !synced || Date.now() - Date.parse(synced) > 2 * DAY;
@@ -168,7 +180,7 @@ export async function stockByAsin(asins: string[]): Promise<Record<string, Stock
       unitsPerDay: s.perDay, daysOfCover: s.daysOfCover ?? NO_END,
       fbaUnitsPerDay: s.fbaPerDay, fbaDaysOfCover: s.fbaDaysOfCover ?? NO_END, fbaSource: `Amazon's FBA orders, the faster of the last ${FBA_FAST_DAYS} and ${COVER_DAYS} days${stale ? ", last synced over two days ago" : ""}`,
       source: `Amazon orders and Stock's sales, last ${COVER_DAYS} days${stale ? " (Amazon's orders last synced over two days ago)" : ""}`,
-      updatedAt: s.fbaSyncedAt,
+      updatedAt: s.fbaSyncedAt, guard,
     };
   }
   return out;

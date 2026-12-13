@@ -1,7 +1,7 @@
 # Wholesale Scout: status
 
 Read this first in a new session. Keep it current: every commit that changes a feature updates
-it (what's built, the backlog, the rough edges). Last updated: 2 Jan 2027 (step 7.2c: days of cover split into total cover and FBA cover, the stock guard reading FBA cover at the faster of 14 and 30 days; the date-range picker on Profit; Reimbursements respect Amazon's verdict: customer-damaged returns For review, a 10-day wait, a portal link and the TRID; before that, step 7.2b: one days of cover and one profit figure on All products and the product page, a date-range picker, the sidebar fits 1366×700, the target ACoS's source in the product header, and the inbound shortfall check reading Fulfillment Inbound v0 for shipments v2024-03-20 doesn't return; before that, step 7.2: the FBA reimbursement finder, read-only, in Money → Profit → Reimbursements, with get_reimbursements in the MCP server; the Profit goal harvests; Defend only for your own brand, with My brands in Settings → Business; before that, navigation reorganised: daily use first, one home per concept, 15 sidebar links, every old address redirected; before that, Ads goal modes, step 7.1: one goal per product from its break-even ACoS, every product on Custom, previews, launch-plan suggestions, set_product_goal in the MCP server; before that, stock in the MCP product tools; the MCP server: Claude, as a claude.ai custom connector, uses WS at /mcp with OAuth 2.1; 13 read tools and 11 write tools through the UI's own functions, logged as source 'mcp'; Settings → Security → Connected apps).
+it (what's built, the backlog, the rough edges). Last updated: 3 Jan 2027 (step 7.2d: sidebar readability: sentence-case coloured section headings, 16px between sections, Find products collapsible and remembered, "Your products" and no ampersands in nav labels; the cover chips follow the stock guard's saved thresholds; before that, step 7.2c: days of cover split into total cover and FBA cover, the stock guard reading FBA cover at the faster of 14 and 30 days; the date-range picker on Profit; Reimbursements respect Amazon's verdict: customer-damaged returns For review, a 10-day wait, a portal link and the TRID; before that, step 7.2b: one days of cover and one profit figure on All products and the product page, a date-range picker, the sidebar fits 1366×700, the target ACoS's source in the product header, and the inbound shortfall check reading Fulfillment Inbound v0 for shipments v2024-03-20 doesn't return; before that, step 7.2: the FBA reimbursement finder, read-only, in Money → Profit → Reimbursements, with get_reimbursements in the MCP server; the Profit goal harvests; Defend only for your own brand, with My brands in Settings → Business; before that, navigation reorganised: daily use first, one home per concept, 15 sidebar links, every old address redirected; before that, Ads goal modes, step 7.1: one goal per product from its break-even ACoS, every product on Custom, previews, launch-plan suggestions, set_product_goal in the MCP server; before that, stock in the MCP product tools; the MCP server: Claude, as a claude.ai custom connector, uses WS at /mcp with OAuth 2.1; 13 read tools and 11 write tools through the UI's own functions, logged as source 'mcp'; Settings → Security → Connected apps).
 
 Wholesale Scout is a single-user Amazon UK seller's workbench: Next.js 16 (App Router, `proxy.ts`
 sign-in gate: passkeys, email links, extension tokens), self-hosted Supabase (Postgres, RLS on, service-role access from the server only),
@@ -677,6 +677,27 @@ Resend), `ALERT_EMAIL_TO`; a test email from Settings → Notifications reached 
 the server: Netcup blocks outbound mail ports (from the host, `mail.dgr8cali.co.uk` timed out on 465 and 587 on 20 Dec), and Resend
 sends over HTTPS. The SMTP path stays in the code and would be preferred again if `SMTP_HOST/USER/PASS` were set.
 
+## Sidebar readability, cover chips on the guard's thresholds (3 Jan 2027)
+
+Step 7.2d (replaces 7.2b's sidebar spacing).
+- **Section headings**: sentence case, 12px, weight 500, no tracking (`SidebarGroupLabel`); 16px above each, 4px under,
+  8px under Today; items 32px from `md` (44px on phones). "My products" is **Your products** (menu, breadcrumb, page title);
+  nav labels have no ampersands: **Campaigns and launch**, **Restock and purchases** (⌘K, breadcrumbs, help).
+- **Section colours** (heading text and item icons only; labels stay `--foreground`): tokens `--nav-mine` (teal, `--link`;
+  dark #6BB4BF), `--nav-ads` (Tailwind violet 700 / 300), `--nav-money` (`--success`), `--nav-stock` (`--warn-ink`),
+  `--nav-find` (`--muted-foreground`); 5.3–8.1:1 on the light sidebar, 7.0–10.7:1 on the dark. The selected item is
+  neutral: `--sidebar-accent` is `--border` (a shade over the hover's `--subtle`).
+- **Find products** collapses (`SidebarGroupToggle`, aria-expanded): closed by default, open/closed kept in
+  `localStorage["ws.nav.find"]` (try/catch; `useSyncExternalStore`, so no hydration mismatch), open on its own pages (closing
+  it there holds until you leave the page; the active item is scrolled into view), always shown in icon mode. Collapsed, the
+  menu fits 1366×700 with no scroll at 32px items; open, it scrolls 39px.
+- **Cover chips on the guard's thresholds**: `guardThresholds()` (adsOps) reads Automation → Rules → Stock guard's saved
+  pause/slow days; `stockByAsin` puts them on each product's stock (`guard`), `myProducts` returns them, and
+  `coverChipTone(total, fba, guard)` / `fbaCoverTone` colour All products, the product header and the Stock tab with them.
+- **Tests**: `stockForAsins.test.ts` (saving the guard's thresholds changes the chip), `cover.test.ts`, and
+  `e2e/sidebar.spec.ts` (axe on the sidebar alone in light and dark, the 1366×700 fit, Find products remembered and
+  auto-opened; run it alone: `npm run test:a11y -- e2e/sidebar.spec.ts`).
+
 ## Total and FBA cover, Profit's range, Amazon's verdict on claims (2 Jan 2027)
 
 Step 7.2c. Migration 20270102000100.
@@ -1173,7 +1194,7 @@ The HTTP Basic `APP_PASSWORD` gate is gone. `src/proxy.ts` is the one gate on ev
 
 ## Known rough edges
 
-- **FBA cover chip colours use the guard's default thresholds** (10 and 3 days), not values changed in Ads → Rules; the guard itself uses your values. **No IDR portal API**: Amazon's verdict on a defect and its TRID are read by you in the portal, not by WS.
+- **No IDR portal API**: Amazon's verdict on a defect and its TRID are read by you in the portal, not by WS.
 - **SB video uploads over 60 MB**: Caddy's `ws.dgr8cali.co.uk` block has `request_body max_size 60MB` (`/etc/caddy/Caddyfile`, not in the repo), so a video above 60 MB is refused with 413 before it reaches the app's streaming upload (cut-off 510 MB). Raise it for `/api/ads/sbsd/assets/upload` (sudo) before uploading a large video.
 - **MCP rate limit is per process** (in memory, like the sign-in limit): a restart resets it. The audit table has no pruning yet.
 - **Review tracker**: Amazon's star rating is its own weighted average, not a plain one, and Keepa gives no per-star counts, so a new 1- or 2-star rating is inferred from the rating and count and flagged only when certain from the rounded figures; one that barely moves the average goes unflagged. Keepa's ratings count can lag Amazon's by a day or so, and Keepa noted Amazon stopped showing a separate review count in April 2025 (the count tracked is the ratings count).

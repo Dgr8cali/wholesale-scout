@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 const A = "B0H9ZKYYHZ", B = "B0OTHER001";
 const order = (asin: string, date: string, sales: number, profit: number | null, units = 1) => ({ asin, date, kind: "sale", units, sales, fees: -3, adCost: 1, landed: profit == null ? null : 2, profit });
 
-vi.mock("./adsOps", () => ({ launchPlans: async () => [] }));
+vi.mock("./adsOps", () => ({ launchPlans: async () => [], guardThresholds: async () => ({ pauseDays: 3, slowDays: 10 }) }));
 vi.mock("./ads", () => ({ adsDashboard: async () => ({ asins: [], looks: {}, campaigns: [], archived: [], imports: 0 }) }));
 vi.mock("./listingWatch", () => ({ listingsOverview: async () => ({ rows: [{ asin: A, title: "Pill organiser" }, { asin: B, title: "Other" }], run: { lastFinishedAt: null, lastError: null } }) }));
 vi.mock("./stock", () => ({ stockForAsins: async () => new Map() }));

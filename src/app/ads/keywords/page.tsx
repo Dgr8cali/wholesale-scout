@@ -63,7 +63,7 @@ function Keywords() {
       />
       {error ? <ErrorState title="Couldn't load the products" message={error} />
         : !status ? <TableSkeleton rows={10} columns={8} />
-        : !products.length && !asin ? <EmptyState icon={<KeyRoundIcon />} title="No Ads products yet" action={<Button variant="secondary" asChild><Link href="/ads/launch?tab=imports&import=1">Import a bulk export</Link></Button>}>Import a bulk export (Campaigns &amp; launch → Imports) to see a product&apos;s keywords.</EmptyState>
+        : !products.length && !asin ? <EmptyState icon={<KeyRoundIcon />} title="No Ads products yet" action={<Button variant="secondary" asChild><Link href="/ads/launch?tab=imports&import=1">Import a bulk export</Link></Button>}>Import a bulk export (Campaigns and launch → Imports) to see a product&apos;s keywords.</EmptyState>
         : (
           <>
             <div className="flex flex-wrap items-end gap-4">

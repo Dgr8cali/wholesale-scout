@@ -2,12 +2,14 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { createContext, Fragment, useContext, useEffect, useState, type CSSProperties, type ReactNode } from "react";
+import { createContext, Fragment, useContext, useEffect, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from "react";
+import { ChevronRightIcon } from "lucide-react";
 import { CommandPaletteButton, CommandPaletteProvider } from "@/components/CommandPalette";
 import { Logo } from "@/components/Logo";
 import { AskScoutProvider } from "@/components/today/AskScout";
 import { NAV_ICON } from "@/components/navIcons";
-import { FOOTER_NAV, NAV, navItemFor, navTabFor, type NavItem } from "@/lib/workspaces";
+import { FOOTER_NAV, NAV, navGroupFor, navItemFor, navTabFor, type NavGroup, type NavItem } from "@/lib/workspaces";
+import { cn } from "@/lib/utils";
 import { CrumbsProvider, useCrumbs, useHasPageHeader } from "@/components/Crumbs";
 import { QogitaCartButton, QogitaCartProvider } from "@/components/QogitaCart";
 import { ThemeToggle } from "@/components/ThemeToggle";
@@ -16,7 +18,7 @@ import { HelpProvider } from "@/components/help/HelpPanel";
 import { Breadcrumb, BreadcrumbItem, BreadcrumbLink, BreadcrumbList, BreadcrumbPage, BreadcrumbSeparator } from "@/components/ui/breadcrumb";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import {
-  Sidebar, SidebarContent, SidebarFooter, SidebarGroup, SidebarGroupContent, SidebarGroupLabel, SidebarHeader, SidebarInset,
+  Sidebar, SidebarContent, SidebarFooter, SidebarGroup, SidebarGroupContent, SidebarGroupLabel, SidebarGroupToggle, SidebarHeader, SidebarInset,
   SidebarMenu, SidebarMenuBadge, SidebarMenuButton, SidebarMenuItem, SidebarProvider, SidebarRail, SidebarTrigger, useSidebar,
 } from "@/components/ui/sidebar";
 import { StatusChip } from "@/components/ui/status-chip";
@@ -43,7 +45,26 @@ function ShellDataProvider({ children }: { children: ReactNode }) {
   return <ShellCtx.Provider value={{ data, down }}>{children}</ShellCtx.Provider>;
 }
 
-function NavLink({ n, path }: { n: NavItem; path: string }) {
+/** Each section's colour: its heading and its items' icons (labels stay the text colour; Today, Settings and Help are plain). */
+const SECTION_TONE: Record<NavGroup["id"], string | undefined> = {
+  home: undefined, mine: "text-nav-mine", ads: "text-nav-ads", money: "text-nav-money", stock: "text-nav-stock", find: "text-nav-find",
+};
+
+/* Find products, open or closed, remembered per browser. */
+const FIND_KEY = "ws.nav.find";
+const findListeners = new Set<() => void>();
+const readFind = () => { try { return localStorage.getItem(FIND_KEY) === "open"; } catch { return false; } };
+function writeFind(open: boolean) {
+  try { localStorage.setItem(FIND_KEY, open ? "open" : "closed"); } catch { /* private mode: just this page */ }
+  findListeners.forEach((l) => l());
+}
+const subscribeFind = (l: () => void) => {
+  findListeners.add(l);
+  window.addEventListener("storage", l);
+  return () => { findListeners.delete(l); window.removeEventListener("storage", l); };
+};
+
+function NavLink({ n, path, tone }: { n: NavItem; path: string; tone?: string }) {
   const Icon = NAV_ICON[n.href];
   const count = useContext(ShellCtx).data?.counts[n.href] ?? 0;
   const { isMobile, setOpenMobile } = useSidebar();
@@ -51,7 +72,7 @@ function NavLink({ n, path }: { n: NavItem; path: string }) {
     <SidebarMenuItem>
       <SidebarMenuButton asChild isActive={isActive(n, path)} tooltip={count ? `${n.label} (${count})` : n.label}>
         <Link href={n.href} onClick={() => isMobile && setOpenMobile(false)}>
-          {Icon && <Icon />}
+          {Icon && <Icon className={tone} />}
           <span>{n.label}</span>
         </Link>
       </SidebarMenuButton>
@@ -81,10 +102,11 @@ function AppSidebar() {
         <CommandPaletteButton />
       </SidebarHeader>
       <SidebarContent>
-        {NAV.map((g) => (
-          <SidebarGroup key={g.id} className={g.label ? undefined : "pb-0"}>
-            {g.label && <SidebarGroupLabel>{g.label}</SidebarGroupLabel>}
-            <SidebarGroupContent><SidebarMenu>{g.items.map((n) => <NavLink key={n.href} n={n} path={path} />)}</SidebarMenu></SidebarGroupContent>
+        {NAV.map((g) => g.id === "find" ? <FindGroup key={g.id} g={g} path={path} /> : (
+          // 16px above each heading, 4px under it; 8px under Today.
+          <SidebarGroup key={g.id} className={g.label ? "pt-4 pb-0 md:pt-4 md:pb-0" : "pb-2 md:pb-2"}>
+            {g.label && <SidebarGroupLabel className={cn("mb-1", SECTION_TONE[g.id])}>{g.label}</SidebarGroupLabel>}
+            <SidebarGroupContent><SidebarMenu>{g.items.map((n) => <NavLink key={n.href} n={n} path={path} tone={SECTION_TONE[g.id]} />)}</SidebarMenu></SidebarGroupContent>
           </SidebarGroup>
         ))}
       </SidebarContent>
@@ -94,6 +116,35 @@ function AppSidebar() {
       </SidebarFooter>
       <SidebarRail />
     </Sidebar>
+  );
+}
+
+/**
+ * Find products: closed unless opened (remembered in this browser), and open while the page is one of its own.
+ * Collapsing it there holds until you leave the page. With the menu as icons, its items always show.
+ */
+function FindGroup({ g, path }: { g: NavGroup; path: string }) {
+  const stored = useSyncExternalStore(subscribeFind, readFind, () => false);
+  const inside = navGroupFor(path)?.id === g.id;
+  const [closedOn, setClosedOn] = useState<string | null>(null);
+  const open = inside ? closedOn !== path : stored;
+  const toggle = () => {
+    if (inside) setClosedOn(open ? path : null);
+    writeFind(!open);
+  };
+  const id = "nav-find-products";
+  // Open on one of its pages: keep the highlighted item in view (the menu scrolls a little with it open).
+  useEffect(() => { if (inside && open) document.querySelector(`#${id} [data-active=true]`)?.scrollIntoView({ block: "nearest" }); }, [inside, open, path]);
+  return (
+    <SidebarGroup className="pt-4 pb-0 md:pt-4 md:pb-0">
+      <SidebarGroupToggle aria-expanded={open} aria-controls={id} onClick={toggle} className={cn("mb-1 h-11 md:-mt-1 md:mb-0 md:h-6 group-data-[collapsible=icon]:invisible", SECTION_TONE[g.id])}>
+        {g.label}
+        <ChevronRightIcon aria-hidden className={cn("transition-transform", open && "rotate-90")} />
+      </SidebarGroupToggle>
+      <SidebarGroupContent id={id} className={cn(!open && "hidden group-data-[collapsible=icon]:block")}>
+        <SidebarMenu>{g.items.map((n) => <NavLink key={n.href} n={n} path={path} tone={SECTION_TONE[g.id]} />)}</SidebarMenu>
+      </SidebarGroupContent>
+    </SidebarGroup>
   );
 }
 

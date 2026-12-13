@@ -1,6 +1,6 @@
 ---
 title: Advertising
-summary: Proposals, Campaigns & launch, Keywords and Automation: running Sponsored Products, Brands and Display from rules and proposals you approve.
+summary: Proposals, Campaigns and launch, Keywords and Automation: running Sponsored Products, Brands and Display from rules and proposals you approve.
 synonyms: [ads, automation, rules, dashboard, sponsored products, ppc, acos, advertising, campaigns, bids, negative keywords]
 route: /ads
 order: 20
@@ -12,7 +12,7 @@ order: 20
 | Page | What it does |
 |---|---|
 | **Proposals** | The changes your rules suggest, listed by product and rule, with the reason in real numbers and a confidence. Approve, skip or snooze on **To review**; apply through the API or export the approved ones as a bulk sheet. **Exports** lists every sheet, **Change log** every change sent to Amazon (with Undo), **Auto runs** what Auto-apply did. The sidebar badge counts the proposals waiting. |
-| **Campaigns & launch** | **Launch**: a new product's launch campaigns and its 60-day plan (see [Ads: launching a product](/help/howto/ads-launching-a-product)). **Launches**: every launch and its state. **SB / SD**: Sponsored Brands and Display campaigns. **Imports**: every bulk file or report imported, each undoable; **Import** (top right) opens the import. |
+| **Campaigns and launch** | **Launch**: a new product's launch campaigns and its 60-day plan (see [Ads: launching a product](/help/howto/ads-launching-a-product)). **Launches**: every launch and its state. **SB / SD**: Sponsored Brands and Display campaigns. **Imports**: every bulk file or report imported, each undoable; **Import** (top right) opens the import. |
 | **Keywords** | One page, four tabs, for one product or all: **Search terms** (each term with its campaign, spend, ACoS, break-even and a status chip), **Keyword finder** (new terms worth adding; see [Ads: keyword finder](/help/howto/ads-keyword-finder)), **N-grams** (the words and word pairs across search terms, with their waste) and **Negatives check** (negatives that block terms that sell). A product's keyword bank and listing keywords are on the **Keywords** tab of its page. |
 | **Automation** | How the app acts on your ads. **Rules**: the thirteen rules, thresholds, on/off, mode and a dry run. **Ad settings**: the Apply kill switch, Auto-apply, the safety limits, per-product caps, default target ACoS, the keyword lists and the AI review schedule. **Goals**: each product's goal and the goal presets (see [Ads goals](/help/howto/ads-goals)). **Dayparting**: hour-by-hour bids (see [Dayparting](/help/howto/dayparting)). **Monthly AI review**: whether last month's applied batches worked, with three recommendations mapped to rules (see [Ads: AI review](/help/howto/ads-ai-review)). |
 

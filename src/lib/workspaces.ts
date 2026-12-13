@@ -30,11 +30,11 @@ export interface NavGroup {
 
 export const NAV: NavGroup[] = [
   { id: "home", label: null, items: [{ href: "/", label: "Today" }] },
-  { id: "mine", label: "My products", items: [{ href: "/products", label: "All products" }] },
+  { id: "mine", label: "Your products", items: [{ href: "/products", label: "All products" }] },
   {
     id: "ads", label: "Advertising", items: [
       { href: "/ads/proposals", label: "Proposals" },
-      { href: "/ads/launch", label: "Campaigns & launch" },
+      { href: "/ads/launch", label: "Campaigns and launch" },
       { href: "/ads/keywords", label: "Keywords" },
       { href: "/ads/automation", label: "Automation" },
     ],
@@ -43,7 +43,7 @@ export const NAV: NavGroup[] = [
   {
     id: "stock", label: "Stock", items: [
       { href: "/stock/levels", label: "Stock levels" },
-      { href: "/stock/reorder", label: "Restock & purchases", tabs: [{ href: "/stock/reorder", label: "Reorder" }, { href: "/stock/purchases", label: "Purchases" }] },
+      { href: "/stock/reorder", label: "Restock and purchases", tabs: [{ href: "/stock/reorder", label: "Reorder" }, { href: "/stock/purchases", label: "Purchases" }] },
       { href: "/stock/movements", label: "Records", tabs: [{ href: "/stock/movements", label: "Movements" }, { href: "/stock/sales", label: "Sales" }, { href: "/stock/import", label: "Import" }] },
     ],
   },
@@ -94,7 +94,7 @@ export const settingsGroupOf = (section: string) => SETTINGS_GROUPS.find((g) => 
 /** In-page tabs (?tab=, ?type=), for ⌘K: the address, its name and the page it's on. */
 export const PAGE_TABS: { href: string; label: string; where: string }[] = [
   ...[["review", "To review"], ["exports", "Exports"], ["log", "Change log"], ["auto", "Auto runs"]].map(([t, l]) => ({ href: `/ads/proposals${t === "review" ? "" : `?tab=${t}`}`, label: l, where: "Proposals" })),
-  ...[["launch", "Launch a product"], ["launches", "Launches"], ["sbsd", "Sponsored Brands and Display"], ["imports", "Imports"]].map(([t, l]) => ({ href: `/ads/launch${t === "launch" ? "" : `?tab=${t}`}`, label: l, where: "Campaigns & launch" })),
+  ...[["launch", "Launch a product"], ["launches", "Launches"], ["sbsd", "Sponsored Brands and Display"], ["imports", "Imports"]].map(([t, l]) => ({ href: `/ads/launch${t === "launch" ? "" : `?tab=${t}`}`, label: l, where: "Campaigns and launch" })),
   ...[["search-terms", "Search terms"], ["finder", "Keyword finder"], ["ngrams", "N-grams"], ["negatives", "Negatives check"]].map(([t, l]) => ({ href: `/ads/keywords${t === "search-terms" ? "" : `?tab=${t}`}`, label: l, where: "Keywords" })),
   ...[["rules", "Rules"], ["settings", "Ad settings"], ["goals", "Goals"], ["dayparting", "Dayparting"], ["review", "Monthly AI review"]].map(([t, l]) => ({ href: `/ads/automation${t === "rules" ? "" : `?tab=${t}`}`, label: l, where: "Automation" })),
   { href: "/ads/profit?tab=reimbursements", label: "Reimbursements", where: "Profit" },
@@ -126,7 +126,7 @@ export function navTabFor(item: NavItem, path: string): NavTab | null {
   return (item.tabs ?? []).filter((t) => under(path, t.href)).sort((a, b) => b.href.length - a.href.length)[0] ?? null;
 }
 
-/** The Help centre's section a page belongs to; null for Home, Settings, Help and My products. */
+/** The Help centre's section a page belongs to; null for Home, Settings, Help and Your products. */
 export function workspaceForPath(path: string): WorkspaceId | null {
   if (path === "/" || under(path, "/settings") || under(path, "/help") || under(path, "/products")) return null;
   if (under(path, "/pl")) return "pl";

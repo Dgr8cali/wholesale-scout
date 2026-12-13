@@ -5,7 +5,7 @@ synonyms: [launch, launch checklist, samples, trademark, uk ipo, purchase order,
 workspace: pl
 order: 4
 ---
-Each candidate's page has a **Launch** tab: one flow in four steps. **1. Checklist** (below), **2. Inbound / stock check** (the listing ASIN's stock in each bucket, days of cover and its purchases, with the shipping steps ticked so far), **3. Ads launch plan** (the same builder as **Advertising → Campaigns & launch**, filled from the candidate) and **4. Export bulk file** (create the sheet and download it). The old Private label → Launch address opens the Launch tab of the candidate you're launching. The header's primary button ticks the next checklist step (for example **Mark samples received**), and the Pipeline moves the card to Launch and Live as the steps are ticked.
+Each candidate's page has a **Launch** tab: one flow in four steps. **1. Checklist** (below), **2. Inbound / stock check** (the listing ASIN's stock in each bucket, days of cover and its purchases, with the shipping steps ticked so far), **3. Ads launch plan** (the same builder as **Advertising → Campaigns and launch**, filled from the candidate) and **4. Export bulk file** (create the sheet and download it). The old Private label → Launch address opens the Launch tab of the candidate you're launching. The header's primary button ticks the next checklist step (for example **Mark samples received**), and the Pipeline moves the card to Launch and Live as the steps are ticked.
 
 ## The checklist
 

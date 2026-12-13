@@ -26,7 +26,7 @@ const TABS = ["launch", "launches", "sbsd", "imports"] as const;
 type Tab = (typeof TABS)[number];
 
 /**
- * Advertising → Campaigns & launch: Launch (a product's four launch campaigns, through the Ads API or
+ * Advertising → Campaigns and launch: Launch (a product's four launch campaigns, through the Ads API or
  * as a bulk Create sheet, with the 60-day plan), Launches (each made through the API), Sponsored
  * Brands and Display, and Imports (the bulk export and CSV reports, with their history).
  */
@@ -69,8 +69,8 @@ function AdsLaunch() {
   return (
     <div className="space-y-6">
       <PageHeader
-        title="Campaigns & launch"
-        crumbs={[{ label: "Advertising", href: "/ads/proposals" }, { label: "Campaigns & launch" }]}
+        title="Campaigns and launch"
+        crumbs={[{ label: "Advertising", href: "/ads/proposals" }, { label: "Campaigns and launch" }]}
         subtitle={tab === "imports" ? "Bring in Amazon Ads data: the bulk export or CSV reports. Each import can be undone." : "Four launch campaigns for a new product: launched in Amazon through the Ads API, or as one bulk sheet to upload."}
         info={<>
           <p><b>Auto</b> (close match and substitutes on, loose match and complements off), <b>Broad</b> research on the head terms (bid × 0.8), <b>Exact</b> on the head terms (bid × 1.0) and <b>product targeting</b> on competitors (bid × 0.9). Budget split 30 / 20 / 40 / 10; top-of-search adjustment 0% to start.</p>

@@ -5,7 +5,7 @@ import type { AlertKind } from "../listingWatch/kinds";
 import { DEFAULT_PRESET, presetRange, type DateRange } from "../dateRange";
 import { profitByAsin, type AsinProfit } from "../profit/byAsin";
 import { adsDashboard } from "./ads";
-import { launchPlans } from "./adsOps";
+import { guardThresholds, launchPlans } from "./adsOps";
 import { db } from "./db";
 import { listingsOverview, type ListingRow } from "./listingWatch";
 import { profitResult } from "./profit";
@@ -56,7 +56,7 @@ export async function myProducts(now = new Date(), range: DateRange = presetRang
   const plans = new Set((await launchPlans()).map((p) => p.asin));
   const [listings, d] = await Promise.all([listingsOverview(now), adsDashboard([...plans])]);
   const asins = [...new Set([...listings.rows.map((r) => r.asin), ...d.asins.map((a) => a.asin), ...plans])];
-  const [stock, profit] = await Promise.all([stockForAsins(asins), profitForRange(range, now)]);
+  const [stock, profit, guard] = await Promise.all([stockForAsins(asins), profitForRange(range, now), guardThresholds()]);
   const listing = new Map(listings.rows.map((r) => [r.asin, r]));
   const ads = new Map(d.asins.map((a) => [a.asin, a]));
   const rows = asins.map((asin): MyProductRow => {
@@ -79,7 +79,7 @@ export async function myProducts(now = new Date(), range: DateRange = presetRang
   rows.sort((x, y) => (y.ads?.spend ?? 0) - (x.ads?.spend ?? 0) || (y.stock?.total ?? 0) - (x.stock?.total ?? 0) || x.asin.localeCompare(y.asin));
   // The campaigns no product owns yet (to assign), and the archived ones.
   const unassigned = d.campaigns.filter((c) => !c.asin && !c.shares?.length);
-  return { rows, run: listings.run, range, profitFrom: range.from, profitTo: range.to, profitKnown: profit != null, unassigned, archived: d.archived, imports: d.imports };
+  return { rows, run: listings.run, range, guard, profitFrom: range.from, profitTo: range.to, profitKnown: profit != null, unassigned, archived: d.archived, imports: d.imports };
 }
 
 /**

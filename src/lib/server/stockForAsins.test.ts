@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { __setDbForTests } from "./db";
 import { FakeDb } from "./fakeDb";
 import { stockForAsins } from "./stock";
+import { coverChipTone } from "../stock/cover";
 
 const A = "B0TEST0001", B = "B0TEST0002", C = "B0NOSTOCK1";
 const day = (ago: number) => new Date(Date.now() - ago * 86_400_000).toLocaleDateString("en-CA", { timeZone: "Europe/London" });
@@ -75,5 +76,28 @@ describe("one days of cover for every page", () => {
     db.tables.stock_sales = [];
     db.tables.stock_movements = db.tables.stock_movements.filter((m) => m.kind !== "sale");
     expect((await stockByAsin([A]))[A].daysOfCover).toBe(9999);
+  });
+
+  it("the cover chip reads the stock guard's thresholds as saved in Automation → Rules: changing them changes the chip", async () => {
+    const { stockByAsin } = await import("./adsOps");
+    const { saveRule } = await import("./adsRules");
+    db.tables.amazon_sync = [{ id: 1, finished_at: new Date().toISOString() }];
+    db.tables.ads_rules = [];
+    // 60 sellable at 4 a day: 15 days at FBA. Defaults (slow under 10): no warning.
+    const before = (await stockByAsin([A]))[A];
+    expect(before.fbaDaysOfCover).toBe(15);
+    expect(before.guard).toEqual({ pauseDays: 3, slowDays: 10 });
+    expect(coverChipTone(before.daysOfCover, before.fbaDaysOfCover, before.guard)).toBe("good");
+    // Slow down under 20 days: amber. Pause under 16: red.
+    await saveRule("stock_guard", { thresholds: { slowDays: 20 } as never });
+    const slow = (await stockByAsin([A]))[A];
+    expect(slow.guard).toEqual({ pauseDays: 3, slowDays: 20 });
+    expect(coverChipTone(slow.daysOfCover, slow.fbaDaysOfCover, slow.guard)).toBe("warn");
+    await saveRule("stock_guard", { thresholds: { pauseDays: 16 } as never });
+    const paused = (await stockByAsin([A]))[A];
+    expect(coverChipTone(paused.daysOfCover, paused.fbaDaysOfCover, paused.guard)).toBe("bad");
+    // All products gets the same thresholds.
+    const { guardThresholds } = await import("./adsOps");
+    expect(await guardThresholds()).toEqual({ pauseDays: 16, slowDays: 20 });
   });
 });

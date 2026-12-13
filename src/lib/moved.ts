@@ -29,7 +29,7 @@ export const MOVED: Moved[] = [
   // 3. Niche Hunt → Niches → Find niches.
   { from: "/pl/niche-hunt", to: "/pl/niches?tab=find" },
   // 4. The Ads dashboard (navigation reorganised, Dec 2026): a product's section → its product page;
-  // the import sheet and the imports history → Campaigns & launch → Imports; the rest → All products.
+  // the import sheet and the imports history → Campaigns and launch → Imports; the rest → All products.
   { from: "/ads/dashboard", tab: "imports", to: "/ads/launch?tab=imports" },
   { from: "/ads/dashboard", has: "import", to: "/ads/launch?tab=imports" },
   { from: "/ads/dashboard", has: "asin", to: "/products/:asin", drop: ["tab", "type"] },

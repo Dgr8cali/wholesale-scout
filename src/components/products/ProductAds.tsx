@@ -15,7 +15,7 @@ import { DataTable, type DataColumn } from "@/components/ui/data-table";
 import { InfoTip, SectionTitle } from "@/components/ui/info-tip";
 import { Kpi } from "@/components/ui/kpi";
 import { StatusChip, type Tone } from "@/components/ui/status-chip";
-import { coverPair, fbaCoverTone } from "@/lib/stock/cover";
+import { coverChipTone, coverPair, type GuardThresholds } from "@/lib/stock/cover";
 import { Switch } from "@/components/ui/switch";
 import { Input } from "@/components/ui/input";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
@@ -58,7 +58,7 @@ export interface CampaignRow {
 }
 export interface Matched { text: string; matchType: string | null; clicks: number; cost: number; orders: number }
 export interface TermRow { campaign: string; campaignName: string; term: string; asin: string | null; totals: Totals; ratios: Ratios; status: TermStatus; why: string; from: string; to: string; breakEvenAcos: number | null; targetAcos: number; matched: Matched[] }
-export interface Stock { fulfillable: number; reserved?: number; inbound: number; home?: number; tiktok_fbt?: number; total?: number; unitsPerDay: number | null; daysOfCover: number | null; source: string; updatedAt: string | null; fbaUnitsPerDay?: number; fbaDaysOfCover?: number; fbaSource?: string }
+export interface Stock { fulfillable: number; reserved?: number; inbound: number; home?: number; tiktok_fbt?: number; total?: number; unitsPerDay: number | null; daysOfCover: number | null; source: string; updatedAt: string | null; fbaUnitsPerDay?: number; fbaDaysOfCover?: number; fbaSource?: string; guard?: GuardThresholds }
 export interface Plan { asin: string; start_date: string; input: { price: number; headTerms: string[] }; plan: { from: string; to: string | null; title: string; detail: string }[]; batch_id: string | null }
 export interface KeywordRow { keywordId: string; campaign: string; campaignName: string; adType?: AdType; asin: string | null; text: string; matchType: string; bid: number | null; state: string | null; clicks: number; cost: number; orders: number; sales: number; ranks: { position: number | null; page: number | null; checkedAt: string }[] }
 export interface Dash { settings: { targetAcos: number; cpc: number; cpcAuto: boolean }; adType?: AdTypeFilterValue; typeCounts?: Partial<Record<AdType, number>>; asins: AsinRow[]; campaigns: CampaignRow[]; terms: TermRow[]; imports: number; stock: Record<string, Stock>; plans: Plan[]; keywords: KeywordRow[];
@@ -248,7 +248,7 @@ export function Metric({ label, value, sub, cls }: { label: string; value: strin
 export function StockChip({ s }: { s: Stock | undefined }) {
   if (!s) return <StatusChip tone="neutral" title="No FBA inventory for this ASIN in the last sync">Stock unknown</StatusChip>;
   const d = s.daysOfCover, f = s.fbaDaysOfCover ?? null;
-  const tone: Tone = fbaCoverTone(f) ?? (d == null ? "neutral" : d < 3 ? "bad" : d < 10 ? "warn" : d <= 21 ? "neutral" : "good");
+  const tone: Tone = coverChipTone(d, f, s.guard);
   const noEnd = (n: number | null) => (n == null || n >= 9999 ? null : n);
   return (
     <StatusChip tone={tone} className="cursor-help"

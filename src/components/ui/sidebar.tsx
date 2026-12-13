@@ -401,11 +401,20 @@ function SidebarGroupLabel({
       data-slot="sidebar-group-label"
       data-sidebar="group-label"
       className={cn(
-        "flex h-8 shrink-0 items-center rounded-md px-2 text-xs font-semibold tracking-[0.06em] md:h-5 text-muted-foreground uppercase ring-sidebar-ring outline-hidden transition-[margin,opacity] duration-200 ease-linear group-data-[collapsible=icon]:-mt-8 md:group-data-[collapsible=icon]:-mt-5 group-data-[collapsible=icon]:opacity-0 focus-visible:ring-2 [&>svg]:size-4 [&>svg]:shrink-0",
+        "flex h-8 shrink-0 items-center rounded-md px-2 text-xs leading-4 font-medium md:h-4 text-muted-foreground ring-sidebar-ring outline-hidden transition-[margin,opacity] duration-200 ease-linear group-data-[collapsible=icon]:-mt-8 md:group-data-[collapsible=icon]:-mt-4 group-data-[collapsible=icon]:opacity-0 focus-visible:ring-2 [&>svg]:size-4 [&>svg]:shrink-0",
         className
       )}
       {...props}
     />
+  )
+}
+
+/** A group heading that opens and closes its group: a button with the heading's look (aria-expanded and aria-controls from the caller). */
+function SidebarGroupToggle({ className, ...props }: React.ComponentProps<"button">) {
+  return (
+    <SidebarGroupLabel asChild className={cn("w-full cursor-pointer justify-between hover:bg-subtle", className)}>
+      <button type="button" data-sidebar="group-toggle" {...props} />
+    </SidebarGroupLabel>
   )
 }
 
@@ -682,6 +691,7 @@ export {
   SidebarGroupAction,
   SidebarGroupContent,
   SidebarGroupLabel,
+  SidebarGroupToggle,
   SidebarHeader,
   SidebarInput,
   SidebarInset,

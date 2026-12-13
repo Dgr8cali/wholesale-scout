@@ -13,18 +13,18 @@ import { DataTable, type DataColumn } from "@/components/ui/data-table";
 import { DateRangePicker, defaultRange } from "@/components/ui/date-range-picker";
 import { PageHeader } from "@/components/ui/page-header";
 import { TableSkeleton } from "@/components/ui/skeletons";
-import { StatusChip, type Tone } from "@/components/ui/status-chip";
+import { StatusChip } from "@/components/ui/status-chip";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { rangeDates, rangeLabel, rangeQuery, type DateRange } from "@/lib/dateRange";
 import { ALERT_TITLE } from "@/lib/listingWatch/kinds";
-import { COVER_DAYS, COVER_RATE, COVER_STOCK, coverPair, FBA_COVER_RATE, FBA_COVER_STOCK, fbaCoverTone } from "@/lib/stock/cover";
+import { COVER_DAYS, COVER_RATE, COVER_STOCK, coverChipTone, coverPair, DEFAULT_GUARD, FBA_COVER_RATE, FBA_COVER_STOCK, type GuardThresholds } from "@/lib/stock/cover";
 import type { MyProductRow } from "@/lib/server/myProducts";
 import { api, when } from "@/lib/ui/client";
 import { cn } from "@/lib/utils";
 
 interface Data {
   rows: MyProductRow[]; run: { lastFinishedAt: string | null; lastError: string | null };
-  range: DateRange; profitFrom: string; profitTo: string; profitKnown: boolean; unassigned: CampaignRow[]; archived: Dash["archived"]; imports: number;
+  range: DateRange; guard: GuardThresholds; profitFrom: string; profitTo: string; profitKnown: boolean; unassigned: CampaignRow[]; archived: Dash["archived"]; imports: number;
 }
 type TypeFilter = "all" | "own_brand" | "wholesale";
 
@@ -33,12 +33,10 @@ const pct = (n: number | null | undefined) => (n == null ? "—" : `${(n * 100).
 const WEEKDAY = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 
 /** Days of cover: red under 3, amber under 10, plain to 21, green above (as on the product page). */
-function coverTone(d: number | null): Tone { return d == null ? "neutral" : d < 3 ? "bad" : d < 10 ? "warn" : d <= 21 ? "neutral" : "good"; }
-/** Total cover's tone, unless FBA cover is low enough for the stock guard to act: then that. */
-const stockTone = (s: NonNullable<MyProductRow["stock"]>): Tone => fbaCoverTone(s.fbaDaysOfCover) ?? coverTone(s.daysOfCover);
+
 
 /** The columns; profit's header carries the range it covers. */
-const columns = (range: DateRange): DataColumn<MyProductRow>[] => [
+const columns = (range: DateRange, guard: GuardThresholds): DataColumn<MyProductRow>[] => [
   {
     id: "product", header: "Product", mobile: "title", sortValue: (r) => r.title ?? r.asin,
     cell: (r) => (
@@ -57,7 +55,7 @@ const columns = (range: DateRange): DataColumn<MyProductRow>[] => [
     cell: (r) => !r.stock ? <span className="text-muted-foreground">—</span> : (
       <span className="inline-flex flex-col items-end leading-tight" title={`Total: ${r.stock.total} = FBA ${r.stock.fbaSellable} sellable + ${r.stock.reserved} reserved + ${r.stock.inbound} inbound + ${r.stock.home} self-ship + ${r.stock.tiktokFbt} TikTok, ${r.stock.perDay.toFixed(2)} a day over ${COVER_DAYS} days. At FBA: ${r.stock.fbaSellable} sellable, ${r.stock.fbaPerDay.toFixed(2)} a day (the faster of 14 and ${COVER_DAYS} days): what the Ads stock guard reads`}>
         <span className="num">{r.stock.total}</span>
-        <StatusChip tone={stockTone(r.stock)} icon={false} className="mt-0.5 whitespace-nowrap">{coverPair(r.stock.daysOfCover, r.stock.fbaDaysOfCover)}</StatusChip>
+        <StatusChip tone={coverChipTone(r.stock.daysOfCover, r.stock.fbaDaysOfCover, guard)} icon={false} className="mt-0.5 whitespace-nowrap">{coverPair(r.stock.daysOfCover, r.stock.fbaDaysOfCover)}</StatusChip>
       </span>
     ),
   },
@@ -101,7 +99,7 @@ const columns = (range: DateRange): DataColumn<MyProductRow>[] => [
   },
 ];
 
-/** My products: every Amazon product of mine in one table, each opening its own page. */
+/** Your products: every Amazon product of mine in one table, each opening its own page. */
 export default function AllProductsPage() {
   const [data, setData] = useState<Data | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -109,7 +107,7 @@ export default function AllProductsPage() {
   const [attention, setAttention] = useState(false);
   const [range, setRange] = useState<DateRange>(defaultRange);
   const load = useCallback(() => api<Data>(`/api/my-products?${rangeQuery(range)}`).then((d) => { setData(d); setError(null); }).catch((e: Error) => setError(e.message)), [range]);
-  const cols = useMemo(() => columns(data?.range ?? range), [data, range]);
+  const cols = useMemo(() => columns(data?.range ?? range, data?.guard ?? DEFAULT_GUARD), [data, range]);
   useEffect(() => { load(); }, [load]);
   const rows = useMemo(() => (data?.rows ?? []).filter((r) => (type === "all" || r.type === type) && (!attention || r.needsAttention || r.openAlerts > 0)), [data, type, attention]);
   const needing = data?.rows.filter((r) => r.needsAttention || r.openAlerts > 0).length ?? 0;
@@ -118,11 +116,11 @@ export default function AllProductsPage() {
     <div className="space-y-6">
       <PageHeader
         title="All products"
-        crumbs={[{ label: "My products", href: "/products" }, { label: "All products" }]}
+        crumbs={[{ label: "Your products", href: "/products" }, { label: "All products" }]}
         subtitle="Every Amazon product of yours: stock and cover, the Buy Box, ACoS, profit over the range you pick, its goal, open alerts and auto-apply. Open one for everything about it."
         info={<>
           <p>Listed: anything with FBA stock, ads or sales in the last 30 days, every product with ad campaigns, and products with a launch plan. Offers are read every hour; the listing (title, bullets, image, status, issues) once a day.</p>
-          <p><b>ACoS</b> is over every imported or pulled day, green at or under the target, amber up to break-even, red past it. <b>Profit</b> is over the date range picked (the last 30 days unless you change it), from Amazon&apos;s settlements, after fees, landed cost and ad spend (* some units have no landed cost): the same figure the product page shows for the same range. <b>Days of cover</b>, two figures: <b>total</b> is {COVER_STOCK} ÷ {COVER_RATE}; <b>at FBA</b> is {FBA_COVER_STOCK} ÷ {FBA_COVER_RATE}, what the Ads stock guard reads (amber under 10 days, red under 3). See <Link className="link" href="/help/pages/my-products">All products</Link>.</p>
+          <p><b>ACoS</b> is over every imported or pulled day, green at or under the target, amber up to break-even, red past it. <b>Profit</b> is over the date range picked (the last 30 days unless you change it), from Amazon&apos;s settlements, after fees, landed cost and ad spend (* some units have no landed cost): the same figure the product page shows for the same range. <b>Days of cover</b>, two figures: <b>total</b> is {COVER_STOCK} ÷ {COVER_RATE}; <b>at FBA</b> is {FBA_COVER_STOCK} ÷ {FBA_COVER_RATE}, what the Ads stock guard reads (amber where it slows the ads, red where it pauses them: the thresholds set in Automation → Rules → Stock guard). See <Link className="link" href="/help/pages/my-products">All products</Link>.</p>
         </>}
         actions={<Button variant="secondary" asChild><Link href="/ads/launch?tab=imports&import=1"><FileUpIcon /> Import ads data</Link></Button>}
       />
@@ -139,7 +137,7 @@ export default function AllProductsPage() {
             <span className="text-xs text-muted-foreground">Offers last checked {when(data.run.lastFinishedAt)}{data.run.lastError ? ` · ${data.run.lastError}` : ""}</span>
           </div>
           {data.rows.length ? (
-            <DataTable rows={rows} columns={cols} getRowId={(r) => r.asin} caption="My products" storageKey="my-products" initialSort={{ id: "alerts", desc: true }}
+            <DataTable rows={rows} columns={cols} getRowId={(r) => r.asin} caption="Your products" storageKey="my-products" initialSort={{ id: "alerts", desc: true }}
               empty={{ title: "Nothing matches", description: "Change the filters to see more products." }} />
           ) : (
             <EmptyState icon={<PackageIcon />} title="No products yet" action={<Button variant="secondary" asChild><Link href="/ads/launch?tab=imports&import=1"><FileUpIcon /> Import ads data</Link></Button>}>

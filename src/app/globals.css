@@ -46,6 +46,14 @@
   --success-soft: #E5F4EC;
   --neutral: #5A6B70;
   --neutral-soft: #EEF1F2;
+  /* Sidebar sections: each section's heading and item icons (labels stay --foreground). The darker stop
+     in light mode, the lighter in dark, all 4.5:1 or more on --sidebar. Purple is Tailwind's violet
+     ramp (700 / 300): the palette has no purple of its own. */
+  --nav-mine: var(--link);
+  --nav-ads: oklch(49.1% 0.27 292.581);
+  --nav-money: var(--success);
+  --nav-stock: var(--warn-ink);
+  --nav-find: var(--muted-foreground);
 }
 
 .dark {
@@ -76,6 +84,11 @@
   --success-soft: #123B2A;
   --neutral: #9AABB2;
   --neutral-soft: #222D33;
+  --nav-mine: #6BB4BF;
+  --nav-ads: oklch(81.1% 0.111 293.571);
+  --nav-money: var(--success);
+  --nav-stock: var(--warn-ink);
+  --nav-find: var(--muted-foreground);
 }
 
 /* shadcn's variables and the older role names, from the tokens above (both themes). */
@@ -102,8 +115,9 @@
   --sidebar-foreground: var(--foreground);
   --sidebar-primary: var(--primary);
   --sidebar-primary-foreground: var(--primary-foreground);
-  --sidebar-accent: var(--primary-soft);
-  --sidebar-accent-foreground: var(--primary-ink);
+  /* The selected menu item: neutral (a shade over the hover's --subtle), whatever the section's colour. */
+  --sidebar-accent: var(--border);
+  --sidebar-accent-foreground: var(--foreground);
   --sidebar-border: var(--border);
   --sidebar-ring: var(--primary);
 
@@ -162,6 +176,11 @@
   --color-primary-soft: var(--primary-soft);
   --color-primary-ink: var(--primary-ink);
   --color-link: var(--link);
+  --color-nav-mine: var(--nav-mine);
+  --color-nav-ads: var(--nav-ads);
+  --color-nav-money: var(--nav-money);
+  --color-nav-stock: var(--nav-stock);
+  --color-nav-find: var(--nav-find);
   --color-media: var(--media);
   --color-overlay: var(--overlay);
   --color-highlight: var(--highlight);

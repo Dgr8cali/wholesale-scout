@@ -31,7 +31,7 @@ import { KpiSkeleton, PanelSkeleton, TableSkeleton } from "@/components/ui/skele
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { rangeDates, rangeLabel, rangeQuery, ukToday, type DateRange } from "@/lib/dateRange";
 import type { MyProductRow, ProductProfit } from "@/lib/server/myProducts";
-import { COVER_DAYS, FBA_FAST_DAYS, fbaCoverTone } from "@/lib/stock/cover";
+import { COVER_DAYS, FBA_FAST_DAYS, fbaCoverTone, type GuardThresholds } from "@/lib/stock/cover";
 import type { TodayView } from "@/lib/server/nextSteps";
 import { api } from "@/lib/ui/client";
 import { useTab } from "@/lib/ui/useTab";
@@ -73,7 +73,7 @@ export function ProductPage({ asin }: { asin: string }) {
   const title = look?.title ?? a?.title ?? row?.title ?? asin;
   usePageCrumbs([{ label: "All products", href: "/products" }, { label: title }]);
   usePageHeaderMounted();
-  useEffect(() => { document.title = `${title} · My products · Wholesale Scout`; }, [title]);
+  useEffect(() => { document.title = `${title} · Your products · Wholesale Scout`; }, [title]);
 
   const campaigns = useMemo(() => (d?.campaigns ?? []).filter((c) => countsFor(c, asin)), [d, asin]);
   const list = (mine?.rows ?? []).map((r) => ({ asin: r.asin, title: r.title }));
@@ -167,8 +167,8 @@ export function ProductPage({ asin }: { asin: string }) {
 function NoAds({ asin, launching }: { asin: string; launching: boolean }) {
   return (
     <EmptyState icon={<MegaphoneIcon />} title={launching ? "Launching: no campaign data yet" : "No ad campaigns for this product yet"}
-      action={<Button variant="secondary" asChild><Link href={`/ads/launch?asin=${asin}`}>Open Campaigns &amp; launch</Link></Button>}>
-      Launch its campaigns, or import a bulk export that has them (Campaigns &amp; launch → Imports).
+      action={<Button variant="secondary" asChild><Link href={`/ads/launch?asin=${asin}`}>Open Campaigns and launch</Link></Button>}>
+      Launch its campaigns, or import a bulk export that has them (Campaigns and launch → Imports).
     </EmptyState>
   );
 }
@@ -189,7 +189,7 @@ function ProductSteps({ asin }: { asin: string }) {
 }
 
 const days = (c: number | null) => (c == null || c >= 9999 ? "—" : c < 10 ? c.toFixed(1) : String(Math.round(c)));
-const fbaCoverClass = (c: number | null) => ({ bad: "text-danger", warn: "text-warn-ink", none: undefined })[fbaCoverTone(c == null || c >= 9999 ? null : c) ?? "none"];
+const fbaCoverClass = (c: number | null, guard?: GuardThresholds) => ({ bad: "text-danger", warn: "text-warn-ink", none: undefined })[fbaCoverTone(c, guard) ?? "none"];
 
 function StockTab({ asin, d, row, onFetched }: { asin: string; d: Dash | null; row: MyProductRow | undefined; onFetched: () => void }) {
   const s = d?.stock[asin];
@@ -209,7 +209,7 @@ function StockTab({ asin, d, row, onFetched }: { asin: string; d: Dash | null; r
           <Metric label="Self-ship and TikTok" value={n0((s?.home ?? 0) + (s?.tiktok_fbt ?? 0))} sub="from Stock's records" />
           <Metric label="Units a day" value={s?.unitsPerDay != null ? s.unitsPerDay.toFixed(2) : row?.stock ? row.stock.perDay.toFixed(2) : "—"} sub="last 30 days" />
           <Metric label="Days of cover" value={days(s?.daysOfCover ?? row?.stock?.daysOfCover ?? null)} sub={`total: in stock ÷ units a day, last ${COVER_DAYS} days`} />
-          <Metric label="Days at FBA" value={days(s?.fbaDaysOfCover ?? row?.stock?.fbaDaysOfCover ?? null)} sub={`FBA sellable ÷ FBA units a day, the faster of ${FBA_FAST_DAYS} and ${COVER_DAYS} days: the stock guard reads this`} cls={fbaCoverClass(s?.fbaDaysOfCover ?? row?.stock?.fbaDaysOfCover ?? null)} />
+          <Metric label="Days at FBA" value={days(s?.fbaDaysOfCover ?? row?.stock?.fbaDaysOfCover ?? null)} sub={`FBA sellable ÷ FBA units a day, the faster of ${FBA_FAST_DAYS} and ${COVER_DAYS} days: the stock guard reads this`} cls={fbaCoverClass(s?.fbaDaysOfCover ?? row?.stock?.fbaDaysOfCover ?? null, s?.guard)} />
         </div>
       )}
     </>

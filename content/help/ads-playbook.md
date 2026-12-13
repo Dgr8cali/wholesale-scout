@@ -51,7 +51,7 @@ The four campaigns (three for the 2-pack):
 
 ## 3. The weekly loop
 
-**Import.** In Amazon Ads, download the **bulk export** for the last 60 days (with search term data) and, if you can, the **daily Campaign report** for the last 30; drop both on **Import** on the [Campaigns & launch](/ads/launch?tab=imports&import=1). See [Ads: importing reports](/help/howto/ads-importing-reports).
+**Import.** In Amazon Ads, download the **bulk export** for the last 60 days (with search term data) and, if you can, the **daily Campaign report** for the last 30; drop both on **Import** on the [Campaigns and launch](/ads/launch?tab=imports&import=1). See [Ads: importing reports](/help/howto/ads-importing-reports).
 
 **Read three things on the [All products](/products)**, in this order:
 

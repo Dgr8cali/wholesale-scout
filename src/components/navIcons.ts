@@ -7,7 +7,7 @@ import {
 /** Each menu item's icon, and its tabs' (for ⌘K). "?" is Help's alone. */
 export const NAV_ICON: Record<string, LucideIcon> = {
   "/": HouseIcon, "/settings": SettingsIcon, "/help": CircleHelpIcon,
-  // My products and Advertising.
+  // Your products and Advertising.
   "/products": PackageIcon, "/ads/proposals": LightbulbIcon, "/ads/launch": RocketIcon, "/ads/keywords": KeyRoundIcon, "/ads/automation": BotIcon,
   // Money and Stock.
   "/ads/profit": BanknoteIcon, "/stock/levels": WarehouseIcon, "/stock/reorder": RepeatIcon, "/stock/purchases": PackagePlusIcon,
