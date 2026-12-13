@@ -37,6 +37,7 @@ beforeEach(() => {
   db.tables.kw_reports = [];
   db.tables.kw_top_terms = [];
   db.tables.ads_proposals = [];
+  db.tables.amazon_job_status = [];
 });
 
 describe("weekly impression share pull (Ads API v1, read-only)", () => {
@@ -72,6 +73,51 @@ describe("weekly impression share pull (Ads API v1, read-only)", () => {
     // The next week down is tried on the next tick; the refused one waits a day.
     await advanceImpressionShare({ f, now: new Date(NOW.getTime() + 60_000) });
     expect(db.tables.ads_share_reports.map((r) => r.week_start)).toEqual(["2026-12-06", "2026-11-29"]);
+  });
+});
+
+describe("every tick's outcome is stored (Step 7.9a)", () => {
+  const NO_TIME = "fields must contain exactly one time-related dimension (e.g. date.value)";
+  const job = () => db.tables.amazon_job_status.find((r) => r.job === "market_share")!;
+
+  it("Amazon's 400016 is stored on the report row and the job row with its status, code and words", async () => {
+    db.tables.ads_connection[0].ads_account_id = "acc";
+    const f = (async () => new Response(JSON.stringify({ code: "400016", message: NO_TIME }), { status: 400 })) as unknown as typeof fetch;
+    expect(await advanceImpressionShare({ f, now: NOW })).toMatchObject({ state: "error" });
+    expect(db.tables.ads_share_reports[0]).toMatchObject({ status: "failed", last_outcome: "failed", http_status: 400, amazon_code: "400016", error: expect.stringContaining(NO_TIME) });
+    expect(job()).toMatchObject({ outcome: "failed", http_status: 400, amazon_code: "400016", message: expect.stringContaining(NO_TIME), detail: "week of 2026-12-06", retries: 0 });
+  });
+
+  it("a 429 is recorded with the retry count and next retry time, and waits for it (no silent retry)", async () => {
+    db.tables.ads_connection[0].ads_account_id = "acc";
+    let calls = 0;
+    const f = (async () => { calls++; return new Response(JSON.stringify({ message: "Too Many Requests" }), { status: 429, headers: { "retry-after": "120" } }); }) as unknown as typeof fetch;
+    expect(await advanceImpressionShare({ f, now: NOW })).toMatchObject({ state: "busy" });
+    expect(job()).toMatchObject({ outcome: "retrying", http_status: 429, retries: 1, next_retry_at: new Date(NOW.getTime() + 120_000).toISOString() });
+    expect(db.tables.ads_share_reports).toHaveLength(0);
+    // Before the retry time: Amazon isn't asked, the retry stays on record, the tick time moves.
+    const t1 = new Date(NOW.getTime() + 60_000);
+    expect(await advanceImpressionShare({ f, now: t1 })).toMatchObject({ state: "waiting to retry" });
+    expect(calls).toBe(1);
+    expect(job()).toMatchObject({ outcome: "retrying", retries: 1, last_tick_at: t1.toISOString() });
+    // After it: asked again, the count goes up.
+    await advanceImpressionShare({ f, now: new Date(NOW.getTime() + 121_000) });
+    expect(calls).toBe(2);
+    expect(job()).toMatchObject({ outcome: "retrying", retries: 2 });
+  });
+
+  it("requested, then waiting with Amazon's status, are stored too", async () => {
+    db.tables.ads_connection[0].ads_account_id = "acc";
+    const answers = [
+      new Response(JSON.stringify({ success: [{ report: { reportId: "r9", status: "PENDING" } }] }), { status: 200 }),
+      new Response(JSON.stringify({ success: [{ report: { status: "PROCESSING" } }] }), { status: 200 }),
+    ];
+    const f = (async () => answers.shift()!) as unknown as typeof fetch;
+    await advanceImpressionShare({ f, now: NOW });
+    expect(job()).toMatchObject({ outcome: "requested", http_status: 200, detail: "week of 2026-12-06" });
+    await advanceImpressionShare({ f, now: new Date(NOW.getTime() + 61_000) });
+    expect(job()).toMatchObject({ outcome: "waiting", message: "Amazon: PROCESSING" });
+    expect(db.tables.ads_share_reports[0]).toMatchObject({ last_outcome: "waiting", amazon_status: "PROCESSING" });
   });
 });
 

@@ -9,6 +9,7 @@ import { Button } from "@/components/ui/button";
 import { InfoTip, SectionTitle } from "@/components/ui/info-tip";
 import { Skeleton } from "@/components/ui/skeleton";
 import { StatusChip } from "@/components/ui/status-chip";
+import { jobLine } from "@/lib/jobStatus";
 import type { MarketTerm } from "@/lib/keywords/marketShare";
 import type { MarketShareView } from "@/lib/server/marketShare";
 import { api } from "@/lib/ui/client";
@@ -104,6 +105,7 @@ export function MarketSharePanel({ asin }: { asin: string }) {
         <span>
           Paid share: {pull.weeksHeld.length} of 13 weeks stored{pull.pending ? `; the week of ${dayOf(pull.pending.week)} is being made (${(pull.pending.amazonStatus ?? "pending").toLowerCase()})` : ""}.
           {pull.lastError && <> Last problem (week of {dayOf(pull.lastError.week)}): {pull.lastError.error}</>}
+          {" "}<span className={pull.job?.outcome === "failed" ? "text-destructive" : pull.job?.outcome === "retrying" ? "text-warn-ink" : undefined}>{jobLine(pull.job)}</span>
         </span>
         <Button size="sm" variant="ghost" loading={busy === "pull"} disabled={!!busy}
           onClick={() => post("pull", { action: "pull" }, (r) => (r.error ? `Amazon: ${r.error}` : r.state === "up to date" ? "All 13 weeks are stored" : "Asked Amazon; the report fills in over the next minutes"))}>

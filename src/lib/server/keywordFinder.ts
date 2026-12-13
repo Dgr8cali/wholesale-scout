@@ -29,6 +29,8 @@ import { adsSession } from "./adsConnection";
 import { chunks, db, must, selectAll } from "./db";
 import { makePacer, measureRun } from "./lowPriority";
 import { checkDefence } from "./reverseAsin";
+import { errorInfo, jobStatuses, recordTick, touchTick } from "./jobStatus";
+import type { JobStatus } from "../jobStatus";
 import { checkVisibility, sendVisibilityDigest } from "./visibility";
 
 export const SQP_WEEKS = VISIBILITY_WEEKS;
@@ -55,6 +57,8 @@ interface ReportRow {
   asins?: string[] | null; asin_rows?: Record<string, number> | null;
   /** Top Search Terms (Step 7.8): the read's peak memory, CPU time, wall time and time spent paused. */
   peak_rss_mb?: number | null; cpu_ms?: number | null; wall_ms?: number | null; paused_ms?: number | null;
+  /** Step 7.9a: Amazon's HTTP status and code when checking the report failed. */
+  http_status?: number | null; amazon_code?: string | null;
 }
 /** The ASINs an SQP report covered (one per report before Step 7.8). */
 export const sqpAsinsOf = (r: Pick<ReportRow, "asin" | "asins">) => (r.asins?.length ? r.asins : r.asin.split(/\s+/).filter(Boolean)).map((a) => a.toUpperCase());
@@ -63,6 +67,7 @@ interface Opts { now?: Date; sp?: SpApiClient | null; ads?: () => Promise<AdsCtx
 export interface FinderTick { state: "not configured" | "busy" | "done" | "error"; polled?: number; requested?: string | null; recs?: string | null; error?: string }
 
 const iso = (d: Date) => d.toISOString();
+const transient = (status: number | null) => status === 429 || (status != null && status >= 500);
 const day = (v: unknown) => String(v).slice(0, 10);
 
 async function state(): Promise<State> {
@@ -204,6 +209,11 @@ export async function advanceKeywordFinder(opts: Opts = {}): Promise<FinderTick>
   await patch({ lease_until: iso(new Date(now.getTime() + LEASE_MS)), last_tick_at: iso(now) });
   const out: FinderTick = { state: "done", polled: 0, requested: null, recs: null };
   const errors: Partial<State> = {};
+  // Step 7.9a: the SP-API client's own 429/5xx retries are counted and recorded, never silent.
+  const retried: { status: number; message: string | null; waitMs: number }[] = [];
+  const prevHook = sp ? sp.onRetry : null;
+  if (sp) sp.onRetry = (r) => { retried.push({ status: r.status, message: r.message, waitMs: r.waitMs }); };
+  const ba = { polled: [] as string[], failed: [] as string[], info: null as ReturnType<typeof errorInfo> | null, detail: null as string | null };
   try {
     const products = await ownAsins();
     const d = db();
@@ -219,7 +229,15 @@ export async function advanceKeywordFinder(opts: Opts = {}): Promise<FinderTick>
         let reading = reports.some((r) => r.kind === "top_terms" && r.status === "PROCESSING" && !(r.checked_at && now.getTime() - Date.parse(r.checked_at) > STUCK_MS));
         for (const r of due) {
           out.polled!++;
-          const g = await sp.getReport(r.report_id);
+          let g: Awaited<ReturnType<SpApiClient["getReport"]>>;
+          try { g = await sp.getReport(r.report_id); }
+          catch (e) {
+            const info = errorInfo(e);
+            await setReport(r.report_id, { checked_at: iso(now), error: info.message, http_status: info.httpStatus, amazon_code: info.amazonCode }).catch(() => {});
+            ba.detail = `${r.kind} ${day(r.week_start)}`;
+            throw e;
+          }
+          ba.polled.push(`${r.kind} ${day(r.week_start)}: ${g.status}`);
           if (g.status === "DONE" && g.documentId && r.kind === "top_terms" && reading) {
             await setReport(r.report_id, { checked_at: iso(now) }); // read after the one in progress
           } else if (g.status === "DONE" && g.documentId) {
@@ -242,6 +260,7 @@ export async function advanceKeywordFinder(opts: Opts = {}): Promise<FinderTick>
                 .catch((e: Error) => setReport(r.report_id, { status: "FATAL", error: `Reading the report: ${e.message}`.slice(0, 300) })));
             }
           } else if (g.status === "CANCELLED" || g.status === "FATAL") {
+            ba.failed.push(`${r.kind} ${day(r.week_start)}: ${g.status}`);
             await setReport(r.report_id, { status: g.status, checked_at: iso(now), rows: 0, error: g.status === "CANCELLED" ? "Amazon had no data for this week" : "Amazon couldn't make the report" });
             r.status = g.status;
           } else {
@@ -279,6 +298,7 @@ export async function advanceKeywordFinder(opts: Opts = {}): Promise<FinderTick>
           assertWeek(next.week.start, next.week.end);
           // @amazon-rule ba.sqp.asin-option
           if (next.kind === "sqp" && next.asin.length > SQP_ASIN_CHARS) throw new Error(`The asin option is ${next.asin.length} characters; Amazon allows ${SQP_ASIN_CHARS}`);
+          ba.detail = `${next.kind} ${next.week.start}`;
           const start = new Date(`${next.week.start}T00:00:00Z`), end = new Date(`${next.week.end}T23:59:59Z`);
           const id = next.kind === "sqp"
             ? await sp.createReport(SQP_TYPE, start, end, { reportPeriod: "WEEK", asin: next.asin })
@@ -289,6 +309,24 @@ export async function advanceKeywordFinder(opts: Opts = {}): Promise<FinderTick>
         errors.ba_error = null;
       } catch (e) {
         errors.ba_error = (e as Error).message.slice(0, 300);
+        ba.info = errorInfo(e);
+      }
+      // Every tick's outcome on the job row: requested, waiting, done, failed or retrying (with Amazon's status and code).
+      const lastRetry = retried.at(-1);
+      if (ba.info) {
+        const again = transient(ba.info.httpStatus);
+        await recordTick("brand_analytics", again
+          ? { outcome: "retrying", ...ba.info, retries: retried.length || 1, nextRetryAt: iso(new Date(now.getTime() + POLL_EVERY_MS)), detail: ba.detail }
+          : { outcome: "failed", ...ba.info, retries: retried.length, detail: ba.detail }, now);
+      } else if (out.requested) {
+        await recordTick("brand_analytics", { outcome: "requested", httpStatus: 202, message: retried.length ? `after ${retried.length} retr${retried.length === 1 ? "y" : "ies"} (${lastRetry!.status}${lastRetry!.message ? `: ${lastRetry!.message}` : ""})` : null, retries: 0, detail: out.requested }, now);
+      } else if (ba.failed.length) {
+        await recordTick("brand_analytics", { outcome: "failed", message: `Amazon: ${ba.failed.join("; ")}`, detail: ba.polled.join("; ") }, now);
+      } else if (ba.polled.length) {
+        const done = ba.polled.every((x) => /DONE$/.test(x));
+        await recordTick("brand_analytics", { outcome: done ? "done" : "waiting", message: retried.length ? `${retried.length} retr${retried.length === 1 ? "y" : "ies"} on ${lastRetry!.status}` : null, detail: ba.polled.join("; ") }, now);
+      } else {
+        await touchTick("brand_analytics", now);
       }
     }
     // 3. Keyword recommendations: one product a tick, once a week.
@@ -303,8 +341,14 @@ export async function advanceKeywordFinder(opts: Opts = {}): Promise<FinderTick>
           errors.recs_fetched = fetched;
           errors.recs_error = null;
           out.recs = `${stale.asin}: ${n}`;
+          await recordTick("keyword_recs", { outcome: "done", httpStatus: 200, message: `${n} recommendations`, detail: stale.asin }, now);
         } catch (e) {
           errors.recs_error = `${stale.asin}: ${(e as Error).message}`.slice(0, 300);
+          const info = errorInfo(e);
+          // Tried again next week (a 429/5xx too): recorded with Amazon's status and when.
+          await recordTick("keyword_recs", transient(info.httpStatus)
+            ? { outcome: "retrying", ...info, retries: 1, nextRetryAt: iso(new Date(now.getTime() + RECS_EVERY_MS)), detail: stale.asin }
+            : { outcome: "failed", ...info, detail: stale.asin }, now);
           // Try again next week rather than every tick.
           fetched[stale.asin] = iso(now);
           errors.recs_fetched = fetched;
@@ -334,6 +378,7 @@ export async function advanceKeywordFinder(opts: Opts = {}): Promise<FinderTick>
     await patch({ ...errors, last_error: error }).catch(() => {});
     return { state: "error", error };
   } finally {
+    if (sp) sp.onRetry = prevHook;
     await patch({ lease_until: null }).catch(() => {});
   }
 }
@@ -414,6 +459,8 @@ export interface FinderStatus {
     topWeeks?: { week: string; status: string; rows: number | null; scanned: number | null; bytes: number | null; error: string | null; peakRssMb?: number | null; cpuMs?: number | null; wallMs?: number | null; pausedMs?: number | null }[] };
   recs: { fetched: Record<string, string>; error: string | null };
   lastTickAt: string | null;
+  /** Step 7.9a: the last tick's outcome per job. */
+  jobs?: JobStatus[];
 }
 
 export async function finderStatus(): Promise<FinderStatus> {
@@ -431,6 +478,7 @@ export async function finderStatus(): Promise<FinderStatus> {
       topWeeks: topWeeksOf(reports) },
     recs: { fetched: s.recs_fetched ?? {}, error: s.recs_error },
     lastTickAt: s.last_tick_at,
+    jobs: (await jobStatuses().catch(() => [])).filter((j) => j.job === "brand_analytics" || j.job === "keyword_recs"),
   };
 }
 

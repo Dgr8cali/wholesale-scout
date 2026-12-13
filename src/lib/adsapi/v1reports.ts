@@ -67,23 +67,34 @@ export const accountForProfile = (accounts: AdsAccount[], profileId: string): Ad
 
 export type V1Status = { status: "PENDING" | "PROCESSING" } | { status: "FAILED"; reason: string } | { status: "COMPLETED"; urls: string[] };
 
-async function failure(res: Response, what: string): Promise<AdsApiError> {
-  const text = await res.text().catch(() => "");
-  let detail = "no detail";
+/**
+ * Amazon's answer as an AdsApiError with its HTTP status, its own code and message. v1 errors come as
+ * { code, message }, { error: [{ code, message }] } or { errors: [...] }.
+ */
+export function v1Error(status: number, text: string, what: string, retryAfter: string | null = null): AdsApiError {
+  let detail = "", code: string | undefined;
   try {
-    const j = JSON.parse(text) as { message?: string; code?: string; errors?: { message?: string; code?: string }[]; error?: { message?: string }[] | { message?: string } };
+    const j = JSON.parse(text) as { message?: string; code?: string | number; errors?: { message?: string; code?: string | number }[]; error?: { message?: string; code?: string | number }[] | { message?: string; code?: string | number } };
     const errs = Array.isArray(j.error) ? j.error : j.error ? [j.error] : j.errors ?? [];
-    detail = j.message ?? errs.map((x) => x.message).filter(Boolean).join("; ") ?? j.code ?? detail;
-    if (!detail) detail = j.code ?? "no detail";
-  } catch { if (text) detail = text.slice(0, 200); }
-  const ra = Number(res.headers.get("retry-after"));
-  return new AdsApiError(`${what} failed (${res.status}): ${detail}`, res.status, Number.isFinite(ra) && ra > 0 ? ra : undefined);
+    code = (j.code ?? errs.find((x) => x.code != null)?.code)?.toString();
+    detail = j.message ?? errs.map((x) => x.message).filter(Boolean).join("; ");
+  } catch { detail = text.slice(0, 200); }
+  if (!detail) detail = "no detail";
+  const ra = Number(retryAfter);
+  return new AdsApiError(`${what} failed (${status}${code ? ` / ${code}` : ""}): ${detail}`, status, Number.isFinite(ra) && ra > 0 ? ra : undefined, code);
+}
+
+async function failure(res: Response, what: string): Promise<AdsApiError> {
+  return v1Error(res.status, await res.text().catch(() => ""), what, res.headers.get("retry-after"));
 }
 
 /**
  * The SP search term impression share for one period (a Sunday–Saturday week): the account's share and
  * rank per search term, Sponsored Products only. No time dimension: the period is the week.
  */
+/** The report's one time dimension. */
+export const SHARE_TIME_FIELD = "dateRange.value";
+
 // @amazon-rule ads.v1.impression-share
 export function impressionShareBody(accountId: string, from: string, to: string) {
   return {
@@ -92,7 +103,10 @@ export function impressionShareBody(accountId: string, from: string, to: string)
       format: "GZIP_JSON",
       periods: [{ datePeriod: { startDate: from, endDate: to } }],
       query: {
-        fields: ["adProduct.value", "advertiserAccount.id", "searchTerm.value", "metric.impressionShare", "metric.impressionShareRank"],
+        // Exactly one time dimension is required (Amazon: 400016). dateRange.value gives one row per term over
+        // exactly the Sunday–Saturday period asked for; week.value is allowed too, but the docs don't say
+        // which day its weeks start, so a Sunday–Saturday period could come back split across two weeks.
+        fields: [SHARE_TIME_FIELD, "adProduct.value", "advertiserAccount.id", "searchTerm.value", "metric.impressionShare", "metric.impressionShareRank"],
         filter: { on: { field: "adProduct.value", comparisonOperator: "EQUALS", not: false, values: ["SPONSORED_PRODUCTS"] } },
       },
     }],
@@ -106,7 +120,7 @@ export async function createV1Report(e: AdsEnv, token: string, body: unknown, f:
   if (!res.ok && res.status !== 207) throw await failure(res, "Requesting the impression share report");
   const j = (parseJson(await res.text()) ?? {}) as { success?: { report?: { reportId?: string } }[]; error?: { message?: string; code?: string }[] | null };
   const id = j.success?.[0]?.report?.reportId;
-  if (!id) throw new AdsApiError(`Requesting the impression share report failed: ${j.error?.map((x) => x.message ?? x.code).filter(Boolean).join("; ") || "Amazon didn't return a report id"}`, 400);
+  if (!id) throw j.error?.length ? v1Error(400, JSON.stringify({ error: j.error }), "Requesting the impression share report") : new AdsApiError("Requesting the impression share report failed: Amazon didn't return a report id", 400);
   return id;
 }
 

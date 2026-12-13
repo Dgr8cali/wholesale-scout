@@ -208,6 +208,9 @@ export class SpApiClient {
     }
   }
 
+  /** Called before each retry on a 429/5xx (Step 7.9a: weekly jobs record their retries; none are silent). */
+  onRetry: ((r: { op: string; status: number; attempt: number; waitMs: number; message: string | null }) => void) | null = null;
+
   /** Signed request with retries on 429 and 5xx (exponential backoff, 4 attempts). */
   async request<T>(op: string, method: "GET" | "POST" | "PATCH", path: string, opts: { query?: Record<string, string>; body?: unknown; /** No retry on a 429 (the caller backs off itself). */ failFast429?: boolean } = {}): Promise<T> {
     const url = new URL(path, this.config.endpoint);
@@ -235,7 +238,12 @@ export class SpApiClient {
         const msg = (body as { errors?: { message?: string }[] } | undefined)?.errors?.[0]?.message;
         throw new SpApiError(`SP-API ${op} ${res.status}${msg ? `: ${msg}` : ""}`, res.status, body);
       }
-      await this.sleep(retryAfterMs(res.headers.get("retry-after")) ?? 2 ** attempt * 1000);
+      const waitMs = retryAfterMs(res.headers.get("retry-after")) ?? 2 ** attempt * 1000;
+      if (this.onRetry) {
+        const b = await res.clone().json().catch(() => undefined) as { errors?: { message?: string }[] } | undefined;
+        this.onRetry({ op, status: res.status, attempt: attempt + 1, waitMs, message: b?.errors?.[0]?.message ?? null });
+      }
+      await this.sleep(waitMs);
     }
   }
 

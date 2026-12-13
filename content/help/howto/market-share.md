@@ -31,6 +31,7 @@ Things to know:
 - WS asks Amazon for one week at a time, newest first, until it holds the last 13 weeks. After that it asks for each new week from the Monday after the week closes.
 - Amazon allows as few as one report generating at a time. WS checks the report once a minute and gives up after 2 hours.
 - A failed or refused week is asked for again a day later. **Pull now** on the section asks straight away.
+- The status line under the section's heading shows the last check: its time, what happened (requested, waiting, done, failed, retrying) and Amazon's status code and words when it refused. When Amazon is busy (429) or down (5xx), WS waits before trying again: Amazon's own wait when it gives one, otherwise 1, 2, 4 minutes and so on, up to an hour. The line shows the retry count and the next try.
 - This is the first report WS reads through Ads API v1. Amazon stops v3 reporting on 30 Jun 2027; the other reports move to v1 before then.
 
 ## Summary

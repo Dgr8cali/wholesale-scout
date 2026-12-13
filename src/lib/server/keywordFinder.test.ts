@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { SpApiClient } from "../spapi/client";
+import { SpApiError, type SpApiClient } from "../spapi/client";
 import { __setDbForTests } from "./db";
 import { FakeDb } from "./fakeDb";
 
@@ -63,7 +63,7 @@ beforeEach(() => {
   recs.calls = []; recs.fail = null;
   db = new FakeDb();
   __setDbForTests(db);
-  for (const t of ["kw_finder_state", "kw_reports", "kw_sqp_weekly", "kw_top_terms", "kw_recommendations", "ads_search_terms", "ads_proposals", "ads_keywords", "ads_negative_keywords"]) db.tables[t] = [];
+  for (const t of ["kw_finder_state", "kw_reports", "kw_sqp_weekly", "kw_top_terms", "kw_recommendations", "ads_search_terms", "ads_proposals", "ads_keywords", "ads_negative_keywords", "amazon_job_status"]) db.tables[t] = [];
   db.tables.ads_products = [{ asin: A, title: "Pill organiser" }, { asin: B, title: "Dog seat belt" }];
 });
 
@@ -349,5 +349,42 @@ describe("weeks read before Step 7.7", () => {
     expect((await advanceKeywordFinder({ now: NIGHT, sp: f.sp, ads: noAds })).requested).toBe("top_terms 2026-11-29");
     db.tables.kw_reports = db.tables.kw_reports.filter((r) => r.report_id !== "r1").map((r) => (r.report_id === "t-old" ? { ...r, scanned: 1000 } : r));
     expect((await advanceKeywordFinder({ now: nightLater(5), sp: f.sp, ads: noAds })).requested).toBe("top_terms 2026-11-22");
+  });
+});
+
+describe("keyword finder: every tick's outcome is stored (Step 7.9a)", () => {
+  const job = (name: string) => db.tables.amazon_job_status.find((r) => r.job === name);
+  type Hook = { onRetry: ((r: { op: string; status: number; attempt: number; waitMs: number; message: string | null }) => void) | null };
+
+  it("a 429 the client gave up on is stored as retrying, with the count of retries and the next time", async () => {
+    const f = fakeSp();
+    f.raw.createReport.mockImplementationOnce(async () => {
+      const h = f.sp as unknown as Hook;
+      h.onRetry?.({ op: "createReport", status: 429, attempt: 1, waitMs: 2000, message: "QuotaExceeded" });
+      h.onRetry?.({ op: "createReport", status: 429, attempt: 2, waitMs: 4000, message: "QuotaExceeded" });
+      throw new SpApiError("SP-API createReport 429: You exceeded your quota", 429, { errors: [{ code: "QuotaExceeded", message: "You exceeded your quota" }] });
+    });
+    await advanceKeywordFinder({ now: NOW, sp: f.sp, ads: noAds });
+    expect(job("brand_analytics")).toMatchObject({ outcome: "retrying", http_status: 429, amazon_code: "QuotaExceeded", retries: 2, next_retry_at: expect.any(String) });
+    expect(new Date(job("brand_analytics")!.next_retry_at as string).getTime()).toBeGreaterThan(NOW.getTime());
+    expect((f.sp as unknown as Hook).onRetry).toBeFalsy(); // the hook is put back
+  });
+
+  it("a request that went through after a retry says so", async () => {
+    const f = fakeSp();
+    const create = f.raw.createReport.getMockImplementation()!;
+    f.raw.createReport.mockImplementationOnce(async (...a: Parameters<typeof create>) => {
+      (f.sp as unknown as Hook).onRetry?.({ op: "createReport", status: 503, attempt: 1, waitMs: 1000, message: "Service Unavailable" });
+      return create(...a);
+    });
+    await advanceKeywordFinder({ now: NOW, sp: f.sp, ads: noAds });
+    expect(job("brand_analytics")).toMatchObject({ outcome: "requested", http_status: 202, message: "after 1 retry (503: Service Unavailable)", retries: 0 });
+  });
+
+  it("a refusal is stored as failed with Amazon's status", async () => {
+    const f = fakeSp();
+    f.raw.createReport.mockRejectedValueOnce(new SpApiError("SP-API createReport 403: Access to requested resource is denied.", 403, { errors: [{ code: "Unauthorized", message: "Access to requested resource is denied." }] }));
+    await advanceKeywordFinder({ now: NOW, sp: f.sp, ads: noAds });
+    expect(job("brand_analytics")).toMatchObject({ outcome: "failed", http_status: 403, amazon_code: "Unauthorized" });
   });
 });

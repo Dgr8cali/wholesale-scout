@@ -1,6 +1,10 @@
 import { gzipSync } from "node:zlib";
 import { describe, expect, it } from "vitest";
-import { accountForProfile, createV1Report, downloadV1Parts, impressionShareBody, listAdsAccounts, parseImpressionShare, parseRows, retrieveV1Report } from "./v1reports";
+import { AdsApiError } from "./client";
+import { accountForProfile, createV1Report, downloadV1Parts, impressionShareBody, listAdsAccounts, parseImpressionShare, parseRows, retrieveV1Report, SHARE_TIME_FIELD, v1Error } from "./v1reports";
+
+/** Amazon's answer to WS's first request (13 Dec 2026), which had no time dimension. */
+const NO_TIME_DIMENSION = "fields must contain exactly one time-related dimension (e.g. date.value)";
 
 const env = { clientId: "cid", clientSecret: "s", redirectUri: "https://x" };
 type Call = { url: string; init?: RequestInit };
@@ -18,7 +22,10 @@ describe("Ads API v1 impression share report (Step 7.9)", () => {
     expect(b.reports).toHaveLength(1);
     const r = b.reports[0];
     expect(r.periods).toEqual([{ datePeriod: { startDate: "2026-11-29", endDate: "2026-12-05" } }]);
-    expect(r.query.fields).toEqual(["adProduct.value", "advertiserAccount.id", "searchTerm.value", "metric.impressionShare", "metric.impressionShareRank"]);
+    expect(r.query.fields).toEqual(["dateRange.value", "adProduct.value", "advertiserAccount.id", "searchTerm.value", "metric.impressionShare", "metric.impressionShareRank"]);
+    // Exactly one time dimension (Amazon's 400016 otherwise).
+    const TIME = /^(year|month|week|date|day|dayOfWeek|dayOfMonth|dateRange|hour)\./;
+    expect(r.query.fields.filter((f) => TIME.test(f))).toEqual([SHARE_TIME_FIELD]);
     // No campaign, ad group or product field: Amazon says they're incompatible with the share.
     expect(r.query.fields.some((f) => /campaign|adGroup|advertisedProduct|placement|hour/i.test(f))).toBe(false);
     expect(r.query.filter.on).toEqual({ field: "adProduct.value", comparisonOperator: "EQUALS", not: false, values: ["SPONSORED_PRODUCTS"] });
@@ -98,5 +105,21 @@ describe("Ads API v1 impression share report (Step 7.9)", () => {
     expect(JSON.parse(String(calls[1].init?.body))).toEqual({ maxResults: 100, nextToken: "t1" });
     expect(accountForProfile(accts, "222")).toMatchObject({ adsAccountId: "amzn1.ads-account.g.eu", countryCodes: ["GB"], isGlobal: true });
     expect(accountForProfile(accts, "999")).toBeNull();
+  });
+});
+
+describe("Amazon's 400016 (no time dimension)", () => {
+  it("keeps the HTTP status, Amazon's code and its words, as a plain body or an error list (207)", async () => {
+    const plain = new Response(JSON.stringify({ code: "400016", message: NO_TIME_DIMENSION }), { status: 400 });
+    const listed = new Response(JSON.stringify({ success: [], error: [{ index: 0, code: "400016", message: NO_TIME_DIMENSION }] }), { status: 207 });
+    const answers = [plain, listed];
+    const f = (async () => answers.shift()!) as unknown as typeof fetch;
+    for (let i = 0; i < 2; i++) {
+      const e = await createV1Report(env, "tok", impressionShareBody("acc", "2026-12-06", "2026-12-12"), f).then(() => null, (x: AdsApiError) => x);
+      expect(e).toBeInstanceOf(AdsApiError);
+      expect(e).toMatchObject({ status: 400, code: "400016" });
+      expect(e?.message).toBe(`Requesting the impression share report failed (400 / 400016): ${NO_TIME_DIMENSION}`);
+    }
+    expect(v1Error(429, "", "x", "30")).toMatchObject({ status: 429, retryAfterS: 30, code: undefined });
   });
 });

@@ -45,7 +45,8 @@ export function checkState(cookie: string | undefined | null, query: string | nu
 }
 
 export class AdsApiError extends Error {
-  constructor(message: string, readonly status: number, readonly retryAfterS?: number) { super(message); }
+  /** `code`: Amazon's own error code when it gives one (e.g. "400016"). */
+  constructor(message: string, readonly status: number, readonly retryAfterS?: number, readonly code?: string) { super(message); }
 }
 
 /** Amazon refused the token itself (revoked, expired, app removed): stop and reconnect, don't retry. */

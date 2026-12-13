@@ -23,6 +23,7 @@ import { TableSkeleton } from "@/components/ui/skeletons";
 import { StatusChip, type Tone } from "@/components/ui/status-chip";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { FINDER_SOURCE_LABEL, MARK_LABEL, WINDOWS, type FinderRow, type FinderSource, type Mark, type TooBroad, type WindowDays } from "@/lib/keywords/finder";
+import { JOB_LABEL, jobLine, type JobStatus } from "@/lib/jobStatus";
 import { api } from "@/lib/ui/client";
 import { cn } from "@/lib/utils";
 import { TextButton } from "@/components/ui/text-button";
@@ -32,6 +33,7 @@ export interface FinderStatus {
   ba: { weeks: { week: string; done: number; open: number; empty: number; failed: number }[]; topTerms: { week: string; status: string; rows: number | null; error: string | null } | null; error: string | null;
     topWeeks?: { week: string; status: string; rows: number | null; scanned: number | null; bytes: number | null; error: string | null }[] };
   recs: { fetched: Record<string, string>; error: string | null };
+  jobs?: JobStatus[];
 }
 interface Finder {
   asin: string; title: string | null; rows: FinderRow[];
@@ -71,6 +73,9 @@ export function PullStatus({ status }: { status: FinderStatus }) {
       {status.ba.topTerms && <> · Top Search Terms {dayTxt(status.ba.topTerms.week)}: {status.ba.topTerms.status === "DONE" ? `${fmt(status.ba.topTerms.rows)} rows kept` : status.ba.topTerms.status.toLowerCase().replace("_", " ")}</>}
       {status.ba.error && <span className="text-destructive"> · {status.ba.error}</span>}
       {status.recs.error && <span className="text-destructive"> · Recommendations: {status.recs.error}</span>}
+      {(status.jobs ?? []).map((j) => (
+        <span key={j.job} className={cn("block", j.outcome === "failed" && "text-destructive", j.outcome === "retrying" && "text-warn-ink")}>{JOB_LABEL[j.job]}: {jobLine(j)}</span>
+      ))}
     </p>
   );
 }

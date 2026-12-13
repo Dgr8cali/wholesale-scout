@@ -31,6 +31,8 @@ import { rulesConfig } from "./adsRules";
 import { chunks, db, must, selectAll } from "./db";
 import { notifySystem } from "./notify";
 import { redact } from "./secrets";
+import { errorInfo, jobStatus, recordTick, touchTick } from "./jobStatus";
+import { retryDelayS, type JobStatus } from "../jobStatus";
 
 type Fetch = typeof fetch;
 const iso = (d: Date) => d.toISOString();
@@ -56,6 +58,8 @@ const message = (e: unknown) => {
 interface ShareReport {
   report_id: string; week_start: string; week_end: string; account_id: string; status: "pending" | "done" | "failed"; amazon_status: string | null;
   requested_at: string; checked_at: string | null; next_check_at: string; attempts: number; done_at: string | null; rows: number | null; scale: string | null; error: string | null;
+  /** Step 7.9a: the last tick's outcome on this report, Amazon's status and code, consecutive 429/5xx retries. */
+  last_outcome?: string | null; http_status?: number | null; amazon_code?: string | null; retries?: number | null;
 }
 export interface ShareTick { state: string; requested?: string | null; polled?: string | null; error?: string | null }
 interface PullOpts { now?: Date; f?: Fetch; force?: boolean }
@@ -73,10 +77,15 @@ async function accountId(env: Parameters<typeof listAdsAccounts>[0], token: stri
 /** The weeks to hold: the last 13 complete Sunday–Saturday weeks, newest first (a week is asked for from the Monday after it closes). */
 export const shareWeeks = (now: Date) => recentWeeks(ukDate(now), MARKET_WEEKS, 2);
 
+const JOB = "market_share" as const;
+const weekTxt = (w: string) => `week of ${w}`;
+
 async function poll(r: ShareReport, f: Fetch, now: Date): Promise<string> {
   const patch = async (p: Partial<ShareReport>) => must(await db().from("ads_share_reports").update({ checked_at: iso(now), ...p }).eq("report_id", r.report_id), "share report");
-  const fail = async (reason: string) => {
-    await patch({ status: "failed", error: reason.slice(0, 300), done_at: iso(now) });
+  const detail = weekTxt(day(r.week_start));
+  const fail = async (reason: string, info: { httpStatus?: number | null; amazonCode?: string | null } = {}) => {
+    await patch({ status: "failed", error: reason.slice(0, 300), done_at: iso(now), last_outcome: "failed", http_status: info.httpStatus ?? null, amazon_code: info.amazonCode ?? null });
+    await recordTick(JOB, { outcome: "failed", message: reason, detail, ...info }, now);
     await notifySystem("ads-share", "Amazon Ads impression share pull failed", `The search term impression share report for the week of ${day(r.week_start)} failed: ${reason}. It's asked for again in a day, or press Pull now on a product's Market share section.`, "/settings?tab=amazon-ads");
     return "failed";
   };
@@ -84,10 +93,11 @@ async function poll(r: ShareReport, f: Fetch, now: Date): Promise<string> {
     const { env, token } = await adsSession(f);
     seen.add(token);
     const st = await retrieveV1Report(env, token, r.report_id, f);
-    if (st.status === "FAILED") return await fail(st.reason);
+    if (st.status === "FAILED") return await fail(st.reason, { amazonCode: st.reason.split(":")[0] || null });
     if (st.status !== "COMPLETED") {
       if (now.getTime() - Date.parse(r.requested_at) > GIVE_UP_MS) return await fail("Amazon hadn't finished the report after 2 hours");
-      await patch({ amazon_status: st.status, attempts: r.attempts + 1, next_check_at: iso(plus(now, backoffS(r.attempts))) });
+      await patch({ amazon_status: st.status, attempts: r.attempts + 1, next_check_at: iso(plus(now, backoffS(r.attempts))), last_outcome: "waiting", retries: 0 });
+      await recordTick(JOB, { outcome: "waiting", message: `Amazon: ${st.status}`, detail }, now);
       return "waiting";
     }
     const parsed = parseImpressionShare(await downloadV1Parts(st.urls, f));
@@ -95,11 +105,22 @@ async function poll(r: ShareReport, f: Fetch, now: Date): Promise<string> {
     must(await db().from("ads_search_term_share").delete().eq("week_start", week), "clear week");
     const rows = parsed.rows.map((x) => ({ week_start: week, search_term: x.term, impression_share: x.share, impression_rank: x.rank, raw_share: x.rawShare, report_id: r.report_id, fetched_at: iso(now) }));
     for (const c of chunks(rows, 500)) if (c.length) must(await db().from("ads_search_term_share").upsert(c, { onConflict: "week_start,search_term" }), "save impression share");
-    await patch({ status: "done", amazon_status: "COMPLETED", rows: rows.length, scale: parsed.scale, done_at: iso(now), error: null });
+    await patch({ status: "done", amazon_status: "COMPLETED", rows: rows.length, scale: parsed.scale, done_at: iso(now), error: null, last_outcome: "done", http_status: 200, amazon_code: null, retries: 0 });
+    await recordTick(JOB, { outcome: "done", httpStatus: 200, message: `${rows.length} search terms stored (scale: ${parsed.scale})`, detail }, now);
     return "done";
   } catch (e) {
-    if (isTokenRejected(e)) { await markNeedsReconnect(message(e)); await patch({ next_check_at: iso(plus(now, 600)) }); return "reconnect"; }
-    await patch({ attempts: r.attempts + 1, next_check_at: iso(plus(now, backoffS(r.attempts, e instanceof AdsApiError ? e.retryAfterS : undefined))), error: message(e) });
+    const info = { ...errorInfo(e), message: message(e) }; // message(): no token seen this run in it
+    if (isTokenRejected(e)) {
+      await markNeedsReconnect(message(e));
+      await patch({ next_check_at: iso(plus(now, 600)), last_outcome: "failed", http_status: info.httpStatus, amazon_code: info.amazonCode, error: info.message });
+      await recordTick(JOB, { outcome: "failed", ...info, detail: `${detail}: Amazon refused the token; reconnect Amazon Ads` }, now);
+      return "reconnect";
+    }
+    // 429, 5xx, a network blip: checked again later, and the retry is recorded with its count and time.
+    const retries = (r.retries ?? 0) + 1;
+    const next = plus(now, retryDelayS(retries, e instanceof AdsApiError ? e.retryAfterS : undefined));
+    await patch({ attempts: r.attempts + 1, retries, next_check_at: iso(next), error: info.message, last_outcome: "retrying", http_status: info.httpStatus, amazon_code: info.amazonCode });
+    await recordTick(JOB, { outcome: "retrying", ...info, retries, nextRetryAt: iso(next), detail }, now);
     return "retry";
   }
 }
@@ -107,19 +128,29 @@ async function poll(r: ShareReport, f: Fetch, now: Date): Promise<string> {
 /**
  * One tick: check the pending report when it's due; with none pending, ask for the newest week of the
  * last 13 not yet held (a failed one after a day). `force` (Pull now): check the pending one at once,
- * and retry a failed week without waiting the day.
+ * and retry a failed week without waiting the day. Every tick stores its outcome (amazon_job_status).
  */
 export async function advanceImpressionShare(opts: PullOpts = {}): Promise<ShareTick> {
   const f = opts.f ?? fetch, now = opts.now ?? new Date();
   const conn = await connectionStatus();
-  if (!conn.connected || !conn.profileId) return { state: "not connected" };
-  if (conn.needsReconnect) return { state: "needs reconnect" };
+  if (!conn.connected || !conn.profileId) { await recordTick(JOB, { outcome: "idle", message: "Amazon Ads isn't connected (or no UK profile chosen)" }, now); return { state: "not connected" }; }
+  if (conn.needsReconnect) { await recordTick(JOB, { outcome: "idle", message: "Amazon Ads needs reconnecting" }, now); return { state: "needs reconnect" }; }
   const reports = await selectAll<ShareReport>("ads_share_reports", "*", ["requested_at"]).catch(() => null);
   if (!reports) return { state: "not set up (run the migration)" };
   const pending = reports.find((r) => r.status === "pending");
   if (pending) {
-    if (!opts.force && Date.parse(pending.next_check_at) > now.getTime()) return { state: "waiting", polled: null };
+    if (!opts.force && Date.parse(pending.next_check_at) > now.getTime()) {
+      // Not due: the row keeps the outcome it's waiting on (a retry keeps its code, count and time).
+      await touchTick(JOB, now);
+      return { state: "waiting", polled: null };
+    }
     return { state: "ok", polled: await poll(pending, f, now) };
+  }
+  // A request that hit a 429/5xx waits for its retry time (recorded), unless Pull now.
+  const job = await jobStatus(JOB);
+  if (!opts.force && job?.outcome === "retrying" && job.nextRetryAt && Date.parse(job.nextRetryAt) > now.getTime()) {
+    await touchTick(JOB, now);
+    return { state: "waiting to retry", error: job.message };
   }
   const weeks = shareWeeks(now);
   const next = weeks.find((w) => {
@@ -128,24 +159,41 @@ export async function advanceImpressionShare(opts: PullOpts = {}): Promise<Share
     const lastFail = mine.filter((r) => r.status === "failed").map((r) => Date.parse(r.requested_at)).sort().at(-1);
     return opts.force || lastFail == null || now.getTime() - lastFail > RETRY_MS;
   });
-  if (!next) return { state: "up to date" };
+  if (!next) {
+    const held = reports.filter((r) => r.status === "done").length;
+    await recordTick(JOB, { outcome: "idle", message: held >= weeks.length ? "all 13 weeks stored" : "nothing due (failed weeks are asked for again a day later)" }, now);
+    return { state: "up to date" };
+  }
   try {
     const { env, token, profileId } = await adsSession(f);
     seen.add(token);
     const account = await accountId(env, token, profileId!, f);
     const id = await createV1Report(env, token, impressionShareBody(account, next.start, next.end), f);
-    must(await db().from("ads_share_reports").insert({ report_id: id, week_start: next.start, week_end: next.end, account_id: account, status: "pending", amazon_status: "PENDING", requested_at: iso(now), next_check_at: iso(plus(now, 60)), attempts: 0 }), "record share report");
+    must(await db().from("ads_share_reports").insert({ report_id: id, week_start: next.start, week_end: next.end, account_id: account, status: "pending", amazon_status: "PENDING", requested_at: iso(now), next_check_at: iso(plus(now, 60)), attempts: 0, last_outcome: "requested", http_status: 200 }), "record share report");
+    await recordTick(JOB, { outcome: "requested", httpStatus: 200, message: `report ${id}`, detail: weekTxt(next.start) }, now);
     return { state: "ok", requested: next.start };
   } catch (e) {
-    if (isTokenRejected(e)) { await markNeedsReconnect(message(e)); return { state: "needs reconnect", error: message(e) }; }
-    if (isTransient(e)) return { state: "busy", error: message(e) }; // 429 or Amazon's trouble: next tick
-    // Refused for good (bad request, no access, no account): recorded, so the section says why; asked again in a day.
-    must(await db().from("ads_share_reports").insert({ report_id: `refused:${next.start}:${now.getTime()}`, week_start: next.start, week_end: next.end, account_id: "", status: "failed", requested_at: iso(now), next_check_at: iso(now), done_at: iso(now), error: message(e) }), "record share report");
-    return { state: "error", error: message(e) };
+    const info = { ...errorInfo(e), message: message(e) }; // message(): no token seen this run in it
+    if (isTokenRejected(e)) {
+      await markNeedsReconnect(message(e));
+      await recordTick(JOB, { outcome: "failed", ...info, detail: weekTxt(next.start) }, now);
+      return { state: "needs reconnect", error: message(e) };
+    }
+    if (isTransient(e)) {
+      // 429 or Amazon's trouble: recorded with the count and when it's tried again.
+      const retries = (job?.outcome === "retrying" ? job.retries : 0) + 1;
+      const at = plus(now, retryDelayS(retries, (e as AdsApiError).retryAfterS));
+      await recordTick(JOB, { outcome: "retrying", ...info, retries, nextRetryAt: iso(at), detail: weekTxt(next.start) }, now);
+      return { state: "busy", error: info.message };
+    }
+    // Refused for good (bad request, no access, no account): recorded with Amazon's status and code; asked again in a day.
+    must(await db().from("ads_share_reports").insert({ report_id: `refused:${next.start}:${now.getTime()}`, week_start: next.start, week_end: next.end, account_id: "", status: "failed", requested_at: iso(now), next_check_at: iso(now), done_at: iso(now), error: info.message, last_outcome: "failed", http_status: info.httpStatus, amazon_code: info.amazonCode }), "record share report");
+    await recordTick(JOB, { outcome: "failed", ...info, detail: weekTxt(next.start) }, now);
+    return { state: "error", error: info.message };
   }
 }
 
-export interface SharePullStatus { weeksHeld: string[]; pending: { week: string; amazonStatus: string | null; requestedAt: string } | null; lastError: { week: string; error: string; at: string } | null; scale: string | null }
+export interface SharePullStatus { weeksHeld: string[]; pending: { week: string; amazonStatus: string | null; requestedAt: string } | null; lastError: { week: string; error: string; at: string } | null; scale: string | null; job: JobStatus | null }
 export async function sharePullStatus(now = new Date()): Promise<SharePullStatus> {
   const reports = await selectAll<ShareReport>("ads_share_reports", "*", ["requested_at"]).catch(() => [] as ShareReport[]);
   const weeks = new Set(shareWeeks(now).map((w) => w.start));
@@ -158,6 +206,7 @@ export async function sharePullStatus(now = new Date()): Promise<SharePullStatus
     pending: p ? { week: day(p.week_start), amazonStatus: p.amazon_status, requestedAt: p.requested_at } : null,
     lastError: fail && (!lastDone || fail.requested_at > lastDone.requested_at) ? { week: day(fail.week_start), error: fail.error ?? "", at: fail.done_at ?? fail.requested_at } : null,
     scale: lastDone?.scale ?? null,
+    job: await jobStatus(JOB).catch(() => null),
   };
 }
 
