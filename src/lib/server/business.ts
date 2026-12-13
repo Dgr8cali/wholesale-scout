@@ -14,8 +14,20 @@ export interface BusinessSettings {
   priceBasis: PriceBasis;
   /** The capital a private-label launch must fit (Gate 7), unless a candidate sets its own. */
   launchCapital: number;
+  /** Your own brands: a product whose listing brand is one of these may use the Defend goal. */
+  myBrands: string[];
 }
-export const DEFAULT_BUSINESS: BusinessSettings = { vatRegistered: true, vatRate: 20, qogitaRegion: "UK", priceBasis: "lower90", launchCapital: DEFAULT_LAUNCH_CAPITAL };
+export const DEFAULT_BUSINESS: BusinessSettings = { vatRegistered: true, vatRate: 20, qogitaRegion: "UK", priceBasis: "lower90", launchCapital: DEFAULT_LAUNCH_CAPITAL, myBrands: [] };
+/** Brand names: trimmed, each once (case aside), at most 50 of up to 100 characters. */
+export function cleanBrands(v: unknown): string[] | null {
+  if (!Array.isArray(v)) return null;
+  const out: string[] = [];
+  for (const x of v) {
+    const b = typeof x === "string" ? x.trim().replace(/\s+/g, " ").slice(0, 100) : "";
+    if (b && !out.some((o) => o.toLowerCase() === b.toLowerCase())) out.push(b);
+  }
+  return out.slice(0, 50);
+}
 const isCapital = (v: unknown) => v != null && v !== "" && Number.isFinite(Number(v)) && Number(v) > 0;
 const isBasis = (v: unknown): v is PriceBasis => typeof v === "string" && (PRICE_BASES as string[]).includes(v);
 
@@ -29,6 +41,7 @@ export async function businessSettings(): Promise<BusinessSettings> {
     qogitaRegion: m.qogitaRegion === "EU" ? "EU" : "UK",
     priceBasis: isBasis(m.priceBasis) ? m.priceBasis : DEFAULT_BUSINESS.priceBasis,
     launchCapital: isCapital(m.launchCapital) ? Number(m.launchCapital) : DEFAULT_BUSINESS.launchCapital,
+    myBrands: cleanBrands(m.myBrands) ?? [],
   };
 }
 
@@ -50,6 +63,7 @@ export async function saveBusinessSettings(patch: Partial<BusinessSettings>): Pr
     qogitaRegion: patch.qogitaRegion === "EU" ? "EU" : patch.qogitaRegion === "UK" ? "UK" : cur.qogitaRegion,
     priceBasis: isBasis(patch.priceBasis) ? patch.priceBasis : cur.priceBasis,
     launchCapital: isCapital(patch.launchCapital) ? Number(patch.launchCapital) : cur.launchCapital,
+    myBrands: cleanBrands(patch.myBrands) ?? cur.myBrands,
   };
   const at = new Date().toISOString();
   must(await d.from("business_settings").upsert(Object.entries(next).map(([key, value]) => ({ key, value, updated_at: at })), { onConflict: "key" }), "save business settings");

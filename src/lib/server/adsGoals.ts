@@ -5,7 +5,8 @@ import "server-only";
  * nothing is sent to Amazon), its undo, and the goal changes a launch plan proposes as it reaches a
  * new phase (never switched automatically; in-app and by email).
  */
-import { CUSTOM, DEFAULT_PRESETS, GOAL_LABEL, isGoal, mergePresets, PHASE_GOAL, planPhase, resolveGoal, type DaypartMode, type Goal, type GoalInput, type GoalPresets, type ResolvedGoal } from "../ads/goals";
+import { CUSTOM, DEFAULT_PRESETS, defendBlocked, GOAL_LABEL, isGoal, ownBrandOf, type OwnBrand, mergePresets, PHASE_GOAL, planPhase, resolveGoal, type DaypartMode, type Goal, type GoalInput, type GoalPresets, type ResolvedGoal } from "../ads/goals";
+import { businessSettings } from "./business";
 import { db, must } from "./db";
 import { appUrl, escapeHtml } from "./email";
 import { notify } from "./notify";
@@ -54,6 +55,40 @@ async function brands(asins: string[]): Promise<Map<string, string>> {
   const out = new Map<string, string>();
   for (const x of (r.error ? [] : r.data ?? []) as { asin: string; brand: string | null }[]) if (x.brand && !out.has(x.asin)) out.set(x.asin, x.brand);
   return out;
+}
+
+/* ===================== own brand (Defend) ===================== */
+
+export interface OwnBrandRow extends OwnBrand { asin: string; flag: boolean | null; listingBrand: string | null }
+
+/** Whether each product is your own brand: its flag, else its listing's brand against My brands. */
+export async function ownBrands(asins: string[]): Promise<Map<string, OwnBrandRow>> {
+  if (!asins.length) return new Map();
+  const [flags, listing, biz] = await Promise.all([
+    db().from("ads_products").select("asin, own_brand").in("asin", asins).then((r) => (r.error ? [] : (r.data ?? []) as { asin: string; own_brand: boolean | null }[])),
+    brands(asins).catch(() => new Map<string, string>()),
+    businessSettings(),
+  ]);
+  const flag = new Map(flags.map((f) => [f.asin, f.own_brand ?? null]));
+  return new Map(asins.map((asin) => {
+    const f = flag.get(asin) ?? null, b = listing.get(asin) ?? null;
+    return [asin, { asin, flag: f, listingBrand: b, ...ownBrandOf(f, b, biz.myBrands) }];
+  }));
+}
+
+/** Marks a product as your own brand or not (null: follow My brands again). WS only. */
+export async function setOwnBrand(asin: string, flag: boolean | null): Promise<OwnBrandRow> {
+  if (!isAsin(asin)) throw new Error("An ASIN is 10 letters and digits");
+  if (flag !== null && typeof flag !== "boolean") throw new Error("ownBrand: true, false or null");
+  must(await db().from("ads_products").upsert({ asin, own_brand: flag, updated_at: new Date().toISOString() }, { onConflict: "asin" }), "own brand");
+  return (await ownBrands([asin])).get(asin)!;
+}
+
+/** Throws when Defend isn't open to the product (not your own brand). */
+export async function assertGoalAllowed(asin: string, goal: Goal) {
+  if (goal !== "defend") return;
+  const why = defendBlocked((await ownBrands([asin])).get(asin)!);
+  if (why) throw new Error(why);
 }
 
 /**
@@ -110,6 +145,7 @@ export async function setProductGoal(asin: string, goal: Goal, opts: { source?: 
   const now = (opts.now ?? new Date()).toISOString();
   const cur = (await productGoals([asin])).get(asin);
   const from = cur?.goal ?? "custom";
+  if (goal !== from) await assertGoalAllowed(asin, goal);
   const brand = opts.brand === undefined ? undefined : (opts.brand ?? "").trim().slice(0, 200) || null;
   if (from === goal && (brand === undefined || brand === (cur?.brand ?? null))) return { asin, from, to: goal, changed: false };
   const row: Record<string, unknown> = { asin, goal, goal_set_at: now, updated_at: now };
@@ -130,6 +166,7 @@ export async function undoGoal(row: { id: string; product_asin: string | null; o
   const asin = row.product_asin;
   const old = row.old_value;
   if (!asin || !isGoal(old)) return { status: "blocked" as const, message: "Not a goal change", row: null };
+  try { await assertGoalAllowed(asin, old); } catch (e) { return { status: "blocked" as const, message: (e as Error).message, row: null }; }
   const now = new Date().toISOString();
   const d = db();
   must(await d.from("ads_products").upsert({ asin, goal: old, goal_set_at: now, updated_at: now }, { onConflict: "asin" }), "undo goal");

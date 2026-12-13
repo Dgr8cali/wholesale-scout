@@ -17,7 +17,7 @@ import { api } from "@/lib/ui/client";
 import { cn } from "@/lib/utils";
 import { FormSkeleton } from "@/components/ui/skeletons";
 
-interface Business { vatRegistered: boolean; vatRate: number; qogitaRegion: "UK" | "EU"; priceBasis: PriceBasis; launchCapital: number }
+interface Business { vatRegistered: boolean; vatRate: number; qogitaRegion: "UK" | "EU"; priceBasis: PriceBasis; launchCapital: number; myBrands: string[] }
 interface Change { id: string; runId: string; asin: string | null; title: string | null; before: number | null; after: number | null; change: number }
 interface Status { job: { id: string; started_at: string; basis: string } | null; pending: number; runs: number; done: boolean; changed: number; top: Change[] }
 
@@ -43,6 +43,8 @@ export function BusinessSettingsTab() {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState<Status | null>(null);
+  // The brands box as typed (blank lines kept while typing); the saved list is trimmed.
+  const [brandsText, setBrandsText] = useState<string | null>(null);
   const { confirm } = useDialogs();
   const poll = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -62,7 +64,7 @@ export function BusinessSettingsTab() {
     setBusy(true);
     try {
       const r = await api<{ settings: Business; profilesUpdated: number }>("/api/business", { method: "PUT", json: b });
-      setB(r.settings); setSaved(r.settings);
+      setB(r.settings); setSaved(r.settings); setBrandsText(null);
       toast.success("Business settings saved", basisChanged ? { description: `${r.profilesUpdated} screening profile${r.profilesUpdated === 1 ? "" : "s"} now on these settings. Screenings made on the old ones show as stale: Re-check them, or Recalculate all.` } : undefined);
     } catch (e) {
       toast.error((e as Error).message);
@@ -141,6 +143,15 @@ export function BusinessSettingsTab() {
         </div>
         <label className="block max-w-xs space-y-1.5"><span className="field-label">Launch capital (£)</span>
           <Input className="num" type="number" min={1} step="any" value={b.launchCapital} onChange={(e) => setB({ ...b, launchCapital: Number(e.target.value) })} /></label>
+      </section>
+
+      <section className="panel space-y-4 p-4 sm:p-5">
+        <div className="space-y-1">
+          <SectionTitle title={<>My brands</>}>Your own brands, one a line. A product whose listing brand (from Listing guard) is one of these counts as your own brand, so the Ads goal <b>Defend</b> is open to it; case, accents and punctuation don&apos;t matter. A product can also be marked on its page (Overview → Goal → Own brand), which wins over this list.</SectionTitle>
+        </div>
+        <label className="block max-w-md space-y-1.5"><span className="field-label">Brands</span>
+          <textarea className="min-h-24 w-full rounded-md border border-input bg-transparent px-3 py-2 text-sm" value={brandsText ?? b.myBrands.join("\n")}
+            onChange={(e) => { setBrandsText(e.target.value); setB({ ...b, myBrands: e.target.value.split("\n").map((x) => x.trim()).filter(Boolean) }); }} /></label>
       </section>
 
       <div className="flex flex-wrap items-center gap-2">

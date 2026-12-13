@@ -69,7 +69,13 @@ const RATE_LIMITS: Record<string, { rate: number; burst: number }> = {
   // Finances v0: listFinancialEvents and listFinancialEventGroups, 0.5/s with a burst of 30.
   finEvents: { rate: 0.5, burst: 30 },
   finGroups: { rate: 0.5, burst: 30 },
+  // Fulfillment Inbound v2024-03-20 (listInboundPlans, getInboundPlan, getShipment, listShipmentItems): 2/s, burst 6.
+  inbound: { rate: 2, burst: 6 },
 };
+
+export interface InboundPlanSummary { planId: string; name: string | null; status: string | null; createdAt: string | null; updatedAt: string | null }
+export interface InboundShipmentDetail { shipmentId: string; confirmationId: string | null; name: string | null; status: string | null }
+export interface InboundItem { asin: string | null; fnsku: string | null; msku: string | null; quantity: number }
 
 /** Retry-After as milliseconds (seconds, or an HTTP date), at most a minute; null when absent. */
 export function retryAfterMs(h: string | null, now = Date.now()): number | null {
@@ -271,6 +277,48 @@ export class SpApiClient {
   async getReport(reportId: string): Promise<{ status: string; documentId: string | null }> {
     const r = await this.request<{ processingStatus: string; reportDocumentId?: string }>("getReport", "GET", `/reports/2021-06-30/reports/${reportId}`);
     return { status: r.processingStatus, documentId: r.reportDocumentId ?? null };
+  }
+
+  /** Inbound plans (Fulfillment Inbound v2024-03-20), most recently updated first, one page. */
+  async inboundPlans(paginationToken?: string | null): Promise<{ plans: InboundPlanSummary[]; nextToken: string | null }> {
+    const r = await this.request<{ inboundPlans?: { inboundPlanId: string; name?: string; status?: string; createdAt?: string; lastUpdatedAt?: string }[]; pagination?: { nextToken?: string } }>(
+      "inbound", "GET", "/inbound/fba/2024-03-20/inboundPlans",
+      { query: { pageSize: "30", sortBy: "LAST_UPDATED_TIME", sortOrder: "DESC", ...(paginationToken ? { paginationToken } : {}) } },
+    );
+    return {
+      plans: (r.inboundPlans ?? []).map((p) => ({ planId: p.inboundPlanId, name: p.name ?? null, status: p.status ?? null, createdAt: p.createdAt ?? null, updatedAt: p.lastUpdatedAt ?? null })),
+      nextToken: r.pagination?.nextToken ?? null,
+    };
+  }
+
+  /** A plan's shipment IDs. */
+  async inboundPlanShipments(planId: string): Promise<string[]> {
+    const r = await this.request<{ shipments?: { shipmentId: string }[] }>("inbound", "GET", `/inbound/fba/2024-03-20/inboundPlans/${encodeURIComponent(planId)}`);
+    return (r.shipments ?? []).map((s) => s.shipmentId);
+  }
+
+  /** A shipment's status and its confirmation ID (FBA15…, the ID the inventory ledger's receipts carry). */
+  async inboundShipment(planId: string, shipmentId: string): Promise<InboundShipmentDetail> {
+    const r = await this.request<{ shipmentId: string; shipmentConfirmationId?: string; name?: string; status?: string }>(
+      "inbound", "GET", `/inbound/fba/2024-03-20/inboundPlans/${encodeURIComponent(planId)}/shipments/${encodeURIComponent(shipmentId)}`,
+    );
+    return { shipmentId: r.shipmentId ?? shipmentId, confirmationId: r.shipmentConfirmationId ?? null, name: r.name ?? null, status: r.status ?? null };
+  }
+
+  /** A shipment's items and the units shipped (every page). */
+  async inboundShipmentItems(planId: string, shipmentId: string): Promise<InboundItem[]> {
+    const out: InboundItem[] = [];
+    let token: string | null = null;
+    for (let page = 0; page < 50; page++) {
+      const r: { items?: { asin?: string; fnsku?: string; msku?: string; quantity?: number }[]; pagination?: { nextToken?: string } } = await this.request(
+        "inbound", "GET", `/inbound/fba/2024-03-20/inboundPlans/${encodeURIComponent(planId)}/shipments/${encodeURIComponent(shipmentId)}/items`,
+        { query: { pageSize: "1000", ...(token ? { paginationToken: token } : {}) } },
+      );
+      for (const i of r.items ?? []) out.push({ asin: i.asin ?? null, fnsku: i.fnsku ?? null, msku: i.msku ?? null, quantity: Number(i.quantity) || 0 });
+      token = r.pagination?.nextToken ?? null;
+      if (!token) break;
+    }
+    return out;
   }
 
   /** A finished report's text (downloaded from Amazon's short-lived link, unzipped when it's gzipped). */

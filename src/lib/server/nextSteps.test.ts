@@ -5,7 +5,7 @@ import { buildSteps, isHidden, milestones, nextScheduled, rankSteps, setStepStat
 
 const NOW = new Date("2026-10-20T09:00:00Z");
 
-function facts(over: { [K in keyof TodayFacts]?: Partial<TodayFacts[K]> } = {}): TodayFacts {
+function facts(over: { [K in keyof TodayFacts]?: Partial<NonNullable<TodayFacts[K]>> } = {}): TodayFacts {
   const base: TodayFacts = {
     system: { cron: { lastAt: "2026-10-20T01:00:00Z", error: null }, keepa: { available: true, tokensLeft: 1200, refillRate: 20 }, spapi: { configured: true, lastSyncAt: "2026-10-19T10:05:00Z", error: null } },
     ads: { lastBulkImport: "2026-10-18T08:00:00Z", products: [], launches: [], proposals: [] },
@@ -16,6 +16,7 @@ function facts(over: { [K in keyof TodayFacts]?: Partial<TodayFacts[K]> } = {}):
   return {
     system: { ...base.system, ...over.system }, ads: { ...base.ads, ...over.ads }, stock: { ...base.stock, ...over.stock },
     pl: { ...base.pl, ...over.pl }, wholesale: { ...base.wholesale, ...over.wholesale },
+    ...(over.money ? { money: { reimb: null, ...over.money } } : {}),
   };
 }
 const ids = (s: NextStep[]) => s.map((x) => x.id);
@@ -261,5 +262,26 @@ describe("Review alerts", () => {
     expect(s).toMatchObject({ workspace: "Ads", priority: 1, title: "Star rating down on Dog Seat Belt for Car", cta: { href: "/products/B0HM8FBX3T?tab=reviews" } });
     expect(s.why).toMatch(/^Star rating fell from 4.6 to 4.5/);
     expect(one(f, "ads:review-alert:22222222-2222-2222-2222-222222222222").title).toBe("New 1- or 2-star rating on Dog Seat Belt for Car");
+  });
+});
+
+describe("Money: reimbursements", () => {
+  const reimb = (open: number, value: number, dueIn7: number, nearest: string | null = null) => facts({ money: { reimb: { open, value, dueIn7, nearest } } });
+  it("one line when the open claims are worth over £10", () => {
+    const s = one(reimb(2, 24.5, 0), "money:reimbursements");
+    expect(s).toMatchObject({ workspace: "Money", priority: 2, cta: { href: "/ads/profit?tab=reimbursements" } });
+    expect(s.title).toBe("Review 2 possible reimbursement claims");
+    expect(s.why).toContain("£24.50");
+  });
+  it("or a deadline within 7 days, even under £10 (high priority)", () => {
+    const s = one(reimb(1, 4, 1, "2026-10-24"), "money:reimbursements");
+    expect(s.priority).toBe(1);
+    expect(s.title).toBe("File 1 reimbursement claim before the deadline");
+    expect(s.why).toContain("24 Oct");
+  });
+  it("nothing at £10 or under with no near deadline, or with nothing open", () => {
+    expect(ids(buildSteps(reimb(1, 10, 0), NOW))).not.toContain("money:reimbursements");
+    expect(ids(buildSteps(reimb(0, 0, 0), NOW))).not.toContain("money:reimbursements");
+    expect(ids(buildSteps(facts({ money: { reimb: null } }), NOW))).not.toContain("money:reimbursements");
   });
 });

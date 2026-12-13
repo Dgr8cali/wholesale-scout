@@ -9,6 +9,7 @@ import { Input } from "@/components/ui/input";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { StatusChip, type Tone } from "@/components/ui/status-chip";
+import { Switch } from "@/components/ui/switch";
 import { ErrorState } from "@/components/States";
 import { GOAL_ABOUT, GOAL_LABEL, GOAL_RULES, GOALS, PRESET_GOALS, type BudgetMode, type DaypartMode, type Goal, type GoalPresets, type GoalRule, type PresetGoal } from "@/lib/ads/goals";
 import { RULE_LABEL } from "@/lib/ads/rules";
@@ -28,6 +29,29 @@ export function GoalBadge({ goal, title, className }: { goal: Goal | null | unde
 }
 
 export interface GoalState { goal: Goal; preset: PresetGoal | null; targetAcos: number | null; note: string | null; ownTarget: number }
+interface OwnBrand { own: boolean; auto: boolean; why: string; flag: boolean | null; listingBrand: string | null }
+
+/** Own brand: Defend is only open to it. Automatic from My brands until set on the product. */
+function OwnBrandSwitch({ asin, own, onChange }: { asin: string; own: OwnBrand | null; onChange: (o: OwnBrand) => void }) {
+  const [busy, setBusy] = useState(false);
+  if (!own) return null;
+  const set = async (flag: boolean | null) => {
+    setBusy(true);
+    try { onChange((await api<{ ownBrand: OwnBrand }>(`/api/ads/products/${asin}/goal`, { method: "PATCH", json: { ownBrand: flag } })).ownBrand); }
+    catch (e) { toast.error((e as Error).message); }
+    finally { setBusy(false); }
+  };
+  return (
+    <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+      <label className="flex items-center gap-2 text-sm text-foreground">
+        <Switch checked={own.own} disabled={busy} onCheckedChange={(v) => set(v)} aria-describedby={`own-${asin}`} /> Own brand
+      </label>
+      <span id={`own-${asin}`}>{own.why}{own.auto ? " (automatic)" : ""}. Defend is only for your own brand.</span>
+      {!own.auto && <Button size="sm" variant="link" className="h-auto p-0 text-xs" data-text-button disabled={busy} onClick={() => set(null)}>Follow My brands</Button>}
+    </div>
+  );
+}
+
 export interface GoalSuggestion { id: string; asin: string; phase: "launch" | "steady"; from_goal: Goal; to_goal: Goal; reason: string }
 
 interface Side {
@@ -46,6 +70,9 @@ export function GoalPanel({ asin, state, suggestion, onChanged }: { asin: string
   // The goal changed (saved, or another tab): the picker follows it.
   const [seen, setSeen] = useState<Goal>(cur);
   if (seen !== cur) { setSeen(cur); setPick(cur); }
+  const [own, setOwn] = useState<OwnBrand | null>(null);
+  useEffect(() => { api<{ ownBrand: OwnBrand | null }>(`/api/ads/products/${asin}/goal`).then((r) => setOwn(r.ownBrand)).catch(() => setOwn(null)); }, [asin]);
+  const defendOff = own ? !own.own : false;
   const dismiss = async (id: string) => {
     try { await api(`/api/ads/goals/suggestions/${id}`, { method: "POST", json: { action: "dismiss" } }); onChanged(); } catch (e) { toast.error((e as Error).message); }
   };
@@ -59,11 +86,12 @@ export function GoalPanel({ asin, state, suggestion, onChanged }: { asin: string
         </span>
         <span className="ml-auto flex items-center gap-2">
           <NativeSelect size="sm" aria-label="Goal" value={pick} onChange={(e) => setPick(e.target.value as Goal)}>
-            {GOALS.map((g) => <NativeSelectOption key={g} value={g}>{GOAL_LABEL[g]}</NativeSelectOption>)}
+            {GOALS.map((g) => <NativeSelectOption key={g} value={g} disabled={g === "defend" && defendOff && cur !== "defend"}>{GOAL_LABEL[g]}{g === "defend" && defendOff ? " (own brand only)" : ""}</NativeSelectOption>)}
           </NativeSelect>
           <Button size="sm" variant="secondary" disabled={pick === cur || busy} onClick={() => setOpen(true)}>Preview change</Button>
         </span>
       </div>
+      <OwnBrandSwitch asin={asin} own={own} onChange={setOwn} />
       {suggestion && (
         <div className="flex flex-wrap items-center gap-2 rounded-md bg-muted/60 px-3 py-2 text-sm">
           <span className="min-w-0 flex-1">{suggestion.reason} Suggested: <b>{GOAL_LABEL[suggestion.from_goal]} → {GOAL_LABEL[suggestion.to_goal]}</b>.</span>

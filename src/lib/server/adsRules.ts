@@ -6,7 +6,7 @@ import { restoresFor } from "../ads/snapshot";
 import { countByRule, DEFAULT_RULES, mergeRules, RULE_IDS, runRules, type Proposal, type RuleConfig, type RuleId, type RulesConfig, type RulesInput, type RuleTerm } from "../ads/rules";
 import { adsDashboard, adsSettings, loadAll } from "./ads";
 import { describeGoal, GOAL_LABEL, runGoalRules, ruleActions, type Goal } from "../ads/goals";
-import { resolveGoals } from "./adsGoals";
+import { assertGoalAllowed, resolveGoals } from "./adsGoals";
 import { applySettings, limitsFrom } from "./adsApply";
 import { changesAdType, tagAdType, type AdType } from "../ads/adType";
 import { listsByAsin } from "./adsKeywords";
@@ -178,6 +178,7 @@ export async function dryRun(config?: Partial<Record<string, Partial<RuleConfig>
  * rules would make for the product right now under each.
  */
 export async function goalPreview(asin: string, goal: Goal) {
+  await assertGoalAllowed(asin, goal);
   const cfg = await rulesConfig();
   const [current, next, settings] = await Promise.all([rulesInput(), rulesInput({ asin, goal }), applySettings()]);
   if (!current.products[asin]) throw new Error(`${asin} has no ads data yet: the goal can be set once its campaigns are imported`);

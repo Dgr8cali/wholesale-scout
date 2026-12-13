@@ -14,6 +14,7 @@ import { brandSummaries } from "./brandMap";
 import { db, must, selectAll } from "./db";
 import { favouritesWithLatest } from "./favourites";
 import { memo } from "./memo";
+import { reimbFacts } from "./reimb";
 import { listCandidates } from "./pl";
 import { stockLevels } from "./stock";
 import { TODAY_CACHE } from "./http";
@@ -27,7 +28,7 @@ import { TODAY_CACHE } from "./http";
  * step only comes back when the fingerprint changes (a new import, another proposal, a gate filled).
  */
 
-export type Workspace = "System" | "Ads" | "Stock" | "Private label" | "Wholesale";
+export type Workspace = "System" | "Ads" | "Stock" | "Money" | "Private label" | "Wholesale";
 
 export interface NextStep {
   /** Stable per job: `ads:import`, `stock:reorder:<item>`, `pl:<candidate>`… */
@@ -75,6 +76,8 @@ export interface TodayFacts {
     missingCosts: { purchaseId: string; name: string; asin: string; supplier: string | null; units: number; orderedOn: string; landed: number | null; unitCost: number | null }[];
     reorders: { itemId: string; name: string; status: "due" | "soon"; total: number; perDay: number; reorderPoint: number; suggestedQty: number; daysToReorder: number | null; leadTimeDays: number }[];
   };
+  /** Money → Profit → Reimbursements: open possible claims (absent before the migration). */
+  money?: { reimb: { open: number; value: number; dueIn7: number; nearest: string | null } | null };
   pl: {
     candidates: {
       id: string; name: string; status: "draft" | "researching" | "samples"; updatedAt: string;
@@ -103,6 +106,8 @@ export const BULK_STALE_DAYS = 7;
 const CRON_STALE_H = 36;
 /** The Amazon sync runs daily. */
 const SYNC_STALE_H = 48;
+/** Today shows the reimbursements line when the open possible claims are worth more than this (or a deadline is near). */
+export const REIMB_STEP_GBP = 10;
 /** Messaged suppliers with no quote after this many days: chase them. */
 const CHASE_DAYS = 7;
 
@@ -326,6 +331,19 @@ export function buildSteps(f: TodayFacts, now: Date): NextStep[] {
         : `${plural(r.total, "unit")} left, selling about ${perDay} a day: the reorder point (${Math.round(r.reorderPoint)}) is about ${plural(Math.max(1, Math.round(r.daysToReorder ?? 0)), "day")} away. Suggested order ${plural(r.suggestedQty, "unit")} (lead time ${r.leadTimeDays} days).`,
       cta: { label: "Open Reorder", href: "/stock/reorder" }, help: { label: "Show me how", href: "/help/howto/stock-how-levels-work" },
       fingerprint: r.status,
+    });
+  }
+
+  /* ---------- Money ---------- */
+  // Reimbursements: one line when the open possible claims are worth over £10 or a deadline is within 7 days.
+  const rb = f.money?.reimb;
+  if (rb && rb.open && (rb.value > REIMB_STEP_GBP || rb.dueIn7 > 0)) {
+    out.push({
+      id: "money:reimbursements", workspace: "Money", minutes: Math.min(30, 5 * rb.open), priority: rb.dueIn7 ? 1 : 2, since: nowIso,
+      title: rb.dueIn7 ? `File ${plural(rb.dueIn7, "reimbursement claim")} before the deadline` : `Review ${plural(rb.open, "possible reimbursement claim")}`,
+      why: `${plural(rb.open, "open possible claim")}, about ${gbp(rb.value)}${rb.dueIn7 ? `; ${rb.dueIn7} with a deadline in the next 7 days` : ""}${rb.nearest ? ` (the nearest ${shortDate(rb.nearest)})` : ""}. You file them yourself in Seller Central.`,
+      cta: { label: "Open Reimbursements", href: "/ads/profit?tab=reimbursements" }, help: { label: "Show me how", href: "/help/howto/reimbursements" },
+      fingerprint: `${rb.open}:${rb.dueIn7}`,
     });
   }
 
@@ -595,11 +613,11 @@ const EMPTY: TodayFacts = {
 };
 
 export async function gatherFacts(now = new Date()): Promise<{ facts: TodayFacts; numbers: TodayNumbers }> {
-  const [system, ads, stock, pl, w, spend] = await Promise.all([
+  const [system, ads, stock, pl, w, spend, reimb] = await Promise.all([
     safe(systemFacts(), EMPTY.system), safe(adsFacts(), EMPTY.ads), safe(stockFacts(), EMPTY.stock), safe(plFacts(), EMPTY.pl),
-    safe(wholesaleFacts(), { facts: EMPTY.wholesale, awaiting: 0 }), safe(adSpendWeek(now), null),
+    safe(wholesaleFacts(), { facts: EMPTY.wholesale, awaiting: 0 }), safe(adSpendWeek(now), null), safe(reimbFacts(now), null),
   ]);
-  const facts: TodayFacts = { system, ads, stock, pl, wholesale: w.facts };
+  const facts: TodayFacts = { system, ads, stock, money: { reimb }, pl, wholesale: w.facts };
   return {
     facts,
     numbers: {

@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { planApply, type ApplyLimits, type LiveState } from "./apply";
 import { parseBulk } from "./bulk";
-import { CUSTOM, DEFAULT_PRESETS, describeGoal, goalRulesConfig, mergePresets, planPhase, resolveGoal, ruleActions, runGoalRules, type GoalInput } from "./goals";
+import { brandKey, CUSTOM, DEFAULT_PRESETS, defendBlocked, describeGoal, ownBrandOf, goalRulesConfig, mergePresets, planPhase, resolveGoal, ruleActions, runGoalRules, type GoalInput } from "./goals";
 import { DEFAULT_RULES, mergeRules, runRules, type RuleCampaign, type RuleKeyword, type RulesInput } from "./rules";
 
 const A = "B0AAAAAAAA", B = "B0BBBBBBBB";
@@ -64,7 +64,9 @@ describe("each goal's values from break-even ACoS", () => {
   it("Profit: BE × 0.65, bid up only under target × 0.6, budgets only cut, dayparting cuts", () => {
     const g = resolveGoal("profit", { breakEvenAcos: 0.4 });
     expect(g).toMatchObject({ targetAcos: 0.26, bidUpUnder: 0.6, budget: "cut", dayparting: "cuts" });
-    expect(g.rules).toMatchObject({ bid_down: true, negative: true, ngram_negative: true, pause: true, harvest: false, ngram_winner: false, placement: false });
+    expect(g.rules).toMatchObject({ bid_down: true, negative: true, ngram_negative: true, pause: true, harvest: true, ngram_winner: false, placement: false });
+    // Defend keeps Profit's old rules: no Harvest.
+    expect(resolveGoal("defend", { breakEvenAcos: 0.4 }).rules).toMatchObject({ harvest: false, ngram_winner: false, placement: false, bid_down: true });
   });
   it("Defend: Profit's target elsewhere, BE × 1.1 for brand and top terms", () => {
     expect(resolveGoal("defend", { breakEvenAcos: 0.4 })).toMatchObject({ targetAcos: 0.26, defend: { targetAcos: 0.44, topTerms: 10 }, budget: "cut" });
@@ -104,7 +106,9 @@ describe("the rules config a goal runs with", () => {
     const cfg = goalRulesConfig(base, resolveGoal("profit", { breakEvenAcos: 0.4 }));
     expect(cfg.pause).toMatchObject({ enabled: true, mode: "propose" }); // off in Rules: Propose under the goal
     expect(cfg.bid_down).toMatchObject({ enabled: true, mode: "auto" }); // on in Rules: its mode stands
-    expect(cfg.harvest.enabled).toBe(false);
+    expect(cfg.harvest.enabled).toBe(true); // Profit harvests (exact-match graduation)
+    expect(cfg.ngram_winner.enabled).toBe(false);
+    expect(cfg.placement.enabled).toBe(false);
     expect(cfg.bid_up.thresholds.underTarget).toBe(0.6);
     expect(cfg.revive).toEqual(base.revive); // not a goal rule
     expect(goalRulesConfig(base, CUSTOM)).toBe(base);
@@ -166,7 +170,7 @@ describe("runGoalRules", () => {
     const usual = runGoalRules(fixture(), DEFAULT_RULES, { [A]: { resolved: { ...resolveGoal("profit", { breakEvenAcos: BE }), bidUpUnder: 0.7 } } });
     expect(of(usual, "bid_up", "k6")).toHaveLength(1);
     expect(r.proposals.filter((p) => p.asin === A && p.rule === "budget")).toEqual([]); // would raise: cut only
-    expect(r.proposals.filter((p) => p.asin === A && (p.rule === "harvest" || p.rule === "placement"))).toEqual([]);
+    expect(r.proposals.filter((p) => p.asin === A && (p.rule === "ngram_winner" || p.rule === "placement"))).toEqual([]);
   });
 
   it("Defend: the brand keyword runs at BE × 1.1, the rest at Profit's target; a product-targeting campaign on own ASINs is proposed", () => {
@@ -220,5 +224,23 @@ describe("launch plan phases", () => {
     expect(planPhase("2026-11-01", plan, "2026-12-20")).toBe("steady");
     expect(planPhase("2026-11-01", null, "2026-12-20")).toBe("steady"); // day 49 by default
     expect(planPhase("2026-11-01", null, "2026-12-19")).toBe("launch");
+  });
+});
+
+describe("own brand (Defend)", () => {
+  it("follows the product's flag when set, else the listing's brand against My brands", () => {
+    expect(ownBrandOf(true, null, [])).toMatchObject({ own: true, auto: false });
+    expect(ownBrandOf(false, "Acme", ["Acme"])).toMatchObject({ own: false, auto: false });
+    expect(ownBrandOf(null, "Acme Ltd.", ["acme ltd"])).toMatchObject({ own: true, auto: true });
+    expect(ownBrandOf(undefined, "L'Oréal", ["l oreal"]).own).toBe(true);
+    expect(ownBrandOf(null, "Other", ["Acme"])).toMatchObject({ own: false, auto: true });
+    expect(ownBrandOf(null, null, ["Acme"])).toMatchObject({ own: false, auto: true });
+    expect(ownBrandOf(null, "Acme", []).why).toMatch(/My brands .* is empty/);
+    expect(brandKey("  ACME—Pets ")).toBe("acme pets");
+  });
+
+  it("blocks Defend unless the product is your own brand, saying how to fix it", () => {
+    expect(defendBlocked(ownBrandOf(null, "Acme", ["Acme"]))).toBeNull();
+    expect(defendBlocked(ownBrandOf(null, "Other", ["Acme"]))).toMatch(/^Defend is only for your own brand\. .*My brands/);
   });
 });

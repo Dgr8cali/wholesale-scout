@@ -84,7 +84,7 @@ export const SETTINGS_GROUPS: { id: "general" | "sourcing" | "amazon" | "stock";
       { id: "waived", label: "Waived" }, { id: "ip", label: "IP risk" }, { id: "filters", label: "Filter sets" }, { id: "pl", label: "Private label" },
     ],
   },
-  { id: "amazon", label: "Amazon", sections: [{ id: "amazon-ads", label: "Connections" }, { id: "reviews", label: "Review requests" }] },
+  { id: "amazon", label: "Amazon", sections: [{ id: "amazon-ads", label: "Connections" }, { id: "reviews", label: "Review requests" }, { id: "reimbursements", label: "Reimbursements" }] },
   { id: "stock", label: "Stock", sections: [{ id: "stock", label: "Stock" }] },
 ];
 
@@ -97,6 +97,7 @@ export const PAGE_TABS: { href: string; label: string; where: string }[] = [
   ...[["launch", "Launch a product"], ["launches", "Launches"], ["sbsd", "Sponsored Brands and Display"], ["imports", "Imports"]].map(([t, l]) => ({ href: `/ads/launch${t === "launch" ? "" : `?tab=${t}`}`, label: l, where: "Campaigns & launch" })),
   ...[["search-terms", "Search terms"], ["finder", "Keyword finder"], ["ngrams", "N-grams"], ["negatives", "Negatives check"]].map(([t, l]) => ({ href: `/ads/keywords${t === "search-terms" ? "" : `?tab=${t}`}`, label: l, where: "Keywords" })),
   ...[["rules", "Rules"], ["settings", "Ad settings"], ["goals", "Goals"], ["dayparting", "Dayparting"], ["review", "Monthly AI review"]].map(([t, l]) => ({ href: `/ads/automation${t === "rules" ? "" : `?tab=${t}`}`, label: l, where: "Automation" })),
+  { href: "/ads/profit?tab=reimbursements", label: "Reimbursements", where: "Profit" },
   ...[["wholesale", "Wholesale suppliers"], ["pl", "Private-label suppliers"], ["quotes", "Quotes"]].map(([t, l]) => ({ href: `/suppliers${t === "wholesale" ? "" : `?type=${t}`}`, label: l, where: "Suppliers" })),
   ...SETTINGS_GROUPS.flatMap((g) => g.sections.map((s) => ({ href: `/settings?tab=${s.id}`, label: s.label === g.label ? `${g.label} settings` : s.label, where: `Settings · ${g.label}` }))),
 ];

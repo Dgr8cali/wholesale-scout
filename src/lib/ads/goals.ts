@@ -21,8 +21,8 @@ export const GOAL_ABOUT: Record<Goal, string> = {
   custom: "Today's per-product values: the target ACoS, rules and limits you set. Nothing changes.",
   launch: "Buy data and rank: a higher target, room to bid up, bids cut only when far over target, budgets may rise.",
   grow: "Scale at break-even: harvest winners, raise bids and placements that sell, cut what's over target.",
-  profit: "Margin first: a target well under break-even, cuts, negatives and pauses; bid up only on the cheapest sellers; budgets only cut.",
-  defend: "Hold your brand and best search terms at a higher target; profit-style everywhere else; a product-targeting campaign on your own ASINs proposed if there isn't one.",
+  profit: "Margin first: a target well under break-even, cuts, negatives and pauses; converting terms harvested into exact; bid up only on the cheapest sellers; budgets only cut.",
+  defend: "Your own brand only. Hold your brand and best search terms at a higher target; profit-style everywhere else; a product-targeting campaign on your own ASINs proposed if there isn't one.",
   clear_stock: "Sell through overstock: a high target while days of cover are over the threshold, Profit below it, and every campaign proposed paused when FBA stock runs out.",
 };
 export const isGoal = (v: unknown): v is Goal => typeof v === "string" && (GOALS as readonly string[]).includes(v);
@@ -59,13 +59,15 @@ export interface GoalPresets {
 }
 
 const on = (...ids: GoalRule[]) => Object.fromEntries(GOAL_RULES.map((r) => [r, ids.includes(r)])) as Record<GoalRule, boolean>;
-const PROFIT: GoalPreset = { targetMult: 0.65, targetCap: null, ceilingMult: 1, rules: on("bid_down", "negative", "ngram_negative", "pause", "bid_up", "budget"), bidDownOver: 1.2, bidUpUnder: 0.6, budget: "cut", dayparting: "cuts" };
+// Profit harvests too (a converting term graduates to exact, where it's cheaper to run); N-gram winner and Placement stay off.
+const PROFIT: GoalPreset = { targetMult: 0.65, targetCap: null, ceilingMult: 1, rules: on("harvest", "bid_down", "negative", "ngram_negative", "pause", "bid_up", "budget"), bidDownOver: 1.2, bidUpUnder: 0.6, budget: "cut", dayparting: "cuts" };
 
 export const DEFAULT_PRESETS: GoalPresets = {
   launch: { targetMult: 1.3, targetCap: 0.8, ceilingMult: 1.25, rules: on("harvest", "ngram_winner", "bid_up", "bid_down", "negative", "ngram_negative", "budget"), bidDownOver: 1.5, bidUpUnder: 0.7, budget: "raise", dayparting: "off" },
   grow: { targetMult: 1.0, targetCap: null, ceilingMult: 1, rules: on("harvest", "ngram_winner", "bid_up", "placement", "bid_down", "negative", "ngram_negative", "pause", "budget"), bidDownOver: 1.2, bidUpUnder: 0.7, budget: "both", dayparting: "switch" },
   profit: PROFIT,
-  defend: { ...PROFIT, defendMult: 1.1, topTerms: 10 },
+  // Defend keeps the Profit rules it had before Profit took on Harvest.
+  defend: { ...PROFIT, rules: on("bid_down", "negative", "ngram_negative", "pause", "bid_up", "budget"), defendMult: 1.1, topTerms: 10 },
   clear_stock: { targetMult: 1.5, targetCap: null, ceilingMult: 1, rules: on("harvest", "ngram_winner", "bid_up", "placement", "bid_down", "negative", "ngram_negative", "pause", "budget"), bidDownOver: 1.2, bidUpUnder: 0.7, budget: "both", dayparting: "switch", coverDays: 120 },
 };
 
@@ -354,3 +356,34 @@ export function planPhase(start: string, plan: { from?: string | null }[] | null
   const steady = plan?.[3]?.from ?? new Date(Date.parse(`${start}T00:00:00Z`) + 49 * 86_400_000).toISOString().slice(0, 10);
   return today >= steady ? "steady" : "launch";
 }
+
+/* ===================== own brand (Defend) ===================== */
+
+/** A brand name for comparing: accents, case, punctuation and spacing don't matter ("L'Oréal" and "l oreal" match). */
+export const brandKey = (s: string) => s.normalize("NFKD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+
+export interface OwnBrand {
+  own: boolean;
+  /** True when it follows the brand lists (no flag set on the product). */
+  auto: boolean;
+  /** One line on why. */
+  why: string;
+}
+
+/**
+ * Whether a product is your own brand, so Defend is open to it: the product's own flag when set,
+ * else whether its listing's brand (Listing guard) is on Settings → Business → My brands.
+ */
+export function ownBrandOf(flag: boolean | null | undefined, listingBrand: string | null | undefined, myBrands: string[]): OwnBrand {
+  if (flag === true) return { own: true, auto: false, why: "Marked as your own brand on the product" };
+  if (flag === false) return { own: false, auto: false, why: "Marked as not your own brand on the product" };
+  const b = (listingBrand ?? "").trim();
+  if (!b) return { own: false, auto: true, why: "The listing's brand isn't known yet (Listing guard), and the product isn't marked as your own brand" };
+  const mine = myBrands.map(brandKey).filter(Boolean);
+  return mine.includes(brandKey(b))
+    ? { own: true, auto: true, why: `The listing's brand "${b}" is on My brands` }
+    : { own: false, auto: true, why: mine.length ? `The listing's brand "${b}" isn't on My brands` : `My brands (Settings → Business) is empty; the listing's brand is "${b}"` };
+}
+
+/** Why Defend can't be set, or null when it can. */
+export const defendBlocked = (o: OwnBrand) => (o.own ? null : `Defend is only for your own brand. ${o.why}: mark the product as your own brand (its page, Overview → Goal) or add the brand to Settings → Business → My brands.`);

@@ -9,7 +9,7 @@ import { ukDate, ukMinutes } from "../adsapi/reports";
 import { db, must } from "./db";
 import { appUrl, emailConfigured, escapeHtml, mailerKind, scrub, sendEmail, withPrefix } from "./email";
 
-export const KINDS = ["auto_run", "apply_results", "review_alerts", "system", "watchlist", "hijacker", "listing", "dayparting", "ads_goals"] as const;
+export const KINDS = ["auto_run", "apply_results", "review_alerts", "system", "watchlist", "hijacker", "listing", "dayparting", "ads_goals", "reimbursements"] as const;
 export type NotifyKind = (typeof KINDS)[number];
 export const KIND_LABEL: Record<NotifyKind, { label: string; about: string; planned?: boolean }> = {
   auto_run: { label: "Auto-run summary", about: "What a scheduled Ads auto-apply run changed, skipped or stopped on." },
@@ -20,6 +20,7 @@ export const KIND_LABEL: Record<NotifyKind, { label: string; about: string; plan
   hijacker: { label: "Hijacker / Buy Box", about: "Another seller on your own-brand listing, the Buy Box lost or back, a competitor undercutting a wholesale price, no Buy Box at all. At most one email per product and alert type every 6 hours." },
   listing: { label: "Listing alerts", about: "The Listing guard: errors Amazon reports on a listing, a listing suppressed or not buyable, its status changing, its price missing, and changes to its title, brand, main image, bullet points or category. At most one email per product and alert type every 6 hours." },
   ads_goals: { label: "Goal suggestions", about: "A launch plan reaching a new phase (weeks 1–7 Launch, then Grow): the Ads goal change it suggests. Nothing is switched until you set it." },
+  reimbursements: { label: "Reimbursements", about: "Once a week (Monday morning): the possible FBA reimbursement claims open, their estimated value and the deadlines in the next 7 days. Off until you switch it on." },
   dayparting: { label: "Dayparting", about: "Once a day (17:50 UK, so it joins the 18:00 digest): the bids dayparting cut, raised and put back in the last 24 hours, and the estimated saving. A bid it can't put back is emailed straight away as a System problem." },
 };
 
@@ -31,6 +32,8 @@ export const MAX_ATTEMPTS = RETRY_AFTER_MIN.length + 1;
 export interface NotifySettings { enabled: Record<NotifyKind, boolean>; digest: boolean; lastDigestOn: string | null; instant: Record<NotifyKind, boolean> }
 /** Kinds sent straight away even with the daily digest on, until you say otherwise. */
 export const INSTANT_DEFAULT: NotifyKind[] = ["hijacker", "listing"];
+/** Kinds off until you switch them on. */
+export const DEFAULT_OFF: NotifyKind[] = ["reimbursements"];
 export type NotifyResult = { state: "sent" | "queued" | "failed" | "off" | "not configured" | "duplicate"; reason?: string };
 export interface Msg { subject: string; text: string; html: string }
 
@@ -41,7 +44,7 @@ export async function notifySettings(): Promise<NotifySettings> {
   let r = await db().from("notify_settings").select("enabled, digest, last_digest_on, instant").eq("id", 1).maybeSingle();
   if (r.error) r = await db().from("notify_settings").select("enabled, digest, last_digest_on").eq("id", 1).maybeSingle(); // before the instant column
   const row = (r.error ? null : r.data) as { enabled: Record<string, boolean> | null; digest: boolean | null; last_digest_on: string | null; instant?: Record<string, boolean> | null } | null;
-  const enabled = Object.fromEntries(KINDS.map((k) => [k, row?.enabled?.[k] !== false])) as Record<NotifyKind, boolean>;
+  const enabled = Object.fromEntries(KINDS.map((k) => [k, typeof row?.enabled?.[k] === "boolean" ? row.enabled[k] : !DEFAULT_OFF.includes(k)])) as Record<NotifyKind, boolean>;
   const instant = Object.fromEntries(KINDS.map((k) => [k, typeof row?.instant?.[k] === "boolean" ? row.instant[k] : INSTANT_DEFAULT.includes(k)])) as Record<NotifyKind, boolean>;
   return { enabled, digest: !!row?.digest, lastDigestOn: row?.last_digest_on ? String(row.last_digest_on).slice(0, 10) : null, instant };
 }

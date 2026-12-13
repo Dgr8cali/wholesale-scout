@@ -46,6 +46,14 @@ describe("notify", () => {
     expect(sent.map((m) => m.subject)).toEqual(["[WS] y"]);
   });
 
+  it("Reimbursements is off until switched on", async () => {
+    expect(await notify("reimbursements", msg("claims"))).toEqual({ state: "off" });
+    await saveNotifySettings({ enabled: { reimbursements: true } });
+    expect((await notify("reimbursements", msg("claims"))).state).toBe("sent");
+    await saveNotifySettings({ enabled: { auto_run: false } });
+    expect((await notify("reimbursements", msg("again"))).state).toBe("sent");
+  });
+
   it("sends a system problem once a day per key, with the link", async () => {
     await notifySystem("ads-token", "Amazon Ads needs reconnecting", "Rejected.", "/settings?tab=amazon-ads");
     await notifySystem("ads-token", "Amazon Ads needs reconnecting", "Rejected.", "/settings?tab=amazon-ads");

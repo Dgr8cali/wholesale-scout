@@ -12,7 +12,7 @@ vi.mock("./notify", () => ({ notify: m.notify }));
 vi.mock("./adsOps", () => ({ createBatch: vi.fn(), entityState: vi.fn(), guardsByAsin: async () => ({}), launchPlans: async () => [], rankHistory: async () => ({}), stockByAsin: async () => ({}) }));
 vi.mock("./adsKeywords", () => ({ listsByAsin: async () => ({}) }));
 
-import { advanceGoalPhases, daypartAllows, daypartModes, decideGoalSuggestion, goalPresets, goalSuggestions, resolveGoals, saveGoalPresets, setProductGoal } from "./adsGoals";
+import { advanceGoalPhases, daypartAllows, daypartModes, decideGoalSuggestion, goalPresets, goalSuggestions, ownBrands, resolveGoals, saveGoalPresets, setOwnBrand, setProductGoal } from "./adsGoals";
 import { goalPreview } from "./adsRules";
 import { undoChange } from "./adsApply";
 
@@ -83,6 +83,34 @@ describe("resolving goals", () => {
     expect((await resolveGoals([{ asin: A, breakEvenAcos: 0.4 }]))[A].brand).toBe("Acme");
     await setProductGoal(A, "defend", { brand: "Widgetco" });
     expect((await resolveGoals([{ asin: A, breakEvenAcos: 0.4 }]))[A].brand).toBe("Widgetco");
+  });
+
+  it("Defend: only for your own brand, from the product's flag or My brands; the reason comes back", async () => {
+    db.tables.business_settings = [];
+    db.tables.ads_products = [{ asin: A, title: "Widget" }];
+    db.tables.listing_guard_snapshots = [{ asin: A, brand: "Acme", checked_at: "2026-12-01T00:00:00Z" }];
+    // Not on My brands, no flag: refused, nothing changed or logged.
+    await expect(setProductGoal(A, "defend")).rejects.toThrow(/Defend is only for your own brand.*"Acme".*My brands/);
+    await expect(goalPreview(A, "defend")).rejects.toThrow(/only for your own brand/);
+    expect(db.tables.ads_products[0].goal).toBeUndefined();
+    expect(db.tables.ads_change_log).toEqual([]);
+    // On My brands: allowed (default true when the listing's brand matches).
+    db.tables.business_settings = [{ key: "myBrands", value: ["ACME"] }];
+    expect((await ownBrands([A])).get(A)).toMatchObject({ own: true, auto: true, flag: null, listingBrand: "Acme" });
+    expect(await setProductGoal(A, "defend")).toMatchObject({ to: "defend", changed: true });
+    await setProductGoal(A, "profit");
+    // The product's own flag wins over the list, both ways; null follows the list again.
+    expect(await setOwnBrand(A, false)).toMatchObject({ own: false, auto: false });
+    await expect(setProductGoal(A, "defend")).rejects.toThrow(/Marked as not your own brand/);
+    db.tables.business_settings = [];
+    expect(await setOwnBrand(A, true)).toMatchObject({ own: true, auto: false });
+    expect(await setProductGoal(A, "defend")).toMatchObject({ changed: true });
+    expect((await setOwnBrand(A, null)).own).toBe(false);
+    // Undo back to Defend when it's no longer your brand: blocked.
+    await setProductGoal(A, "grow");
+    const last = db.tables.ads_change_log.at(-1)!;
+    expect(await undoChange(last.id as string)).toMatchObject({ status: "blocked" });
+    expect(db.tables.ads_products[0].goal).toBe("grow");
   });
 
   it("presets: saved over the defaults, used by the goals", async () => {
@@ -176,7 +204,8 @@ describe("the goal preview", () => {
     // Safety limits: the same before and after, never raised by a goal.
     expect([p.from.bidFloor, p.from.bidCeiling, p.to.bidFloor, p.to.bidCeiling]).toEqual([p.safety.floor, p.safety.ceiling, p.safety.floor, p.safety.ceiling]);
     expect(p.to.rules.find((r) => r.rule === "bid_down")).toMatchObject({ on: true, how: "on, Propose: ACoS over target × 1.2" });
-    expect(p.to.rules.find((r) => r.rule === "harvest")).toMatchObject({ on: false, how: "off" });
+    expect(p.to.rules.find((r) => r.rule === "harvest")).toMatchObject({ on: true });
+    expect(p.to.rules.find((r) => r.rule === "placement")).toMatchObject({ on: false, how: "off" });
     expect(p.to.lines).toContain("Target ACoS 26% (break-even 40%)");
     expect(p.to.proposals[0]).toMatchObject({ rule: "bid_down", label: "cheap widget (exact)", current: "£1.00" });
     // Nothing saved by a preview.

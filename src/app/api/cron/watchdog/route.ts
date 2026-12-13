@@ -9,6 +9,7 @@ import { advanceAdsPulls } from "@/lib/server/adsApiPulls";
 import { advanceReviewRequests } from "@/lib/server/reviewRequests";
 import { advanceAutoApply } from "@/lib/server/adsAuto";
 import { advanceProfit } from "@/lib/server/profit";
+import { advanceReimbursements } from "@/lib/server/reimb";
 import { advanceReviewTracker } from "@/lib/server/reviewTracker";
 import { advanceKeywordFinder } from "@/lib/server/keywordFinder";
 import { advanceNotify } from "@/lib/server/notify";
@@ -41,6 +42,8 @@ export const GET = handle(async (req: NextRequest) => {
   const autoApply = await advanceAutoApply().catch((e: Error) => ({ error: e.message.slice(0, 200) }));
   // Profit: SP-API Finances, read-only: the 180-day backfill a window a tick, then the last 14 days again from 06:50 UK.
   const profit = await advanceProfit().catch((e: Error) => ({ error: e.message.slice(0, 200) }));
+  // FBA reimbursement finder, read-only: the 18-month backfill, then the daily re-read from 05:45 UK (one report request a tick), then the checks.
+  const reimbursements = await advanceReimbursements().catch((e: Error) => ({ error: e.message.slice(0, 200) }));
   // Review tracker: once a day after the review-request run (from 10:30 UK), one batched Keepa call for ratings.
   const reviewTracker = await advanceReviewTracker().catch((e: Error) => ({ error: e.message.slice(0, 200) }));
   // Keyword finder: Brand Analytics reports (one request a tick, open ones checked) and weekly Ads keyword recommendations, read-only.
@@ -53,5 +56,5 @@ export const GET = handle(async (req: NextRequest) => {
   const goals = await advanceGoalPhases().catch((e: Error) => ({ error: e.message.slice(0, 200) }));
   // Email notifications: failed sends retried (at most 3 times), and the daily digest at 18:00 UK when it's switched on.
   const notify = await advanceNotify().catch((e: Error) => ({ error: e.message.slice(0, 200) }));
-  return Response.json({ restarted: stalled, hunts, sync, ads, reviews, autoApply, profit, reviewTracker, keywordFinder, listingWatch, listingGuard, dayparting, goals, notify });
+  return Response.json({ restarted: stalled, hunts, sync, ads, reviews, autoApply, profit, reimbursements, reviewTracker, keywordFinder, listingWatch, listingGuard, dayparting, goals, notify });
 });

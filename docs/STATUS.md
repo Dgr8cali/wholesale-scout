@@ -1,7 +1,7 @@
 # Wholesale Scout: status
 
 Read this first in a new session. Keep it current: every commit that changes a feature updates
-it (what's built, the backlog, the rough edges). Last updated: 31 Dec 2026 (navigation reorganised: daily use first, one home per concept, 15 sidebar links, every old address redirected; before that, Ads goal modes, step 7.1: one goal per product from its break-even ACoS, every product on Custom, previews, launch-plan suggestions, set_product_goal in the MCP server; before that, stock in the MCP product tools; the MCP server: Claude, as a claude.ai custom connector, uses WS at /mcp with OAuth 2.1; 13 read tools and 11 write tools through the UI's own functions, logged as source 'mcp'; Settings → Security → Connected apps).
+it (what's built, the backlog, the rough edges). Last updated: 31 Dec 2026 (step 7.2: the FBA reimbursement finder, read-only, in Money → Profit → Reimbursements, with get_reimbursements in the MCP server; the Profit goal harvests; Defend only for your own brand, with My brands in Settings → Business; before that, navigation reorganised: daily use first, one home per concept, 15 sidebar links, every old address redirected; before that, Ads goal modes, step 7.1: one goal per product from its break-even ACoS, every product on Custom, previews, launch-plan suggestions, set_product_goal in the MCP server; before that, stock in the MCP product tools; the MCP server: Claude, as a claude.ai custom connector, uses WS at /mcp with OAuth 2.1; 13 read tools and 11 write tools through the UI's own functions, logged as source 'mcp'; Settings → Security → Connected apps).
 
 Wholesale Scout is a single-user Amazon UK seller's workbench: Next.js 16 (App Router, `proxy.ts`
 sign-in gate: passkeys, email links, extension tokens), self-hosted Supabase (Postgres, RLS on, service-role access from the server only),
@@ -677,6 +677,50 @@ Resend), `ALERT_EMAIL_TO`; a test email from Settings → Notifications reached 
 the server: Netcup blocks outbound mail ports (from the host, `mail.dgr8cali.co.uk` timed out on 465 and 587 on 20 Dec), and Resend
 sends over HTTPS. The SMTP path stays in the code and would be preferred again if `SMTP_HOST/USER/PASS` were set.
 
+## FBA reimbursement finder and goal tweaks (31 Dec 2026)
+
+Step 7.2. Migration 20261231000100.
+- **Goal tweaks** (`lib/ads/goals.ts`): the **Profit** preset now has Harvest on (exact-match graduation of converting terms);
+  N-gram winner and Placement stay off; Defend keeps its own rules (no harvest). The migration switches harvest on in a saved
+  Profit preset too. **Defend is only for your own brand**: `ads_products.own_brand` (null = follow My brands, true/false set on
+  the product's Overview → Goal); `ownBrandOf` compares the Listing guard brand with **Settings → Business → My brands**
+  (`business_settings.myBrands`, one per line, accent- and case-insensitive). Not own brand: Defend is disabled in the goal picker
+  ("own brand only", unless it's already the goal), `goalPreview`/`setProductGoal` refuse it with the reason, an undo back to
+  Defend is blocked, and MCP `set_product_goal` returns the same error. `GET/PATCH /api/ads/products/[asin]/goal` reads and sets the flag.
+- **Reimbursement finder** (read-only: WS never files a case). Tables `reimb_sync`, `reimb_reports` (the request queue),
+  `reimb_ledger`, `reimb_reimbursements`, `reimb_returns`, `reimb_inbound`, `reimb_claims`, `reimb_settings`. `lib/server/reimb.ts`:
+  `advanceReimbursements` (watchdog, every minute, leased): the first pass backfills 18 months (ledger in month windows,
+  reimbursements and returns in quarters, newest first), then a daily pass from 05:45 UK (ledger 14 days, the others 60);
+  one createReport a tick, requested reports polled and stored, CANCELLED = no rows, given up after 3 hours; a 403 on a report or
+  on Fulfillment Inbound v2024-03-20 is recorded in `reimb_sync.unavailable` and that source skipped. Raw rows are upserted on a
+  key from Amazon's IDs (`lib/reimb/parse.ts`: reimbursement ID + SKU/order/reason; returns by license plate number; ledger rows by
+  content with #n for identical ones), so a re-read never doubles them. The customer's comments are never read. Inbound plans
+  (`SpApiClient.inboundPlans` …`inboundShipmentItems`) are read once per closed shipment.
+- **Checks** (`lib/reimb/checks.ts`, pure): lost/damaged (ledger adjustment codes M/5 lost, E/6/7/Q damaged, F found; netted FIFO
+  by later found units and warehouse reimbursements, reversals give units back); refunded not returned (Finances refunds on FBA
+  SKUs, less returns from the returns report or the ledger and reimbursements on the order); returns marked damaged by the
+  carrier or warehouse (review only); inbound shortfall (closed shipment, received from the ledger's Receipts with the
+  shipment's FBA15 ID, less inbound reimbursements); FBA fee per unit rising between months by more than the setting (flag, no
+  deadline, your size and weight from the product's Ads settings shown). Waiting periods and claim windows are **Settings →
+  Amazon → Reimbursements** (defaults: lost/damaged 30/60 days, refund 45/105, damaged return 0/60, inbound 15/75 after the
+  last receipt, fee 5% and 3 units a month; with the policy link and a note to check it). Value = units × average sale price
+  (Finances principal ÷ units, SKU then ASIN); unit cost from Stock. Sorted by value, then deadline.
+- **Statuses** (`reconcile`): new claims Open; settled by a reimbursement (or a Filed claim whose case ID appears in a
+  reimbursement) → Reimbursed automatically; settled without one → an Open claim removed, a Filed one dismissed with the reason;
+  Open past its deadline removed; Filed, Reimbursed and Dismissed kept. Dismiss needs a reason; Reopen.
+- **UI**: Money → Profit → **Reimbursements** tab (`/ads/profit?tab=reimbursements`, `components/money/Reimbursements.tsx`):
+  totals (open, £ estimated, deadlines in 7 days, reimbursed last 90 days), the table (type, ASIN/FNSKU/SKU, units, £ and unit
+  cost, evidence with dates and IDs, deadline, status), Copy case text (`caseText`), Mark filed (case ID), Dismiss, Reopen, the
+  pull's progress and what Amazon wouldn't give. API: `GET /api/reimbursements`, `POST /api/reimbursements/refresh`,
+  `GET|POST /api/reimbursements/claims/[id]`, `GET|PUT /api/reimbursements/settings`.
+- **Today**: one Money line when open claims are worth over £10 or a deadline is within 7 days. **Notifications**: kind
+  "Reimbursements", a weekly summary on Monday from 08:00 UK, **off by default** (`DEFAULT_OFF` in `notify.ts`).
+- **MCP**: `get_reimbursements` (read-only; Amazon's text under `detail` as untrusted_text; order IDs left out).
+- **Tests**: `parse.test.ts` (dates, dedupe keys), `checks.test.ts` (each check, netting: found later, already reimbursed,
+  partial, reversal; deadline maths; sorting; statuses), `reimb.test.ts` (the queue end to end against a fake SP-API, 403s,
+  timeouts, auto-Reimbursed by case ID and by netting, dismiss, Today facts, the weekly email), goals/adsGoals/business/mcpTools.
+- Help: `content/help/howto/reimbursements.md`.
+
 ## Navigation reorganised (31 Dec 2026)
 
 Information architecture only; no feature changed. The sidebar (`src/lib/workspaces.ts` NAV, 15 links, no More toggles) is
@@ -726,7 +770,7 @@ Custom**: with no goal set, the rules run through the very same `runRules` call 
 - **Pure** (`src/lib/ads/goals.ts`): `DEFAULT_PRESETS` and `mergePresets`; `resolveGoal(goal, {breakEvenAcos, daysOfCover, fbaStock})`:
   Launch BE × 1.3 capped at 80%, ceiling × 1.25, Bid down only over target × 1.5, Pause and Placement off, budget raise-only, dayparting
   off; Grow BE × 1.0, Harvest/N-gram winner/Bid up/Placement on, Bid down over × 1.2; Profit BE × 0.65, Bid down/Negative/N-gram
-  negative/Pause on, Harvest/N-gram winner/Placement off, Bid up only under target × 0.6, budget cut-only, dayparting cuts only;
+  negative/Pause on, Harvest on (since 7.2), N-gram winner/Placement off, Bid up only under target × 0.6, budget cut-only, dayparting cuts only;
   Defend: Profit elsewhere, exact keywords containing the brand or in the top-10 converting search terms at BE × 1.1 (Bid up at the usual
   × 0.7 on them); Clear stock: BE × 1.5 while days of cover > 120 (editable), Profit at or under it (or unknown), pause-all at FBA 0.
   No BE: the goal's rules, the product's own target. `goalRulesConfig` (a rule the goal switches on that is off in Rules runs in
@@ -1072,6 +1116,8 @@ The HTTP Basic `APP_PASSWORD` gate is gone. `src/proxy.ts` is the one gate on ev
 - **MCP rate limit is per process** (in memory, like the sign-in limit): a restart resets it. The audit table has no pruning yet.
 - **Review tracker**: Amazon's star rating is its own weighted average, not a plain one, and Keepa gives no per-star counts, so a new 1- or 2-star rating is inferred from the rating and count and flagged only when certain from the rounded figures; one that barely moves the average goes unflagged. Keepa's ratings count can lag Amazon's by a day or so, and Keepa noted Amazon stopped showing a separate review count in April 2025 (the count tracked is the ratings count).
 - **Review requests not yet run against Amazon** (written 13 Dec 2026 against mocked responses; the switch is off): unverified are the solicitation actions body (the action's name is read from `_links.actions[].name` or its href, and from `_embedded.actions`), whether the request answers 201 with an empty body, the wording Amazon uses when an order's request is no longer available (matched by /expired|no longer|not available|not eligible|outside/), whether getOrders returns `LatestDeliveryDate` for FBA orders, and whether getOrderItems is allowed without the PII role (it's best effort: ASIN stays empty if not).
+
+- **Reimbursement finder not yet run against the live account** (written 31 Dec 2026 against a fake SP-API): unverified are the ledger report's exact column names and date format, its maximum window (a month is asked for), the adjustment reason codes in use for the UK (M/5 lost, E/6/7/Q damaged, F found), the reimbursement reason names matched (/lost|damaged.*warehouse/, /inbound/), whether Amazon's case ID in the reimbursements report matches the one shown in Case Log, and whether Fulfillment Inbound v2024-03-20 lists shipments made in the older workflow. Refunds go back only 180 days (Profit's Finances backfill), so the refunded-not-returned check can't see older refunds. The reimbursements report gives no shipment ID, so inbound reimbursements are matched by FNSKU only. WS keeps no history of your size and weight, so the fee check can't prove they didn't change.
 
 - **Profit, checked against live data (Dec 2026)**: payouts match Amazon's emails; service fees (subscription, storage, inbound, disposal, coupon) and debt recoveries come undated in v0 and are dated to the day read, so one posted near a settlement's boundary can land in the neighbouring settlement (the settlements check would show a pair of equal and opposite differences). Still unverified are whether the fee amounts in the events include the VAT Amazon charges a non-registered seller (read as included; the setting flips it), the marketplace name multi-channel orders carry (anything not "Amazon.co.uk" is "other"), whether MCF fees come as shipment events or service fees, whether events Amazon defers (DD+7) appear only once released and under which posted date (the 14-day re-read may miss a late one), which adjustment types appear (classified by name), and that payouts reconcile with the proceeds. Returned units are assumed unsellable (no FBA returns report is read). Ad spend counts on the ship date's orders (posted date), not the purchase date. Amounts in another currency are added as if GBP (a notice says so).
 - **Ads auto-apply not yet run for real** (written 14 Dec 2026 against mocked responses; every switch is off). "Changed elsewhere" compares Amazon with the app's own rows, which only the bulk import and WS's own applies update: a bid moved elsewhere and then imported again reads as WS's record, so it isn't flagged. The rules refresh only on days a product is due, and only while Auto-apply is on.

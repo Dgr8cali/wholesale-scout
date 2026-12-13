@@ -2,7 +2,10 @@
 
 import { BanknoteIcon, CalendarIcon, DownloadIcon, PoundSterlingIcon, RefreshCwIcon, WalletIcon, type LucideIcon } from "lucide-react";
 import Link from "next/link";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { Suspense, useCallback, useEffect, useMemo, useState } from "react";
+import { useSearchParams } from "next/navigation";
+import { LinkTabs } from "@/components/ui/link-tabs";
+import { Reimbursements } from "@/components/money/Reimbursements";
 import { toast } from "sonner";
 import { ErrorState } from "@/components/States";
 import { Button } from "@/components/ui/button";
@@ -87,8 +90,36 @@ function Tile({ icon: Icon, label, value, hint, bad }: { icon: LucideIcon; label
   );
 }
 
-/** Ads → Profit: profit per order, per product per week and for the account, from Amazon's financial events. */
+const TABS = [{ href: "/ads/profit", label: "Profit" }, { href: "/ads/profit?tab=reimbursements", label: "Reimbursements" }];
+const ProfitTabs = ({ active }: { active: string }) => <LinkTabs items={TABS} active={active} label="Profit" />;
+
+/** Money → Profit, with its Reimbursements tab (?tab=reimbursements). */
 export default function ProfitPage() {
+  return <Suspense fallback={<TableSkeleton rows={8} columns={8} />}><ProfitTabsPage /></Suspense>;
+}
+
+function ProfitTabsPage() {
+  const tab = useSearchParams().get("tab");
+  if (tab === "reimbursements") return (
+    <div className="space-y-6">
+      <PageHeader
+        title="Reimbursements"
+        crumbs={[{ label: "Money" }, { label: "Profit", href: "/ads/profit" }, { label: "Reimbursements" }]}
+        subtitle="Possible FBA reimbursement claims from Amazon's own reports: lost or damaged stock, refunds not returned, damaged returns, inbound shortfalls and fee changes."
+        info={<>
+          <p>Read-only: WS reads the inventory ledger, reimbursements and customer returns reports (and inbound shipments when the app may), and never files a case. You copy the case text, file it in Seller Central, and mark it Filed.</p>
+          <p>Each check nets what was found later, returned or already reimbursed. The £ estimate is units × your average sale price for the SKU; the unit cost comes from Stock.</p>
+        </>}
+      />
+      <ProfitTabs active="/ads/profit?tab=reimbursements" />
+      <Reimbursements />
+    </div>
+  );
+  return <ProfitMain />;
+}
+
+/** Ads → Profit: profit per order, per product per week and for the account, from Amazon's financial events. */
+function ProfitMain() {
   const [data, setData] = useState<Data | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
@@ -190,6 +221,7 @@ export default function ProfitPage() {
           <Button variant="ghost" asChild><a href="/api/profit/export?table=weekly" download><DownloadIcon /> Weekly CSV</a></Button>
         </>}
       />
+      <ProfitTabs active="/ads/profit" />
 
       <div role="status" className="space-y-1 text-sm text-muted-foreground">
         {!s.configured && <p className="text-danger">SP-API isn&apos;t set up on the server (SPAPI_*): nothing can be read.</p>}

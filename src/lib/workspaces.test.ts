@@ -65,12 +65,12 @@ describe("navigation", () => {
 
   it("lists every page's own tabs for ⌘K, and Settings' four tabs with their sections", () => {
     const hrefs = PAGE_TABS.map((t) => t.href);
-    for (const h of ["/ads/keywords?tab=finder", "/ads/keywords?tab=ngrams", "/ads/keywords?tab=negatives", "/ads/automation?tab=settings", "/ads/automation?tab=goals", "/ads/automation?tab=dayparting", "/ads/automation?tab=review", "/ads/launch?tab=imports", "/ads/proposals?tab=log", "/suppliers?type=quotes", "/settings?tab=amazon-ads"]) expect(hrefs, h).toContain(h);
+    for (const h of ["/ads/keywords?tab=finder", "/ads/keywords?tab=ngrams", "/ads/keywords?tab=negatives", "/ads/automation?tab=settings", "/ads/automation?tab=goals", "/ads/automation?tab=dayparting", "/ads/automation?tab=review", "/ads/launch?tab=imports", "/ads/proposals?tab=log", "/suppliers?type=quotes", "/settings?tab=amazon-ads", "/settings?tab=reimbursements", "/ads/profit?tab=reimbursements"]) expect(hrefs, h).toContain(h);
     expect(PAGE_TABS.find((t) => t.href === "/ads/automation?tab=review")?.label).toBe("Monthly AI review");
     expect(SETTINGS_GROUPS.map((g) => [g.label, g.sections.map((s) => s.id)])).toEqual([
       ["General", ["business", "appearance", "security", "notifications"]],
       ["Sourcing", ["gates", "score", "fees", "profiles", "waived", "ip", "filters", "pl"]],
-      ["Amazon", ["amazon-ads", "reviews"]],
+      ["Amazon", ["amazon-ads", "reviews", "reimbursements"]],
       ["Stock", ["stock"]],
     ]);
     expect(settingsGroupOf("ip")?.id).toBe("sourcing");

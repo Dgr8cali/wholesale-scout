@@ -20,7 +20,7 @@ import { applyEdits, previewEdits } from "./adsEdit";
 import { queueExact } from "./adsKeywords";
 import { decide, goalPreview, listProposals, refreshProposals, rulesConfig, saveRule } from "./adsRules";
 import { GOAL_LABEL, GOALS, type Goal } from "../ads/goals";
-import { setProductGoal } from "./adsGoals";
+import { assertGoalAllowed, setProductGoal } from "./adsGoals";
 import { pullStatus } from "./adsApiPulls";
 import { db, must, selectAll } from "./db";
 import { daypartOverview, daypartSettings } from "./daypart";
@@ -28,6 +28,8 @@ import { keywordFinder } from "./keywordFinder";
 import { listingsOverview, listingWatch, openListingAlerts } from "./listingWatch";
 import type { McpAuth } from "./mcpAuth";
 import { profitResult } from "./profit";
+import { reimbOverview } from "./reimb";
+import { CLAIM_TYPES } from "../reimb/checks";
 import { reviewOverview } from "./reviewRequests";
 import { stockForAsins, type AsinStock } from "./stock";
 import { redact } from "./secrets";
@@ -277,6 +279,27 @@ const readTools: ToolDef[] = [
     },
   },
   {
+    name: "get_reimbursements", title: "FBA reimbursements", write: false, changesAmazon: false,
+    description: `Possible FBA reimbursement claims WS found in Amazon's reports (lost or damaged in a warehouse, refunded but not returned, returns marked damaged for review, inbound shortfalls, FBA fee rises): totals, and the claims by value then deadline, with type, ASIN/FNSKU/SKU, units, £ estimate (units × average sale price), unit cost, deadline, status (open, filed, reimbursed, dismissed) and evidence. WS never files a case: the seller does, in Seller Central. Amazon's text in the evidence is wrapped as untrusted_text; order IDs are left out. ${READ}`,
+    input: { status: z.enum(["open", "filed", "reimbursed", "dismissed", "all"]).default("open"), type: z.enum(CLAIM_TYPES).optional(), limit: limitArg(25, 100), offset: offsetArg },
+    run: async (a, ctx) => {
+      const o = await reimbOverview(ctx.now ?? new Date());
+      const noOrder = (t: string) => t.replace(/\b\d{3}-\d{7}-\d{7}\b/g, "[order]");
+      const list = o.claims.filter((c) => (a.status === "all" || c.status === a.status) && (!a.type || c.type === a.type)).map((c) => ({
+        id: c.id, type: c.type, type_label: c.typeLabel, asin: c.asin, fnsku: c.fnsku, sku: c.sku, units: c.units, value_gbp: c.value,
+        unit_price_gbp: c.unitPrice, unit_cost_gbp: c.unitCost, event_date: c.eventDate, claim_from: c.claimFrom, deadline: c.deadline, days_left: c.daysLeft,
+        status: c.status, reason: c.statusReason, case_id: c.caseId, reimbursement_id: c.reimbursementId,
+        detail: [noOrder(c.evidence.summary), ...c.evidence.facts.filter((f) => !/order/i.test(f.label)).map((f) => `${f.label}: ${f.value}`)],
+      }));
+      return {
+        totals: { open: o.totals.open, open_value_gbp: o.totals.openValue, filed: o.totals.filed, deadline_within_7_days: o.totals.dueIn7, reimbursed_last_90_days_gbp: o.totals.reimbursed90 },
+        by_type: o.byType.map((b) => ({ type: b.type, open: b.open, value_gbp: b.value })),
+        sync: { pass: o.sync.pass, last_read: o.sync.lastFinishedAt, unavailable: Object.keys(o.sync.unavailable), stored: o.sync.stats.stored ?? null },
+        ...page(list, a.limit as number, a.offset as number),
+      };
+    },
+  },
+  {
     name: "get_review_status", title: "Review requests", write: false, changesAmazon: false,
     description: `Amazon's "Request a Review" automation: on or off, the last run, how many were sent this week and month, waiting, expired and errors. No buyer data. ${READ}`,
     input: {},
@@ -454,7 +477,7 @@ const writeTools: ToolDef[] = [
   },
   {
     name: "set_product_goal", title: "Set a product's goal (preview, then set)", write: true, changesAmazon: false,
-    description: `Set a product's Ads goal: custom (today's values), launch, grow, profit, defend or clear_stock. A goal sets the target ACoS from the product's break-even ACoS, the rules' bid limits and which rules act, the budget direction and dayparting; the safety limits (kill switch, bid floor/ceiling, budget cap, largest move, cool-off) still win. Two steps: call with asin and goal to get a preview (old vs new target, limits, rules, budget behaviour and the proposals the rules would make now) and a preview_id; then call again with only preview_id to set it (within ${PREVIEW_MINUTES} minutes). ${WS_ONLY} It changes what the rules propose and what Auto applies from the next refresh: get the user's explicit yes.`,
+    description: `Set a product's Ads goal: custom (today's values), launch, grow, profit, defend (your own brand only: the product marked as own brand, or its listing's brand on Settings → Business → My brands) or clear_stock. A goal sets the target ACoS from the product's break-even ACoS, the rules' bid limits and which rules act, the budget direction and dayparting; the safety limits (kill switch, bid floor/ceiling, budget cap, largest move, cool-off) still win. Two steps: call with asin and goal to get a preview (old vs new target, limits, rules, budget behaviour and the proposals the rules would make now) and a preview_id; then call again with only preview_id to set it (within ${PREVIEW_MINUTES} minutes). ${WS_ONLY} It changes what the rules propose and what Auto applies from the next refresh: get the user's explicit yes.`,
     input: {
       preview_id: z.string().uuid().optional().describe("Set the goal of this preview (second step). Give nothing else."),
       asin: asinArg.optional(),
@@ -474,6 +497,8 @@ const writeTools: ToolDef[] = [
         return { asin: r.asin, from: r.from, to: r.to, changed: r.changed, proposals_refreshed: refreshed, sent_to_amazon: false };
       }
       if (!a.asin || !a.goal) throw new Error("Give asin and goal for a preview, or preview_id to set a previewed goal");
+      // Defend is only for your own brand: said plainly, before any preview.
+      await assertGoalAllowed(a.asin as string, a.goal as Goal);
       const pv = await goalPreview(a.asin as string, a.goal as Goal);
       const side = (x: typeof pv.from) => ({
         goal: x.goal, goal_label: x.label, target_acos_pct: r2(x.targetAcos * 100), bid_floor: x.bidFloor, bid_ceiling: x.bidCeiling, rule_ceiling_multiple: x.ruleCeilingMult,
