@@ -57,7 +57,7 @@ const message = (e: unknown) => {
 
 interface ShareReport {
   report_id: string; week_start: string; week_end: string; account_id: string; status: "pending" | "done" | "failed"; amazon_status: string | null;
-  requested_at: string; checked_at: string | null; next_check_at: string; attempts: number; done_at: string | null; rows: number | null; scale: string | null; error: string | null;
+  requested_at: string; checked_at: string | null; next_check_at: string; attempts: number; done_at: string | null; rows: number | null; scale: string | null; error: string | null; ad_products?: string[] | null; file_rows?: number | null;
   /** Step 7.9a: the last tick's outcome on this report, Amazon's status and code, consecutive 429/5xx retries. */
   last_outcome?: string | null; http_status?: number | null; amazon_code?: string | null; retries?: number | null;
 }
@@ -108,7 +108,7 @@ async function poll(r: ShareReport, f: Fetch, now: Date): Promise<string> {
     must(await db().from("ads_search_term_share").delete().eq("week_start", week), "clear week");
     const rows = parsed.rows.map((x) => ({ week_start: week, search_term: x.term, impression_share: x.share, impression_rank: x.rank, raw_share: x.rawShare, report_id: r.report_id, fetched_at: iso(now) }));
     for (const c of chunks(rows, 500)) if (c.length) must(await db().from("ads_search_term_share").upsert(c, { onConflict: "week_start,search_term" }), "save impression share");
-    await patch({ status: "done", amazon_status: "COMPLETED", rows: rows.length, scale: parsed.scale, done_at: iso(now), error: null, last_outcome: "done", http_status: 200, amazon_code: null, retries: 0 });
+    await patch({ status: "done", amazon_status: "COMPLETED", rows: rows.length, scale: parsed.scale, ad_products: parsed.adProducts, file_rows: parsed.fileRows, done_at: iso(now), error: null, last_outcome: "done", http_status: 200, amazon_code: null, retries: 0 });
     await recordTick(JOB, { outcome: "done", httpStatus: 200, message: `${rows.length} search terms stored from ${file} (scale: ${parsed.scale})`, detail }, now);
     return "done";
   } catch (e) {
