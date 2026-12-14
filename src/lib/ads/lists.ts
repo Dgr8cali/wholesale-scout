@@ -9,8 +9,14 @@ export interface KeywordLists { whitelist: string[]; blacklist: string[] }
 export interface ProductLists extends KeywordLists { useAccount: boolean }
 export const EMPTY_LISTS: KeywordLists = { whitelist: [], blacklist: [] };
 
-/** Lower case, punctuation out, single spaces: "Pill-Box!" and "pill box" are one term. */
-export const normTerm = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}\s]/gu, " ").replace(/\s+/g, " ").trim();
+/**
+ * The one key every search term is merged on (market share, Brand Analytics SQP and Top Search Terms, ads search
+ * terms, keywords, reverse ASIN): Unicode NFKC (full-width "ｐｉｌｌ" → "pill", ligatures, non-breaking spaces),
+ * zero-width and other invisible format characters removed (not turned into spaces), lower case, punctuation out,
+ * single spaces, trimmed. "Pill-Box!" and "pill box" are one term; "seatbelts" and "seat belts" stay two (Amazon
+ * reports them as two searches).
+ */
+export const normTerm = (s: string) => s.normalize("NFKC").replace(/\p{Cf}/gu, "").toLowerCase().replace(/[^\p{L}\p{N}\s]/gu, " ").replace(/\s+/g, " ").trim();
 
 /** One term per line or comma, normalised, no repeats. */
 export function parseList(text: string | string[]): string[] {

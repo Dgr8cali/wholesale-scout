@@ -19,7 +19,7 @@ import {
   buildFinder, isAsinTerm, lastCompleteWeek, parseSqp, recentWeeks, termWindows, tooBroad, TopTermsScanner,
   type FinderRow, type TooBroad, type KeywordRec, type SqpRow, type TermFact, type TopTermRow, type WindowDays,
 } from "../keywords/finder";
-import { assertWeek, inTopTermsWindow, topTermsWeeks, TOP_TERMS_WEEKS } from "../keywords/reverseAsin";
+import { assertWeek, inTopTermsWindow, topTermsWeeks, TOP_TERMS_WEEKS, TOP_TERMS_WINDOW } from "../keywords/reverseAsin";
 import { asinOption, sqpBatches, SQP_ASIN_CHARS, VISIBILITY_WEEKS } from "../keywords/visibility";
 import { getSpApi, type SpApiClient } from "../spapi/client";
 import { loadAll } from "./ads";
@@ -195,6 +195,29 @@ async function storeSqp(sp: SpApiClient, documentId: string): Promise<{ n: numbe
 export const BA_GRACE_DAYS = 7;
 const DAY_MS = 24 * 60 * 60_000;
 export const daySinceClose = (weekStart: string, now: Date) => Math.floor((now.getTime() - (Date.parse(`${weekStart}T00:00:00Z`) + 7 * DAY_MS)) / DAY_MS) + 1;
+/**
+ * When a report kind is next asked for, from the earliest time its retry is allowed: SQP on the next tick after
+ * that; Top Search Terms only in the night window (02:00–05:00 UK), so the next 02:00 UK at or after it.
+ */
+export function nextTryAt(kind: ReportRow["kind"], allowedFrom: Date): Date {
+  const at = new Date(Math.ceil(allowedFrom.getTime() / 60_000) * 60_000);
+  if (kind !== "top_terms" || inTopTermsWindow(ukMinutes(at))) return at;
+  let t = new Date(at.getTime() + ((TOP_TERMS_WINDOW.from - ukMinutes(at) + 1440) % 1440) * 60_000);
+  // A clock change between now and then moves 02:00 UK by an hour.
+  if (ukMinutes(t) !== TOP_TERMS_WINDOW.from) t = new Date(t.getTime() + (TOP_TERMS_WINDOW.from - ukMinutes(t)) * 60_000);
+  return t;
+}
+
+/** "waiting for Amazon (day N of 7): sqp week of … (next try 15 Dec 00:01), top_terms week of … (next try 15 Dec 02:00)"; the job's next try is the soonest. */
+function waitingLine(ws: { what: string; n: number; next: Date }[]) {
+  const uniq = [...new Map(ws.map((w) => [w.what, w])).values()].sort((a, b) => a.next.getTime() - b.next.getTime());
+  const at = (d: Date) => d.toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", timeZone: "Europe/London" });
+  return {
+    message: `waiting for Amazon (day ${Math.max(...uniq.map((w) => w.n))} of ${BA_GRACE_DAYS}): ${uniq.map((w) => `${w.what} (next try ${at(w.next)} UK)`).join(", ")} not published yet`,
+    retries: 0, nextRetryAt: iso(uniq[0].next),
+  };
+}
+
 /** Amazon's own FATAL (not WS failing to read the file). */
 const amazonFatal = (r: Pick<ReportRow, "status" | "error">) => r.status === "FATAL" && !(r.error ?? "").startsWith("Reading the report");
 
@@ -276,7 +299,7 @@ export async function advanceKeywordFinder(opts: Opts = {}): Promise<FinderTick>
           } else if (g.status === "FATAL" && daySinceClose(day(r.week_start), now) >= 1 && daySinceClose(day(r.week_start), now) < BA_GRACE_DAYS) {
             // Not published yet: asked again 24 hours after this request, up to day 7.
             const n = daySinceClose(day(r.week_start), now);
-            const next = new Date(Date.parse(r.requested_at) + RETRY_MS + POLL_EVERY_MS);
+            const next = nextTryAt(r.kind, new Date(Date.parse(r.requested_at) + RETRY_MS + POLL_EVERY_MS));
             ba.notYet.push({ what: `${r.kind} week of ${day(r.week_start)}`, n, next });
             await setReport(r.report_id, { status: "FATAL", checked_at: iso(now), rows: 0, error: `Amazon hasn't published this week yet (day ${n} of ${BA_GRACE_DAYS}); asked again in 24 hours` });
           } else if (g.status === "CANCELLED" || g.status === "FATAL") {
@@ -293,7 +316,7 @@ export async function advanceKeywordFinder(opts: Opts = {}): Promise<FinderTick>
           const n = daySinceClose(day(r.week_start), now);
           if (!amazonFatal(r) || (r.error ?? "").includes(`still FATAL`) || n < 1 || n > BA_GRACE_DAYS) continue;
           if (reports.some((x) => x !== r && x.kind === r.kind && x.asin === r.asin && day(x.week_start) === day(r.week_start) && x.requested_at > r.requested_at)) continue;
-          ba.waitingOn.push({ what: `${r.kind} week of ${day(r.week_start)}`, n, next: new Date(Date.parse(r.requested_at) + RETRY_MS + POLL_EVERY_MS) });
+          ba.waitingOn.push({ what: `${r.kind} week of ${day(r.week_start)}`, n, next: nextTryAt(r.kind, new Date(Date.parse(r.requested_at) + RETRY_MS + POLL_EVERY_MS)) });
         }
         // 2. One missing report: SQP for your own-brand ASINs, in batches within Amazon's 200 characters,
         // each week (newest first); then Top Search Terms.
@@ -350,14 +373,12 @@ export async function advanceKeywordFinder(opts: Opts = {}): Promise<FinderTick>
       } else if (ba.failed.length) {
         await recordTick("brand_analytics", { outcome: "failed", message: `Amazon: ${ba.failed.join("; ")}`, detail: ba.polled.join("; ") }, now);
       } else if (ba.notYet.length) {
-        const w = ba.notYet[0];
-        await recordTick("brand_analytics", { outcome: "waiting", message: `waiting for Amazon (day ${w.n} of ${BA_GRACE_DAYS}): ${ba.notYet.map((x) => x.what).join(", ")} not published yet`, retries: 0, nextRetryAt: iso(w.next), detail: ba.polled.join("; ") }, now);
+        await recordTick("brand_analytics", { outcome: "waiting", ...waitingLine(ba.notYet), detail: ba.polled.join("; ") }, now);
       } else if (ba.polled.length) {
         const done = ba.polled.every((x) => /DONE$/.test(x));
         await recordTick("brand_analytics", { outcome: done ? "done" : "waiting", message: retried.length ? `${retried.length} retr${retried.length === 1 ? "y" : "ies"} on ${lastRetry!.status}` : null, detail: ba.polled.join("; ") }, now);
       } else if (ba.waitingOn.length) {
-        const w = ba.waitingOn[0];
-        await recordTick("brand_analytics", { outcome: "waiting", message: `waiting for Amazon (day ${w.n} of ${BA_GRACE_DAYS}): ${[...new Set(ba.waitingOn.map((x) => x.what))].join(", ")} not published yet`, retries: 0, nextRetryAt: iso(w.next) }, now);
+        await recordTick("brand_analytics", { outcome: "waiting", ...waitingLine(ba.waitingOn) }, now);
       } else {
         await touchTick("brand_analytics", now);
       }

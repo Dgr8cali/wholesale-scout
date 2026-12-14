@@ -165,3 +165,15 @@ describe("market share: ranking and product targets (Step 7.9a)", () => {
     expect(r.summary.weightedPaid).toBe(10);
   });
 });
+
+describe("market share: one row per normalised term (Step 7.9a)", () => {
+  it("copies differing only in case, spacing, NFKC or zero-width characters merge; \"seatbelts\" stays its own search", () => {
+    const ad = (term: string, impressions: number) => ({ week: W4, term, campaign: "c1", impressions, clicks: 0, orders: 0 });
+    const r = marketShare(base({
+      hasBrandAnalytics: false,
+      adTerms: [ad("dog seat belts for cars uk", 300), ad("Dog Seat Belts for cars UK ", 91), ad("dog seat​ belts for cars uk", 0), ad("dog seatbelts for cars uk", 27)],
+      paid: [{ week: W4, term: "ｄｏｇ seat belts for cars uk", share: 2, rank: 9 }],
+    }));
+    expect(r.terms.map((t) => [t.term, t.adImpressions, t.paid.share])).toEqual([["dog seat belts for cars uk", 391, 2], ["dog seatbelts for cars uk", 27, 0]]);
+  });
+});

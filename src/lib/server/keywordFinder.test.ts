@@ -11,7 +11,7 @@ vi.mock("../adsapi/recommendations", () => ({
     return [{ keyword: "pill organiser", matchType: "exact", rank: 1, bid: 0.85, bidLow: 0.6, bidHigh: 1.2, impressionShare: null, impressionRank: null }];
   }),
 }));
-import { advanceKeywordFinder, keywordFinder, needsReport } from "./keywordFinder";
+import { advanceKeywordFinder, keywordFinder, needsReport, nextTryAt } from "./keywordFinder";
 
 const A = "B0H9ZKYYHZ", B = "B0HM8FBX3T";
 // Saturday 12 Dec 2026, 09:00 UK: the latest complete week is 29 Nov – 5 Dec.
@@ -410,7 +410,7 @@ describe("Brand Analytics FATAL for a week Amazon hasn't published (Step 7.9a)",
     const f = fakeSp();
     f.status.set("r6", { status: "FATAL", documentId: null });
     await advanceKeywordFinder({ now, sp: f.sp, ads: noAds });
-    expect(job()).toMatchObject({ outcome: "waiting", message: `waiting for Amazon (day 2 of 7): sqp week of ${WEEK} not published yet`, next_retry_at: "2026-12-15T00:11:00.000Z" });
+    expect(job()).toMatchObject({ outcome: "waiting", message: `waiting for Amazon (day 2 of 7): sqp week of ${WEEK} (next try 15 Dec, 00:11 UK) not published yet`, next_retry_at: "2026-12-15T00:11:00.000Z" });
     expect(db.tables.kw_reports.find((r) => r.report_id === "r6")).toMatchObject({ status: "FATAL", error: "Amazon hasn't published this week yet (day 2 of 7); asked again in 24 hours" });
   });
 
@@ -425,9 +425,20 @@ describe("Brand Analytics FATAL for a week Amazon hasn't published (Step 7.9a)",
 
   it("between the daily tries, the status line still says waiting (day N of 7), not failed", async () => {
     const now = new Date("2026-12-14T10:40:00Z");
-    db.tables.kw_reports = [...sqpSettled([A, B], now), row({ requested_at: "2026-12-14T00:00:06Z", error: "Amazon couldn't make the report" })];
+    // The live case of 14 Dec 2026: Top Search Terms asked 13 Dec 15:25, SQP 14 Dec 00:00, both FATAL.
+    db.tables.kw_reports = [...sqpSettled([A, B], now), row({ requested_at: "2026-12-14T00:00:06Z", error: "Amazon couldn't make the report" }),
+      row({ report_id: "t6", kind: "top_terms", asin: "", asins: null, requested_at: "2026-12-13T15:25:08.955Z", error: "Amazon couldn't make the report" })];
     db.tables.amazon_job_status = [{ job: "brand_analytics", outcome: "failed", message: "Amazon: sqp 2026-12-06: FATAL" }];
     await advanceKeywordFinder({ now, sp: fakeSp().sp, ads: noAds });
-    expect(job()).toMatchObject({ outcome: "waiting", message: `waiting for Amazon (day 2 of 7): sqp week of ${WEEK} not published yet`, next_retry_at: "2026-12-15T00:01:06.000Z" });
+    // SQP: daily, the first tick 24 hours after its request. Top Search Terms: not 15:27 today but 02:00 UK, the night window.
+    expect(job()).toMatchObject({ outcome: "waiting", message: `waiting for Amazon (day 2 of 7): sqp week of ${WEEK} (next try 15 Dec, 00:02 UK), top_terms week of ${WEEK} (next try 15 Dec, 02:00 UK) not published yet`, next_retry_at: "2026-12-15T00:02:00.000Z" });
+  });
+
+  it("next try per report's own schedule, across the clock change", () => {
+    expect(nextTryAt("sqp", new Date("2026-12-14T15:26:08Z")).toISOString()).toBe("2026-12-14T15:27:00.000Z");
+    expect(nextTryAt("top_terms", new Date("2026-12-14T15:26:08Z")).toISOString()).toBe("2026-12-15T02:00:00.000Z");
+    expect(nextTryAt("top_terms", new Date("2026-12-15T03:10:00Z")).toISOString()).toBe("2026-12-15T03:10:00.000Z"); // inside the window
+    expect(nextTryAt("top_terms", new Date("2027-07-01T12:00:00Z")).toISOString()).toBe("2027-07-02T01:00:00.000Z"); // BST: 02:00 UK = 01:00 UTC
+    expect(nextTryAt("top_terms", new Date("2027-03-27T12:00:00Z")).toISOString()).toBe("2027-03-28T01:00:00.000Z"); // the night the clocks go forward
   });
 });
