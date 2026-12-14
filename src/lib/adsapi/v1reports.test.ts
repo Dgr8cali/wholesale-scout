@@ -108,6 +108,19 @@ describe("Ads API v1 impression share report (Step 7.9)", () => {
   });
 });
 
+describe("the first live file (13 Dec 2026): 59 rows dropped as another ad product", () => {
+  it("keeps rows whatever their Sponsored Products label, drops only Brands or Display, and reports the labels", () => {
+    const p = parseImpressionShare([
+      { adProduct: { value: "SPONSORED_PRODUCT" }, searchTerm: { value: "pill box" }, metric: { impressionShare: 0.1 } },
+      { adProduct: { value: "sp" }, searchTerm: { value: "pill case" }, metric: { impressionShare: 0.2 } },
+      { adProduct: { value: "SPONSORED_BRANDS" }, searchTerm: { value: "pill tray" }, metric: { impressionShare: 0.3 } },
+      { adProduct: { value: "SPONSORED_DISPLAY" }, searchTerm: { value: "pill dish" }, metric: { impressionShare: 0.4 } },
+    ]);
+    expect(p.rows.map((r) => r.term)).toEqual(["pill box", "pill case"]);
+    expect(p).toMatchObject({ fileRows: 4, otherProduct: 2, adProducts: ["SPONSORED_PRODUCT", "sp", "SPONSORED_BRANDS", "SPONSORED_DISPLAY"] });
+  });
+});
+
 describe("Amazon's 400016 (no time dimension)", () => {
   it("keeps the HTTP status, Amazon's code and its words, as a plain body or an error list (207)", async () => {
     const plain = new Response(JSON.stringify({ code: "400016", message: NO_TIME_DIMENSION }), { status: 400 });

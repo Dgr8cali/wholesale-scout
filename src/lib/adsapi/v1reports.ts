@@ -180,18 +180,19 @@ const field = (r: Record<string, unknown>, name: string): unknown => {
 };
 /** A row's field names, one level of nesting shown as dots (names only, never values): for the job's log. */
 const fieldNames = (r: Record<string, unknown> | undefined) => !r ? [] : Object.entries(r).flatMap(([k, v]) => (v && typeof v === "object" && !Array.isArray(v) ? Object.keys(v).map((x) => `${k}.${x}`) : [k]));
-const SP = /^(SP|SPONSORED_?PRODUCTS?)$/i;
+// The report's filter already asks for Sponsored Products only, and the first live file (13 Dec 2026) labelled its
+// 59 rows with a value other than SP/SPONSORED_PRODUCTS: so only rows plainly for Brands or Display are dropped.
+const OTHER_PRODUCT = /BRAND|DISPLAY|^SB$|^SD$|^DSP$|VIDEO|TV/i;
 const num = (v: unknown) => (v == null || v === "" || !Number.isFinite(Number(String(v).replace(/%$/, ""))) ? null : Number(String(v).replace(/%$/, "")));
 
 /**
  * The report's rows as % (25 = 25%), one per normalised search term. Amazon types the share as
  * PERCENTAGE without saying whether 25% comes as 0.25 or 25 (not yet seen in a live file): when every
  * share in the file is at most 1 it is read as a fraction (×100), else as a percentage. A term that comes
- * twice keeps its larger share and better (smaller) rank. Rows for another ad product are dropped (SP or
- * SPONSORED_PRODUCTS kept). The file's row count and field names come back too, so an empty or unreadable file is logged.
+ * twice keeps its larger share and better (smaller) rank. Rows plainly for Brands or Display are dropped. The file's row count and field names come back too, so an empty or unreadable file is logged.
  */
-export function parseImpressionShare(rows: Record<string, unknown>[]): { rows: ShareRow[]; scale: ShareScale; fileRows: number; otherProduct: number; fields: string[] } {
-  const sp = rows.filter((r) => { const p = field(r, "adProduct.value"); return p == null || SP.test(String(p)); });
+export function parseImpressionShare(rows: Record<string, unknown>[]): { rows: ShareRow[]; scale: ShareScale; fileRows: number; otherProduct: number; fields: string[]; adProducts: string[] } {
+  const sp = rows.filter((r) => { const p = field(r, "adProduct.value"); return p == null || !OTHER_PRODUCT.test(String(p)); });
   const raw = sp
     .map((r) => ({ term: normTerm(String(field(r, "searchTerm.value") ?? "")), share: num(field(r, "metric.impressionShare")), rank: num(field(r, "metric.impressionShareRank")) }))
     .filter((r) => r.term);
@@ -206,6 +207,6 @@ export function parseImpressionShare(rows: Record<string, unknown>[]): { rows: S
     if (share != null && (cur.share == null || share > cur.share)) { cur.share = share; cur.rawShare = r.share; }
     if (rank != null && (cur.rank == null || rank < cur.rank)) cur.rank = rank;
   }
-  return { rows: [...by.values()], scale, fileRows: rows.length, otherProduct: rows.length - sp.length, fields: fieldNames(rows[0]) };
+  return { rows: [...by.values()], scale, fileRows: rows.length, otherProduct: rows.length - sp.length, fields: fieldNames(rows[0]), adProducts: [...new Set(rows.map((r) => field(r, "adProduct.value")).filter((v) => v != null).map(String))].slice(0, 5) };
 }
 

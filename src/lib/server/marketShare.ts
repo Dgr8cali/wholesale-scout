@@ -101,7 +101,7 @@ async function poll(r: ShareReport, f: Fetch, now: Date): Promise<string> {
       return "waiting";
     }
     const parsed = parseImpressionShare(await downloadV1Parts(st.urls, f));
-    const file = `${parsed.fileRows} row${parsed.fileRows === 1 ? "" : "s"} in Amazon's file${parsed.otherProduct ? ` (${parsed.otherProduct} for another ad product)` : ""}`;
+    const file = `${parsed.fileRows} row${parsed.fileRows === 1 ? "" : "s"} in Amazon's file${parsed.otherProduct ? ` (${parsed.otherProduct} for another ad product)` : ""}${parsed.adProducts.length ? `; adProduct ${parsed.adProducts.join(", ")}` : ""}`;
     // Rows WS couldn't read are a failure, not an empty week: the week is asked for again and the field names are logged.
     if (parsed.fileRows > parsed.otherProduct && !parsed.rows.length) return await fail(`${file}, but none could be read (fields: ${parsed.fields.join(", ")})`);
     const week = day(r.week_start);
