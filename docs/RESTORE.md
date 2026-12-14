@@ -148,4 +148,15 @@ KaliStudio's files are under `files/kalistudio/` and `files/systemd/` (units go 
 
 ### First restore test
 
-_Filled in after the first run._
+14 Dec 2026, 18:40 UK, from snapshot `7c886fb2` (the first nightly, run by hand at 18:39 UK), on the live server, alongside the running app:
+
+| Step | Time |
+|---|---|
+| Nightly backup (dump, local copy, upload to R2) | 22 s; 239 MB of dumps and files, 56 MiB in R2 after compression (4.3×), 50 MB local copy |
+| Restore from R2 (`restic restore`, 303 files, 239 MiB) | 5 s |
+| Scratch Postgres start with the config volume, roles, `pg_restore` of both databases, counts | 34 s |
+| **Whole restore test** | **39 s** |
+
+Result: **185 of 185 tables** restored with exactly the backup's row counts, and the same as live at the time (largest: offers 24,994, results 21,052, products 11,467, brand_products 10,657). `pg_restore` errors: 0. Roles: 14 "already exists" errors for roles the image makes itself (expected). The vault holds no secrets yet (0/0), so decryption was checked by key instead: the backed-up `pgsodium_root.key` has the same SHA-256 as the live one. Database size 196 MB.
+
+A full restore onto a new server adds installing Docker, cloning the repository, pulling the Supabase images and starting the rest of the stack: allow about an hour, most of it the image pulls.
