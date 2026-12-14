@@ -21,6 +21,8 @@ import { restockNow } from "./restock";
 import { duplicateReceipts } from "./stockDuplicates";
 import { listingScores } from "./listingOptimiser";
 import { amazonWatchFacts } from "./amazonWatch";
+import { backupFacts } from "./backups";
+import type { BackupProblem } from "../backups";
 import { competitorFacts } from "./competitors";
 import { defenceFacts } from "./reverseAsin";
 import { visibilityFacts } from "./visibility";
@@ -100,6 +102,8 @@ export interface TodayFacts {
   defence?: { asin: string; title: string | null; count: number; summary: string }[];
   /** Search visibility alerts (Step 7.8): unseen, by product. */
   visibility?: { asin: string; title: string | null; count: number; summary: string }[];
+  /** Backup problems (Step 8.0): a failed or stale backup, a failed or overdue restore test (absent before the migration). */
+  backups?: BackupProblem[];
   amazon?: { changes: { id: string; source: string; label: string; detectedAt: string; added: number; removed: number }[]; recheck: { id: string; rule: string }[] };
   /** Money → Profit → Reimbursements: open possible claims (absent before the migration). */
   money?: { reimb: { open: number; value: number; dueIn7: number; nearest: string | null } | null };
@@ -421,6 +425,12 @@ export function buildSteps(f: TodayFacts, now: Date): NextStep[] {
       cta: { label: "Open Competitors", href: `/products/${c.asin}?tab=competitors` },
       fingerprint: `${c.count}:${c.summary}`,
     });
+  }
+
+  /* ---------- Backups ---------- */
+  for (const b of f.backups ?? []) {
+    out.push({ id: `system:backup:${b.kind}`, workspace: "System", title: b.title, why: b.why, minutes: 15, priority: 0, since: b.since,
+      cta: { label: "How to check a backup", href: "/help/howto/backups" }, fingerprint: b.key });
   }
 
   /* ---------- Amazon rules ---------- */
@@ -749,7 +759,8 @@ export async function gatherFacts(now = new Date()): Promise<{ facts: TodayFacts
   const competitors = await safe(competitorFacts(now), []);
   const defence = await safe(defenceFacts(now), []);
   const visibility = await safe(visibilityFacts(now), []);
-  const facts: TodayFacts = { system, ads, stock, money: { reimb }, pl, wholesale: w.facts, listings, amazon, competitors, defence, visibility };
+  const backups = await safe(backupFacts(now), null);
+  const facts: TodayFacts = { system, ads, stock, money: { reimb }, pl, wholesale: w.facts, listings, amazon, competitors, defence, visibility, ...(backups ? { backups } : {}) };
   return {
     facts,
     numbers: {

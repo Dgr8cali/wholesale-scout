@@ -1,0 +1,9 @@
+[Unit]
+Description=Wholesale Scout restore test, first Sunday of the month at 04:30 UK time
+
+[Timer]
+OnCalendar=Sun *-*-01..07 04:30:00 Europe/London
+Persistent=true
+
+[Install]
+WantedBy=timers.target

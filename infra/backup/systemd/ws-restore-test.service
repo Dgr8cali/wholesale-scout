@@ -1,0 +1,11 @@
+[Unit]
+Description=Wholesale Scout monthly restore test (newest R2 snapshot into a throwaway container)
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=%h/wholesale-scout/infra/backup/restore-test.sh
+Nice=19
+IOSchedulingClass=idle
+TimeoutStartSec=2h

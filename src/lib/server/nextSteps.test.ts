@@ -307,3 +307,16 @@ describe("Money: reimbursements", () => {
     expect(ids(buildSteps(facts({ money: { reimb: null } }), NOW))).not.toContain("money:reimbursements");
   });
 });
+
+describe("Backups", () => {
+  it("each backup problem is a System step linking to the backups help page", () => {
+    const f = { ...facts(), backups: [{ key: "r2:failed:2026-10-20T02:20:00Z", kind: "r2" as const, title: "Offsite backup (R2) failed", why: "boom", since: "2026-10-20T02:20:00Z" }] };
+    const s = one(f, "system:backup:r2");
+    expect(s.workspace).toBe("System");
+    expect(s.priority).toBe(0);
+    expect(s.cta?.href).toBe("/help/howto/backups");
+  });
+  it("no backups facts (before the migration) give no step", () => {
+    expect(ids(buildSteps(facts(), NOW)).some((i) => i.startsWith("system:backup"))).toBe(false);
+  });
+});

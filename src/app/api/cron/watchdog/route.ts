@@ -21,6 +21,7 @@ import { advanceGoalPhases } from "@/lib/server/adsGoals";
 import { advanceRestock } from "@/lib/server/restock";
 import { advanceAmazonWatch } from "@/lib/server/amazonWatch";
 import { advanceCompetitors } from "@/lib/server/competitors";
+import { advanceBackups } from "@/lib/server/backups";
 
 /**
  * Restart processing chains that have died (Supabase pg_cron calls this every minute; see
@@ -65,7 +66,9 @@ export const GET = handle(async (req: NextRequest) => {
   const amazonWatch = await advanceAmazonWatch().catch((e: Error) => ({ error: e.message.slice(0, 200) }));
   // Competitors: once a day from 07:00 UK, one getCompetitiveSummary batch of up to 20 ASINs a minute, catalog and Keepa (read-only).
   const competitors = await advanceCompetitors().catch((e: Error) => ({ error: e.message.slice(0, 200) }));
+  // Backups (Step 8.0): a failed or stale nightly backup, or a failed or overdue restore test, is emailed (once a day each).
+  const backups = await advanceBackups().catch((e: Error) => ({ error: e.message.slice(0, 200) }));
   // Email notifications: failed sends retried (at most 3 times), and the daily digest at 18:00 UK when it's switched on.
   const notify = await advanceNotify().catch((e: Error) => ({ error: e.message.slice(0, 200) }));
-  return Response.json({ restarted: stalled, hunts, sync, ads, reviews, autoApply, profit, reimbursements, reviewTracker, keywordFinder, listingWatch, listingGuard, listingOptimiser, dayparting, goals, restock, amazonWatch, competitors, notify });
+  return Response.json({ restarted: stalled, hunts, sync, ads, reviews, autoApply, profit, reimbursements, reviewTracker, keywordFinder, listingWatch, listingGuard, listingOptimiser, dayparting, goals, restock, amazonWatch, competitors, backups, notify });
 });

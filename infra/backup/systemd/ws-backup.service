@@ -1,0 +1,11 @@
+[Unit]
+Description=Wholesale Scout nightly backup (R2 via restic + local copy)
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=%h/wholesale-scout/infra/backup/nightly.sh
+Nice=19
+IOSchedulingClass=idle
+TimeoutStartSec=2h

@@ -23,6 +23,7 @@ Each kind has its own switch in **Settings → Notifications**. All are on until
 | **Restock** | On by default. Once a day from 08:00 UK: the SKUs the [restock plan](/help/howto/stock-restock-plan) turned to **Send now**, **Reorder now** or **Out of stock (selling)** since the day before, with the quantity and date. Nothing when none did; the first day only records where each stands. |
 | **Visibility** | Off by default. Once a week, when Brand Analytics' Search Query Performance week is in (from Monday): each own-brand product's visibility score and its change, and its alerts (a pinned term's impression share down 30% or more, or a term with 1% purchase share or more down to 0); see [Search visibility](/help/howto/search-visibility). |
 | **Listing alerts** | From the daily Listing guard: a listing error, a suppressed or inactive listing, a status change, the title, brand, main image, bullets or category changed, or no price. At most one email per product and alert type every 6 hours; see [Listing guard](/help/howto/listing-guard). |
+| **Backups** | A nightly backup or the monthly restore test failing, or the newest backup more than 36 hours old. Always sent straight away, at most once a day per problem; see [Backups](/help/howto/backups). |
 
 ## Daily digest
 
