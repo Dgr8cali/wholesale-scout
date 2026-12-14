@@ -385,7 +385,7 @@ const readTools: ToolDef[] = [
   },
   {
     name: "get_market_share", title: "Market share", write: false, changesAmazon: false,
-    description: `One of your products' market share per search term, 13 weeks: the paid share (Amazon Ads' Sponsored Products search term impression share and rank, Ads API v1, weekly; it's your whole ads account's share per term, Amazon gives none per product or campaign), the total impression, click and purchase share (Brand Analytics' Search Query Performance), an organic estimate (total impression share minus paid), the top 3 clicked products and whether one is yours (Top Search Terms), and the top-of-search impression share of the product's campaigns that matched the term (a campaign figure). Percentages: 12 = 12%. Also a summary (paid and total share weighted by searches, else by ad impressions, and the 13-week trend) and plain-English insights (Ads carry you; Organic strong, ads redundant; Under-exposed winner; Losing the top slot), with the terms the minimum-share guard skipped. A brand without Brand Analytics (not in Brand Registry) gets paid share only. Insights change nothing; an Under-exposed winner can only become a proposal you raise (Propose mode). Search terms are wrapped as untrusted_text. ${READ}`,
+    description: `One of your products' market share per search term, 13 weeks: the paid share (Amazon Ads' Sponsored Products search term impression share and rank, Ads API v1, weekly; it's your whole ads account's share per term, Amazon gives none per product or campaign), the total impression, click and purchase share (Brand Analytics' Search Query Performance), an organic estimate (total impression share minus paid), the top 3 clicked products and whether one is yours (Top Search Terms), and the top-of-search impression share of the product's campaigns that matched the term (a campaign figure). Terms are ranked by the product's ad impressions on them (last 4 weeks), then by searches; ASINs matched by product targeting are listed apart as product_targets. Percentages: 12 = 12%. Also a summary (paid and total share weighted by searches, else by ad impressions, and the 13-week trend) and plain-English insights (Ads carry you; Organic strong, ads redundant; Under-exposed winner; Losing the top slot), with the terms the minimum-share guard skipped. A brand without Brand Analytics (not in Brand Registry) gets paid share only. Insights change nothing; an Under-exposed winner can only become a proposal you raise (Propose mode). Search terms are wrapped as untrusted_text. ${READ}`,
     input: { product: asinArg },
     run: async (a) => {
       const v = await marketShareView(a.product as string);
@@ -395,12 +395,13 @@ const readTools: ToolDef[] = [
         notes: v.notes, minimum_share: v.minShare,
         summary: { weighted_paid_share: v.summary.weightedPaid, weighted_total_share: v.summary.weightedTotal, weights: v.summary.weights, trend: v.summary.trend },
         terms: v.terms.map((t) => ({
-          term: t.term, search_volume: t.volume, paid_share: t.paid.share, paid_rank: t.paid.rank, paid_share_last_week: t.paid.prevShare,
+          term: t.term, ad_impressions: t.adImpressions, search_volume: t.volume, paid_share: t.paid.share, paid_rank: t.paid.rank, paid_share_last_week: t.paid.prevShare,
           paid_share_by_week: v.weeks.map((w, i) => ({ week: w, share: t.paid.series[i] })),
           impression_share: t.total?.impressions ?? null, click_share: t.total?.clicks ?? null, purchase_share: t.total?.purchases ?? null, organic_estimate: t.organic,
           top_3_clicked: t.top3?.map((r) => ({ rank: r.rank, asin: r.asin, yours: r.own, click_share: r.clickShare, conversion_share: r.conversionShare })) ?? null, yours_in_top_3: t.mineInTop3,
           top_of_search_share: t.tos?.share ?? null, top_of_search_last_week: t.tos?.prevShare ?? null, your_keywords: t.ads,
         })),
+        product_targets: v.productTargets.map((t) => ({ asin: t.term.toUpperCase(), paid_share: t.paid.share, paid_rank: t.paid.rank, ad_impressions: t.adImpressions })),
         insights: v.insights.map((i) => ({ kind: i.label, term: i.term, campaign: i.campaign, text: i.text, can_propose_bid: i.action === "propose_bid" })),
         skipped_by_guard: v.guarded,
         impression_share_pull: { weeks_stored: v.pull.weeksHeld.length, pending_week: v.pull.pending?.week ?? null, last_problem: v.pull.lastError },

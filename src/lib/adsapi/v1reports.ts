@@ -180,8 +180,12 @@ const field = (r: Record<string, unknown>, name: string): unknown => {
 };
 /** A row's field names, one level of nesting shown as dots (names only, never values): for the job's log. */
 const fieldNames = (r: Record<string, unknown> | undefined) => !r ? [] : Object.entries(r).flatMap(([k, v]) => (v && typeof v === "object" && !Array.isArray(v) ? Object.keys(v).map((x) => `${k}.${x}`) : [k]));
-// The report's filter already asks for Sponsored Products only, and the first live file (13 Dec 2026) labelled its
-// 59 rows with a value other than SP/SPONSORED_PRODUCTS: so only rows plainly for Brands or Display are dropped.
+// @amazon-rule ads.v1.impression-share
+/** The adProduct.value Amazon put on Sponsored Products rows in the live file (seen 14 Dec 2026), and the enum the docs give. */
+export const SP_AD_PRODUCT = "Sponsored Products";
+const isSpLabel = (p: string) => p === SP_AD_PRODUCT || /^SPONSORED_PRODUCTS$/.test(p);
+// Fallback for a label not seen yet: the report already asks for Sponsored Products only, so only rows plainly for
+// Brands or Display are dropped (the labels seen are logged on the report row).
 const OTHER_PRODUCT = /BRAND|DISPLAY|^SB$|^SD$|^DSP$|VIDEO|TV/i;
 const num = (v: unknown) => (v == null || v === "" || !Number.isFinite(Number(String(v).replace(/%$/, ""))) ? null : Number(String(v).replace(/%$/, "")));
 
@@ -192,7 +196,7 @@ const num = (v: unknown) => (v == null || v === "" || !Number.isFinite(Number(St
  * twice keeps its larger share and better (smaller) rank. Rows plainly for Brands or Display are dropped. The file's row count and field names come back too, so an empty or unreadable file is logged.
  */
 export function parseImpressionShare(rows: Record<string, unknown>[]): { rows: ShareRow[]; scale: ShareScale; fileRows: number; otherProduct: number; fields: string[]; adProducts: string[] } {
-  const sp = rows.filter((r) => { const p = field(r, "adProduct.value"); return p == null || !OTHER_PRODUCT.test(String(p)); });
+  const sp = rows.filter((r) => { const p = field(r, "adProduct.value"); return p == null || isSpLabel(String(p)) || !OTHER_PRODUCT.test(String(p)); });
   const raw = sp
     .map((r) => ({ term: normTerm(String(field(r, "searchTerm.value") ?? "")), share: num(field(r, "metric.impressionShare")), rank: num(field(r, "metric.impressionShareRank")) }))
     .filter((r) => r.term);

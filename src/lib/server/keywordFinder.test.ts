@@ -388,3 +388,46 @@ describe("keyword finder: every tick's outcome is stored (Step 7.9a)", () => {
     expect(job("brand_analytics")).toMatchObject({ outcome: "failed", http_status: 403, amazon_code: "Unauthorized" });
   });
 });
+
+describe("Brand Analytics FATAL for a week Amazon hasn't published (Step 7.9a)", () => {
+  const WEEK = "2026-12-06"; // closes Sat 12 Dec; day 1 is Sun 13 Dec
+  const ASKED = "2026-12-14T00:10:00Z";
+  const row = (p: Record<string, unknown> = {}) => ({ report_id: "r6", kind: "sqp" as const, asin: BOTH, asins: [A, B], week_start: WEEK, status: "FATAL", requested_at: ASKED, checked_at: ASKED, done_at: null, rows: 0, error: "Amazon hasn't published this week yet (day 2 of 7); asked again in 24 hours", ...p });
+  const job = () => db.tables.amazon_job_status.find((r) => r.job === "brand_analytics");
+
+  it("asks again once every 24 hours up to day 7 after the week closes, then never; an older week too", () => {
+    expect(needsReport([row()], WEEK, WEEK, new Date("2026-12-14T10:00:00Z"))).toBe(false); // under 24 h
+    expect(needsReport([row()], WEEK, WEEK, new Date("2026-12-15T00:11:00Z"))).toBe(true); // day 3
+    expect(needsReport([row({ requested_at: "2026-12-18T00:11:00Z" })], WEEK, WEEK, new Date("2026-12-19T00:12:00Z"))).toBe(true); // day 7
+    expect(needsReport([row({ requested_at: "2026-12-19T00:12:00Z" })], WEEK, "2026-12-13", new Date("2026-12-20T00:13:00Z"))).toBe(false); // day 8
+    // WS failing to read a file isn't Amazon's "not published": the old rule.
+    expect(needsReport([row({ error: "Reading the report: boom", requested_at: "2026-12-01T00:00:00Z" })], "2026-11-29", WEEK, new Date("2026-12-14T10:00:00Z"))).toBe(false);
+  });
+
+  it("FATAL on day 2 is stored as waiting for Amazon (day 2 of 7) with the next daily try, not failed", async () => {
+    const now = new Date("2026-12-14T10:00:00Z");
+    db.tables.kw_reports = [...sqpSettled([A, B], now), row({ status: "IN_QUEUE", checked_at: null, error: null })];
+    const f = fakeSp();
+    f.status.set("r6", { status: "FATAL", documentId: null });
+    await advanceKeywordFinder({ now, sp: f.sp, ads: noAds });
+    expect(job()).toMatchObject({ outcome: "waiting", message: `waiting for Amazon (day 2 of 7): sqp week of ${WEEK} not published yet`, next_retry_at: "2026-12-15T00:11:00.000Z" });
+    expect(db.tables.kw_reports.find((r) => r.report_id === "r6")).toMatchObject({ status: "FATAL", error: "Amazon hasn't published this week yet (day 2 of 7); asked again in 24 hours" });
+  });
+
+  it("still FATAL on day 7: failed", async () => {
+    const now = new Date("2026-12-19T00:12:00Z");
+    db.tables.kw_reports = [...sqpSettled([A, B], now), row({ status: "IN_QUEUE", requested_at: "2026-12-19T00:11:00Z", checked_at: null, error: null })];
+    const f = fakeSp();
+    f.status.set("r6", { status: "FATAL", documentId: null });
+    await advanceKeywordFinder({ now, sp: f.sp, ads: noAds });
+    expect(job()).toMatchObject({ outcome: "failed", message: `Amazon: sqp ${WEEK}: FATAL (still not published 7 days after the week closed)` });
+  });
+
+  it("between the daily tries, the status line still says waiting (day N of 7), not failed", async () => {
+    const now = new Date("2026-12-14T10:40:00Z");
+    db.tables.kw_reports = [...sqpSettled([A, B], now), row({ requested_at: "2026-12-14T00:00:06Z", error: "Amazon couldn't make the report" })];
+    db.tables.amazon_job_status = [{ job: "brand_analytics", outcome: "failed", message: "Amazon: sqp 2026-12-06: FATAL" }];
+    await advanceKeywordFinder({ now, sp: fakeSp().sp, ads: noAds });
+    expect(job()).toMatchObject({ outcome: "waiting", message: `waiting for Amazon (day 2 of 7): sqp week of ${WEEK} not published yet`, next_retry_at: "2026-12-15T00:01:06.000Z" });
+  });
+});

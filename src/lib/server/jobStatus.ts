@@ -27,7 +27,7 @@ export async function recordTick(job: JobName, t: Tick, now = new Date()): Promi
   const row = {
     job, last_tick_at: now.toISOString(), outcome: t.outcome, http_status: t.httpStatus ?? null, amazon_code: t.amazonCode ?? null,
     message: t.message ? redact(t.message).slice(0, 300) : null, detail: t.detail ?? null,
-    retries: t.outcome === "retrying" ? t.retries ?? 1 : t.retries ?? 0, next_retry_at: t.outcome === "retrying" ? t.nextRetryAt ?? null : null,
+    retries: t.outcome === "retrying" ? t.retries ?? 1 : t.retries ?? 0, next_retry_at: t.nextRetryAt ?? null, // a retry, or the next daily try of a week Amazon hasn't published
     updated_at: now.toISOString(),
   };
   await db().from("amazon_job_status").upsert(row, { onConflict: "job" }).then(() => undefined, () => undefined);

@@ -12,6 +12,10 @@ describe("job status line", () => {
     expect(jobLine({ ...base, outcome: "retrying", httpStatus: 429, amazonCode: null, message: "Too Many Requests", retries: 2, nextRetryAt: "2026-12-13T23:43:00Z", detail: null }, NOW))
       .toBe("Last check 23:41: retrying (429): Too Many Requests. Retry 2, next at 23:43.");
   });
+  it("a week Amazon hasn't published: waiting, day N of 7, with the next daily try", () => {
+    expect(jobLine({ ...base, job: "brand_analytics", outcome: "waiting", httpStatus: null, amazonCode: null, message: "waiting for Amazon (day 2 of 7): sqp week of 2026-12-06 not published yet", nextRetryAt: "2026-12-15T00:11:00Z", detail: null }, NOW))
+      .toBe("Last check 23:41: waiting: waiting for Amazon (day 2 of 7): sqp week of 2026-12-06 not published yet. Next try 15 Dec 00:11.");
+  });
   it("says when a job hasn't run", () => expect(jobLine(null)).toBe("Not run yet."));
   it("backs off 1, 2, 4 … minutes, honours Retry-After, caps at an hour", () => {
     expect([1, 2, 3].map((n) => retryDelayS(n))).toEqual([60, 120, 240]);

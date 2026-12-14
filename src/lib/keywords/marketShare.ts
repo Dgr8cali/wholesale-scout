@@ -118,7 +118,10 @@ export interface MarketInput {
 }
 
 /** Merge everything per normalised search term, the summary and the insights. Pure. */
-export function marketShare(x: MarketInput): { terms: MarketTerm[]; summary: MarketSummary; insights: Insight[]; guarded: string[] } {
+/** An ASIN the ads matched as a product target (it comes in the search term reports like a search): not a shopper's search. */
+export const isProductTarget = (term: string) => /^b0[a-z0-9]{8}$/i.test(term.trim());
+
+export function marketShare(x: MarketInput): { terms: MarketTerm[]; productTargets: MarketTerm[]; summary: MarketSummary; insights: Insight[]; guarded: string[] } {
   const sqpBy = new Map<string, Map<string, SqpWeek>>(); // week → term → row
   for (const r of x.sqp) { const t = normTerm(r.query); const m = sqpBy.get(r.week) ?? new Map(); m.set(t, { ...r, query: t }); sqpBy.set(r.week, m); }
   const paidBy = new Map<string, Map<string, PaidWeek>>();
@@ -179,8 +182,11 @@ export function marketShare(x: MarketInput): { terms: MarketTerm[]; summary: Mar
       adImpressions: guardWeeks.reduce((a, w) => a + adImp(w, t), 0),
     };
   });
-  terms.sort((a, b) => (b.paid.share ?? -1) - (a.paid.share ?? -1) || (b.volume ?? 0) - (a.volume ?? 0) || b.adImpressions - a.adImpressions || a.term.localeCompare(b.term));
-  const shown = terms.slice(0, x.limit ?? 50);
+  // Step 7.9a: ranked by the product's ad impressions on the term (last 4 weeks), then Brand Analytics' searches,
+  // not by raw share (100% on a term searched twice isn't a top term). ASIN "terms" (product targeting) are kept apart.
+  terms.sort((a, b) => b.adImpressions - a.adImpressions || (b.volume ?? 0) - (a.volume ?? 0) || (b.paid.share ?? -1) - (a.paid.share ?? -1) || a.term.localeCompare(b.term));
+  const productTargets = terms.filter((m) => isProductTarget(m.term)).slice(0, x.limit ?? 50);
+  const shown = terms.filter((m) => !isProductTarget(m.term)).slice(0, x.limit ?? 50);
 
   // Summary: weighted by searches (Brand Analytics), else by the product's ad impressions on the term.
   const weightOf = (w: string, t: string) => (x.hasBrandAnalytics ? sqpAt(w, t)?.volume ?? 0 : adImp(w, t));
@@ -247,5 +253,5 @@ export function marketShare(x: MarketInput): { terms: MarketTerm[]; summary: Mar
       }
     }
   }
-  return { terms: shown, summary, insights, guarded };
+  return { terms: shown, productTargets, summary, insights, guarded };
 }

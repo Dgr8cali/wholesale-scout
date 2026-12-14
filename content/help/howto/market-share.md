@@ -13,6 +13,7 @@ WS never opens Amazon search pages. Every figure here comes from a report Amazon
 
 | Column | Source | How often |
 |---|---|---|
+| **Ad impressions** | Your ad impressions on the term for this product, last 4 weeks (search term report) | Daily |
 | **Paid share**, **Paid rank** | Amazon Ads' Sponsored Products **search term impression share** and rank (Ads API v1 reporting) | Weekly, Sunday to Saturday |
 | **Impression, click and purchase share** | Brand Analytics' Search Query Performance (see [Search visibility](/help/howto/search-visibility)) | Weekly |
 | **Organic (est.)** | Impression share minus paid share | Weekly |
@@ -24,7 +25,9 @@ Things to know:
 - **Paid share is your whole ads account's share, not one product's.** Amazon gives it per search term only: it can't be split by campaign or product. Two of your products on the same term show the same paid share.
 - **Top of search is a campaign figure.** Amazon has none per search term. A term shows the share of the product's campaigns that matched it in the last 4 weeks, weighted by impressions.
 - **Organic is an estimate.** The two shares come from different reports with different totals.
-- **The share scale.** Amazon doesn't say whether 25% arrives as 0.25 or 25. When every value in a report is 1 or less, WS reads them as fractions. Settings → Amazon → Rules we depend on lists this as partly confirmed.
+- **The share scale.** Amazon sends the share as a percentage: 25 means 25%, and 0.26 means 0.26%. That's what WS's own reports showed (December 2026), but Amazon's docs don't say it, so WS still checks each file. Settings → Amazon → Rules we depend on lists this as partly confirmed.
+- **Order.** Terms are listed by your ad impressions on them over the last 4 weeks, then by searches (Brand Analytics). A 100% share on a term searched a handful of times sits below a 12% share on a term you get hundreds of impressions on.
+- **Product targets.** When an ad targets a product, Amazon reports the ASIN it matched as if it were a search term. These are listed apart under **Product targets**, not among the search terms, and are left out of the summary and insights.
 
 ## The pull
 

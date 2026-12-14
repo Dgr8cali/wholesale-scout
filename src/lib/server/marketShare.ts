@@ -221,6 +221,8 @@ export interface MarketShareView {
   brandAnalytics: { available: boolean; note: string | null };
   summary: MarketSummary;
   terms: MarketTerm[];
+  /** ASINs matched by product targeting: kept out of the search terms. */
+  productTargets: MarketTerm[];
   insights: (Insight & { label: string })[];
   guarded: string[];
   minShare: number;
@@ -293,7 +295,7 @@ export async function marketShareView(asin: string, now = new Date()): Promise<M
     asin: a, title: products.find((p) => p.asin.toUpperCase() === a)?.title ?? null,
     weeks, week: res.summary.week, prevWeek: res.summary.prevWeek,
     brandAnalytics: { available: hasBA, note: baNote },
-    summary: res.summary, terms: res.terms,
+    summary: res.summary, terms: res.terms, productTargets: res.productTargets,
     insights: res.insights.map((i) => ({ ...i, label: INSIGHT_LABEL[i.kind] })), guarded: res.guarded, minShare,
     notes: { paid: PAID_NOTE, organic: ORGANIC_NOTE, tos: TOS_NOTE }, pull,
   };

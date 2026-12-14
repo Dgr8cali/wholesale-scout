@@ -25,6 +25,7 @@ export function jobLine(s: JobStatus | null, now = new Date()): string {
   if (!s || !s.lastTickAt || !s.outcome) return "Not run yet.";
   const amazon = s.httpStatus ? ` (${s.httpStatus}${s.amazonCode ? ` / ${s.amazonCode}` : ""})` : "";
   const msg = s.message ? `: ${s.message}` : "";
-  const retry = s.outcome === "retrying" ? ` Retry ${s.retries}${s.nextRetryAt ? `, next at ${when(s.nextRetryAt, now)}` : ""}.` : "";
+  const retry = s.outcome === "retrying" ? ` Retry ${s.retries}${s.nextRetryAt ? `, next at ${when(s.nextRetryAt, now)}` : ""}.`
+    : s.nextRetryAt ? ` Next try ${when(s.nextRetryAt, now)}.` : "";
   return `Last check ${when(s.lastTickAt, now)}: ${s.outcome}${amazon}${msg}${s.detail ? ` · ${s.detail}` : ""}.${retry}`.replace(/\.\./g, ".");
 }

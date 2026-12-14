@@ -141,6 +141,7 @@ export function MarketSharePanel({ asin }: { asin: string }) {
             <thead className="text-left text-meta text-muted-foreground">
               <tr>
                 <th className="py-1.5 pr-3 font-medium">Search term</th>
+                <th className="py-1.5 pr-3 text-right font-medium">Ad impressions</th>
                 <th className="py-1.5 pr-3 text-right font-medium">Paid share</th>
                 <th className="py-1.5 pr-3 text-right font-medium">Paid rank</th>
                 {ba && <th className="py-1.5 pr-3 text-right font-medium">Impression share</th>}
@@ -156,6 +157,7 @@ export function MarketSharePanel({ asin }: { asin: string }) {
               {v.terms.map((t) => (
                 <tr key={t.term} className="border-t border-divider">
                   <td className="py-1.5 pr-3">{t.term}{t.ads.length > 0 && <span className="ml-1 text-xs text-muted-foreground">{t.ads.map((a) => a.matchType).join(", ")}</span>}</td>
+                  <td className="num py-1.5 pr-3 text-right">{t.adImpressions.toLocaleString("en-GB")}</td>
                   <td className="num py-1.5 pr-3 text-right">{pct(t.paid.share)}</td>
                   <td className="num py-1.5 pr-3 text-right">{t.paid.rank ?? "—"}</td>
                   {ba && <td className="num py-1.5 pr-3 text-right">{pct(t.total?.impressions)}</td>}
@@ -170,6 +172,32 @@ export function MarketSharePanel({ asin }: { asin: string }) {
             </tbody>
           </table>
         </div>
+      )}
+      {v.productTargets.length > 0 && (
+        <details className="text-meta">
+          <summary className="cursor-pointer text-muted-foreground">Product targets ({v.productTargets.length}): ASINs your ads matched, not searches</summary>
+          <table className="mt-1 w-full text-sm">
+            <caption className="sr-only">Paid share on product targets</caption>
+            <thead className="text-left text-meta text-muted-foreground">
+              <tr>
+                <th className="py-1 pr-3 font-medium">ASIN</th>
+                <th className="py-1 pr-3 text-right font-medium">Ad impressions</th>
+                <th className="py-1 pr-3 text-right font-medium">Paid share</th>
+                <th className="py-1 text-right font-medium">Paid rank</th>
+              </tr>
+            </thead>
+            <tbody>
+              {v.productTargets.map((t) => (
+                <tr key={t.term} className="border-t border-divider">
+                  <td className="py-1 pr-3">{t.term.toUpperCase()}</td>
+                  <td className="num py-1 pr-3 text-right">{t.adImpressions.toLocaleString("en-GB")}</td>
+                  <td className="num py-1 pr-3 text-right">{pct(t.paid.share)}</td>
+                  <td className="num py-1 text-right">{t.paid.rank ?? "—"}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </details>
       )}
       {v.guarded.length > 0 && (
         <details className="text-meta text-muted-foreground">

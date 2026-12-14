@@ -139,3 +139,29 @@ describe("top-of-search per campaign and week", () => {
     expect(w).toEqual([{ campaign: "c", name: "C", week: "2026-11-29", share: 40, impressions: 400 }]);
   });
 });
+
+describe("market share: ranking and product targets (Step 7.9a)", () => {
+  const ad = (term: string, impressions: number, week = W4) => ({ week, term, campaign: "c1", impressions, clicks: 0, orders: 0 });
+  it("ranks by the product's ad impressions, then by searches, not by raw share", () => {
+    const r = marketShare(base({
+      hasBrandAnalytics: false,
+      adTerms: [ad("pill box", 900), ad("tablet sorter 7 day", 3), ad("pill organiser", 40)],
+      paid: [{ week: W4, term: "tablet sorter 7 day", share: 100, rank: 1 }, { week: W4, term: "pill box", share: 12, rank: 3 }, { week: W4, term: "pill organiser", share: 30, rank: 2 }],
+    }));
+    expect(r.terms.map((t) => t.term)).toEqual(["pill box", "pill organiser", "tablet sorter 7 day"]);
+    // With no ad impressions on either, Brand Analytics' search volume decides.
+    const v = marketShare(base({ sqp: [...every("pill case", { volume: 50 }), ...every("pill box", { volume: 5000 })] }));
+    expect(v.terms.map((t) => t.term)).toEqual(["pill box", "pill case"]);
+  });
+
+  it("ASINs matched by product targeting are listed apart, not as search terms, and stay out of the summary", () => {
+    const r = marketShare(base({
+      hasBrandAnalytics: false,
+      adTerms: [ad("b0dp2fbh4v", 500), ad("pill box", 100)],
+      paid: [{ week: W4, term: "B0DP2FBH4V", share: 100, rank: 1 }, { week: W4, term: "pill box", share: 10, rank: 2 }],
+    }));
+    expect(r.terms.map((t) => t.term)).toEqual(["pill box"]);
+    expect(r.productTargets.map((t) => [t.term, t.paid.share, t.adImpressions])).toEqual([["b0dp2fbh4v", 100, 500]]);
+    expect(r.summary.weightedPaid).toBe(10);
+  });
+});

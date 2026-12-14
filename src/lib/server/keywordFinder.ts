@@ -187,11 +187,25 @@ async function storeSqp(sp: SpApiClient, documentId: string): Promise<{ n: numbe
 }
 
 /** Whether a (kind, asin, week) still needs a report: none asked for, or a failed or empty one from a recent week asked over a day ago. */
+/**
+ * Step 7.9a: Amazon answers FATAL for a week it hasn't published yet. Such a week is asked for again once every
+ * 24 hours until 7 days after it closes ("waiting for Amazon (day N of 7)"), and only then marked failed.
+ * Day 1 is the Sunday after the Saturday the week ends.
+ */
+export const BA_GRACE_DAYS = 7;
+const DAY_MS = 24 * 60 * 60_000;
+export const daySinceClose = (weekStart: string, now: Date) => Math.floor((now.getTime() - (Date.parse(`${weekStart}T00:00:00Z`) + 7 * DAY_MS)) / DAY_MS) + 1;
+/** Amazon's own FATAL (not WS failing to read the file). */
+const amazonFatal = (r: Pick<ReportRow, "status" | "error">) => r.status === "FATAL" && !(r.error ?? "").startsWith("Reading the report");
+
 export function needsReport(existing: ReportRow[], week: string, recentWeek: string, now: Date): boolean {
   if (!existing.length) return true;
   if (existing.some((r) => OPEN.includes(r.status) || r.status === "DONE" || r.status === "PROCESSING")) return false;
-  if (week < recentWeek) return false; // an older week that failed or had no data stays that way
   const latest = existing.map((r) => Date.parse(r.requested_at)).sort((a, b) => b - a)[0];
+  const n = daySinceClose(week, now);
+  // Not published yet: once a day up to day 7 after the week closes, then never again.
+  if (existing.every(amazonFatal) && n >= 1) return n <= BA_GRACE_DAYS && now.getTime() - latest > RETRY_MS;
+  if (week < recentWeek) return false; // an older week that failed or had no data stays that way
   return now.getTime() - latest > RETRY_MS;
 }
 
@@ -213,7 +227,7 @@ export async function advanceKeywordFinder(opts: Opts = {}): Promise<FinderTick>
   const retried: { status: number; message: string | null; waitMs: number }[] = [];
   const prevHook = sp ? sp.onRetry : null;
   if (sp) sp.onRetry = (r) => { retried.push({ status: r.status, message: r.message, waitMs: r.waitMs }); };
-  const ba = { polled: [] as string[], failed: [] as string[], info: null as ReturnType<typeof errorInfo> | null, detail: null as string | null };
+  const ba = { polled: [] as string[], failed: [] as string[], notYet: [] as { what: string; n: number; next: Date }[], waitingOn: [] as { what: string; n: number; next: Date }[], info: null as ReturnType<typeof errorInfo> | null, detail: null as string | null };
   try {
     const products = await ownAsins();
     const d = db();
@@ -259,14 +273,27 @@ export async function advanceKeywordFinder(opts: Opts = {}): Promise<FinderTick>
                 .then((n) => setReport(r.report_id, { status: "DONE", done_at: iso(new Date()), rows: n, error: null }))
                 .catch((e: Error) => setReport(r.report_id, { status: "FATAL", error: `Reading the report: ${e.message}`.slice(0, 300) })));
             }
+          } else if (g.status === "FATAL" && daySinceClose(day(r.week_start), now) >= 1 && daySinceClose(day(r.week_start), now) < BA_GRACE_DAYS) {
+            // Not published yet: asked again 24 hours after this request, up to day 7.
+            const n = daySinceClose(day(r.week_start), now);
+            const next = new Date(Date.parse(r.requested_at) + RETRY_MS + POLL_EVERY_MS);
+            ba.notYet.push({ what: `${r.kind} week of ${day(r.week_start)}`, n, next });
+            await setReport(r.report_id, { status: "FATAL", checked_at: iso(now), rows: 0, error: `Amazon hasn't published this week yet (day ${n} of ${BA_GRACE_DAYS}); asked again in 24 hours` });
           } else if (g.status === "CANCELLED" || g.status === "FATAL") {
-            ba.failed.push(`${r.kind} ${day(r.week_start)}: ${g.status}`);
-            await setReport(r.report_id, { status: g.status, checked_at: iso(now), rows: 0, error: g.status === "CANCELLED" ? "Amazon had no data for this week" : "Amazon couldn't make the report" });
+            ba.failed.push(`${r.kind} ${day(r.week_start)}: ${g.status}${g.status === "FATAL" ? ` (still not published ${BA_GRACE_DAYS} days after the week closed)` : ""}`);
+            await setReport(r.report_id, { status: g.status, checked_at: iso(now), rows: 0, error: g.status === "CANCELLED" ? "Amazon had no data for this week" : `Amazon couldn't make the report (still FATAL ${BA_GRACE_DAYS} days after the week closed)` });
             r.status = g.status;
           } else {
             await setReport(r.report_id, { status: g.status, checked_at: iso(now) });
             r.status = g.status;
           }
+        }
+        // Weeks Amazon hasn't published, still inside their 7 days: the status line says so between the daily tries.
+        for (const r of reports) {
+          const n = daySinceClose(day(r.week_start), now);
+          if (!amazonFatal(r) || (r.error ?? "").includes(`still FATAL`) || n < 1 || n > BA_GRACE_DAYS) continue;
+          if (reports.some((x) => x !== r && x.kind === r.kind && x.asin === r.asin && day(x.week_start) === day(r.week_start) && x.requested_at > r.requested_at)) continue;
+          ba.waitingOn.push({ what: `${r.kind} week of ${day(r.week_start)}`, n, next: new Date(Date.parse(r.requested_at) + RETRY_MS + POLL_EVERY_MS) });
         }
         // 2. One missing report: SQP for your own-brand ASINs, in batches within Amazon's 200 characters,
         // each week (newest first); then Top Search Terms.
@@ -322,9 +349,15 @@ export async function advanceKeywordFinder(opts: Opts = {}): Promise<FinderTick>
         await recordTick("brand_analytics", { outcome: "requested", httpStatus: 202, message: retried.length ? `after ${retried.length} retr${retried.length === 1 ? "y" : "ies"} (${lastRetry!.status}${lastRetry!.message ? `: ${lastRetry!.message}` : ""})` : null, retries: 0, detail: out.requested }, now);
       } else if (ba.failed.length) {
         await recordTick("brand_analytics", { outcome: "failed", message: `Amazon: ${ba.failed.join("; ")}`, detail: ba.polled.join("; ") }, now);
+      } else if (ba.notYet.length) {
+        const w = ba.notYet[0];
+        await recordTick("brand_analytics", { outcome: "waiting", message: `waiting for Amazon (day ${w.n} of ${BA_GRACE_DAYS}): ${ba.notYet.map((x) => x.what).join(", ")} not published yet`, retries: 0, nextRetryAt: iso(w.next), detail: ba.polled.join("; ") }, now);
       } else if (ba.polled.length) {
         const done = ba.polled.every((x) => /DONE$/.test(x));
         await recordTick("brand_analytics", { outcome: done ? "done" : "waiting", message: retried.length ? `${retried.length} retr${retried.length === 1 ? "y" : "ies"} on ${lastRetry!.status}` : null, detail: ba.polled.join("; ") }, now);
+      } else if (ba.waitingOn.length) {
+        const w = ba.waitingOn[0];
+        await recordTick("brand_analytics", { outcome: "waiting", message: `waiting for Amazon (day ${w.n} of ${BA_GRACE_DAYS}): ${[...new Set(ba.waitingOn.map((x) => x.what))].join(", ")} not published yet`, retries: 0, nextRetryAt: iso(w.next) }, now);
       } else {
         await touchTick("brand_analytics", now);
       }

@@ -1,7 +1,7 @@
 import { gzipSync } from "node:zlib";
 import { describe, expect, it } from "vitest";
 import { AdsApiError } from "./client";
-import { accountForProfile, createV1Report, downloadV1Parts, impressionShareBody, listAdsAccounts, parseImpressionShare, parseRows, retrieveV1Report, SHARE_TIME_FIELD, v1Error } from "./v1reports";
+import { accountForProfile, createV1Report, downloadV1Parts, impressionShareBody, listAdsAccounts, parseImpressionShare, parseRows, retrieveV1Report, SHARE_TIME_FIELD, SP_AD_PRODUCT, v1Error } from "./v1reports";
 
 /** Amazon's answer to WS's first request (13 Dec 2026), which had no time dimension. */
 const NO_TIME_DIMENSION = "fields must contain exactly one time-related dimension (e.g. date.value)";
@@ -105,6 +105,19 @@ describe("Ads API v1 impression share report (Step 7.9)", () => {
     expect(JSON.parse(String(calls[1].init?.body))).toEqual({ maxResults: 100, nextToken: "t1" });
     expect(accountForProfile(accts, "222")).toMatchObject({ adsAccountId: "amzn1.ads-account.g.eu", countryCodes: ["GB"], isGlobal: true });
     expect(accountForProfile(accts, "999")).toBeNull();
+  });
+});
+
+describe("Amazon's Sponsored Products label (live file, 14 Dec 2026)", () => {
+  it("keeps rows labelled \"Sponsored Products\" (with a space) and drops Sponsored Brands / Display", () => {
+    expect(SP_AD_PRODUCT).toBe("Sponsored Products");
+    const p = parseImpressionShare([
+      { adProduct: { value: "Sponsored Products" }, searchTerm: { value: "dog seat belt restraint" }, metric: { impressionShare: 100, impressionShareRank: 1 } },
+      { adProduct: { value: "Sponsored Brands" }, searchTerm: { value: "dog seat belt" }, metric: { impressionShare: 40 } },
+      { adProduct: { value: "Sponsored Display" }, searchTerm: { value: "dog harness" }, metric: { impressionShare: 40 } },
+    ]);
+    expect(p.rows).toEqual([{ term: "dog seat belt restraint", share: 100, rank: 1, rawShare: 100 }]);
+    expect(p).toMatchObject({ scale: "percent", otherProduct: 2, adProducts: ["Sponsored Products", "Sponsored Brands", "Sponsored Display"] });
   });
 });
 
