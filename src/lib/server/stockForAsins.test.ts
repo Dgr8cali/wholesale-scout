@@ -1,4 +1,6 @@
 import { beforeEach, describe, expect, it } from "vitest";
+// Loaded here, not inside a test: its slow first load would count towards that test's time limit.
+import { guardThresholds, stockByAsin } from "./adsOps";
 import { __setDbForTests } from "./db";
 import { FakeDb } from "./fakeDb";
 import { stockForAsins } from "./stock";
@@ -64,7 +66,6 @@ describe("stock per ASIN (MCP product tools)", () => {
 
 describe("one days of cover for every page", () => {
   it("the product page's figures (Ads' stockByAsin) are All products' (stockForAsins): same stock, rate and days", async () => {
-    const { stockByAsin } = await import("./adsOps");
     db.tables.amazon_sync = [{ id: 1, finished_at: new Date().toISOString() }];
     const all = (await stockForAsins([A])).get(A)!;
     const page = (await stockByAsin([A]))[A];
@@ -79,7 +80,6 @@ describe("one days of cover for every page", () => {
   });
 
   it("the cover chip reads the stock guard's thresholds as saved in Automation → Rules: changing them changes the chip", async () => {
-    const { stockByAsin } = await import("./adsOps");
     const { saveRule } = await import("./adsRules");
     db.tables.amazon_sync = [{ id: 1, finished_at: new Date().toISOString() }];
     db.tables.ads_rules = [];
@@ -97,7 +97,6 @@ describe("one days of cover for every page", () => {
     const paused = (await stockByAsin([A]))[A];
     expect(coverChipTone(paused.daysOfCover, paused.fbaDaysOfCover, paused.guard)).toBe("bad");
     // All products gets the same thresholds.
-    const { guardThresholds } = await import("./adsOps");
     expect(await guardThresholds()).toEqual({ pauseDays: 16, slowDays: 20 });
   });
 });
