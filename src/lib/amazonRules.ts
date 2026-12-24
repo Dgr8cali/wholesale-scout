@@ -98,10 +98,10 @@ export const AMAZON_RULES: AmazonRule[] = [
     sourceUrl: "https://d3a0d0y2hgofx6.cloudfront.net/rss/en-us/ad-api-rss.xml", checked: "2026-12-13", how: "docs", usedIn: "SB reports (none stored on 13 Dec 2026)", confirmed: "confirmed",
   },
   {
-    id: "reports.retention", area: "Reports", rule: "How far back Amazon's FBA reports go (ledger, reimbursements, returns)", value: "WS backfills 18 months",
-    source: "Not yet checked against a source.",
-    sourceUrl: null, checked: null, how: "you", usedIn: "Reimbursements backfill (BACKFILL_DAYS)", confirmed: "not confirmed (no source yet)",
-    note: "Check each report type's retention in the Reports API docs.",
+    id: "reports.retention", area: "Reports", rule: "How far back Amazon's FBA reports go (ledger, reimbursements, returns)", value: "Ledger: 18 months. Reimbursements and customer returns: no limit stated. WS backfills 18 months (548 days) of all three",
+    source: "FBA report type values page (updated 13 Oct 2026), Inventory Ledger Report - Detailed View: \"You can view all historical movements of your inventory for 18 months in this report.\" The FBA Reimbursements and FBA Returns entries on the same page say only \"Content updated daily\", with no look-back limit.",
+    sourceUrl: "https://developer-docs.amazon/sp-api/docs/report-type-values-fba", checked: "2026-12-24", how: "docs", usedIn: "Reimbursements backfill (BACKFILL_DAYS)", confirmed: "partly confirmed (ledger 18 months; no limit stated for reimbursements or returns)",
+    note: "Amazon accepted and completed WS's backfill requests back to 13 Jun 2025 for all three reports (a report completing doesn't prove Amazon still holds data that old).",
   },
   {
     id: "ba.search-terms.fields", area: "Reports", rule: "Brand Analytics Amazon Search Terms report (GET_BRAND_ANALYTICS_SEARCH_TERMS_REPORT): fields", value: "dataByDepartmentAndSearchTerm: departmentName, searchTerm, searchFrequencyRank, clickedAsin, clickShareRank, clickShare, conversionShare; shares are fractions (×100 for %); Amazon's top 3 clicked ASINs per term; about 12 million items; JSON; can only be requested",

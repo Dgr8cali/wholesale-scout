@@ -80,8 +80,12 @@ describe("Amazon changes watch (Step 7.6)", () => {
     const steps = buildSteps({ amazon: facts, system: { cron: null, keepa: { available: false, tokensLeft: null, refillRate: null }, spapi: { configured: true, lastSyncAt: null, error: null } }, ads: { lastBulkImport: null, products: [], launches: [], proposals: [] }, stock: { missingCosts: [], restock: [] }, pl: { candidates: [], leads: [] }, wholesale: { applied: [], toChase: [], shortlist: { outdated: 0, total: 0, oldest: null } } } as TodayFacts, AT(7));
     const line = steps.find((s) => s.id === "system:amazon-changes")!;
     expect(line).toMatchObject({ title: "Amazon changed 3 pages WS watches", cta: { href: "/settings?tab=amazon-rules" } });
-    // Rows never checked (report retention) are flagged for a re-check.
-    expect(steps.find((s) => s.id === "system:amazon-rules-recheck")?.why).toMatch(/FBA reports/);
+    // Every row has been checked within 90 days: no re-check line. Once report retention's check is over 90 days old, it's back.
+    expect(steps.find((s) => s.id === "system:amazon-rules-recheck")).toBeUndefined();
+    const later = new Date("2027-03-26T07:00:00Z");
+    const old = await amazonWatchFacts(later);
+    expect(old.recheck.map((r) => r.id)).toContain("reports.retention");
+    expect(buildSteps({ amazon: old, system: { cron: null, keepa: { available: false, tokensLeft: null, refillRate: null }, spapi: { configured: true, lastSyncAt: null, error: null } }, ads: { lastBulkImport: null, products: [], launches: [], proposals: [] }, stock: { missingCosts: [], restock: [] }, pl: { candidates: [], leads: [] }, wholesale: { applied: [], toChase: [], shortlist: { outdated: 0, total: 0, oldest: null } } } as TodayFacts, later).some((s) => s.id === "system:amazon-rules-recheck")).toBe(true);
 
     // Marked read: off Today, still listed in Settings.
     expect(await markChangesSeen(null, AT(8))).toBe(3);
