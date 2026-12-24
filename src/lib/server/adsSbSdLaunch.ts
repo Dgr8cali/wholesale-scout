@@ -25,12 +25,12 @@ import {
   assetProblems, LOGO_RULES, type Moderation, type SbSdCheck, type SbSdItem, type SbSdItemKind, type SbSdLaunchInput,
 } from "../ads/sbsdLaunch";
 import type { LaunchLimits } from "../ads/launchApi";
-import { AdsApiError, isTokenRejected } from "../adsapi/client";
+import { AdsApiError } from "../adsapi/client";
 import { listBrands, sbsdArchive, sbsdList, sbsdWrite, sbsdWriteNative } from "../adsapi/sbsd";
 import { call, spList, type ItemResult, type SpContext } from "../adsapi/sp";
 import { expressionText } from "./adsSbSd";
-import { applySettings, TOKEN_MSG, type ApplySettings } from "./adsApply";
-import { adsSession, markNeedsReconnect } from "./adsConnection";
+import { applySettings, type ApplySettings } from "./adsApply";
+import { adsRefusal, adsSession, type Refusal } from "./adsConnection";
 import { chunks, db, must } from "./db";
 
 export interface SbSdOpts { f?: typeof fetch; sleep?: (ms: number) => Promise<void>; now?: Date }
@@ -71,8 +71,8 @@ async function session(opts: SbSdOpts): Promise<{ sp: SpContext } | { error: str
     if (!s.profileId) return { error: "Choose the UK profile in Settings → Amazon Ads first", tokenRejected: false };
     return { sp: { env: s.env, token: s.token, profileId: s.profileId, f: opts.f, sleep: opts.sleep } };
   } catch (e) {
-    if (isTokenRejected(e)) await markNeedsReconnect((e as Error).message);
-    return { error: isTokenRejected(e) ? TOKEN_MSG : (e as Error).message, tokenRejected: isTokenRejected(e) };
+    const refusal = await adsRefusal(e, opts.f);
+    return { error: refusal.message, tokenRejected: refusal.kind === "login" };
   }
 }
 
@@ -146,8 +146,7 @@ async function budgetAndNames(sp: SpContext | null, input: SbSdLaunchInput, item
       }
       budgetNow = live;
     } catch (e) {
-      if (isTokenRejected(e)) await markNeedsReconnect((e as Error).message);
-      notes.push(`Couldn't read Amazon's campaigns (${(e as Error).message}): the budget total is from WS's records`);
+      notes.push(`Couldn't read Amazon's campaigns (${(await adsRefusal(e, sp.f)).message}): the budget total is from WS's records`);
     }
   }
   return { budgetNow: Math.round(budgetNow * 100) / 100, duplicates: [...dup] };
@@ -200,7 +199,7 @@ async function run(launch: Row, opts: SbSdOpts): Promise<SbSdResult> {
   const sp = s.sp;
   const items = await itemRows(launch.id);
   const byKey = new Map(items.map((i) => [i.key, i]));
-  let failure: string | null = null, tokenGone = false;
+  let failure: string | null = null, refused: Refusal | null = null;
 
   const parentIds = (it: ItemRow) => {
     const p = byKey.get(it.parent ?? "");
@@ -252,18 +251,19 @@ async function run(launch: Row, opts: SbSdOpts): Promise<SbSdResult> {
         }
       }
     } catch (e) {
-      if (isTokenRejected(e)) { tokenGone = true; await markNeedsReconnect((e as Error).message); }
-      for (const it of todo) if (it.status === "pending" || it.status === "sending") await mark(it, { status: it.status === "sending" ? "unknown" : "error", error: tokenGone ? TOKEN_MSG : (e as Error).message });
+      const r = await adsRefusal(e, opts.f);
+      if (r.kind) refused = r;
+      for (const it of todo) if (it.status === "pending" || it.status === "sending") await mark(it, { status: it.status === "sending" ? "unknown" : "error", error: r.message });
     }
     await logRows(done.map((it) => logRow(launch, it, "create", null, JSON.stringify({ text: `${it.label} (${lower(it.body.state ?? "enabled")})`, ...(typeof it.body.bid === "number" ? { bid: it.body.bid } : {}) }))));
     await followLocally(launch, done, byKey);
     const bad = todo.filter((i) => i.status !== "created");
-    if (bad.length) failure = `${SBSD_STEPS[step]}: ${bad.length} of ${todo.length} not created (${bad[0].label}: ${bad[0].error ?? "no answer"})${tokenGone ? `. ${TOKEN_MSG}` : ""}`;
+    if (bad.length) failure = `${SBSD_STEPS[step]}: ${bad.length} of ${todo.length} not created (${bad[0].label}: ${bad[0].error ?? "no answer"})${refused ? `. ${(refused as Refusal).message}` : ""}`;
   }
 
   if (failure) {
     await setLaunch(launch.id, { status: "failed", error: failure });
-    return { status: "failed", message: failure, launch: await sbsdLaunchView(launch.id), tokenRejected: tokenGone };
+    return { status: "failed", message: failure, launch: await sbsdLaunchView(launch.id), tokenRejected: (refused as Refusal | null)?.kind === "login" };
   }
   await setLaunch(launch.id, launch.paused ? { status: "paused", error: null } : { status: "enabled", error: null, enabled_at: (opts.now ?? new Date()).toISOString() });
   if (launch.ad_type === "SB") await checkModeration(launch.id, opts).catch(() => null);
@@ -371,8 +371,8 @@ export async function enableSbSd(id: string, choice: SbSdChoice = {}, opts: SbSd
   try {
     res = await sbsdWrite(s.sp, entity, "PUT", camps.map((c) => ({ campaignId: c.amazon_id, state: "enabled" })));
   } catch (e) {
-    if (isTokenRejected(e)) await markNeedsReconnect((e as Error).message);
-    return { status: "failed", message: isTokenRejected(e) ? TOKEN_MSG : (e as Error).message, launch: await sbsdLaunchView(id), tokenRejected: isTokenRejected(e) };
+    const refusal = await adsRefusal(e, opts.f);
+    return { status: "failed", message: refusal.message, launch: await sbsdLaunchView(id), tokenRejected: refusal.kind === "login" };
   }
   await logRows(camps.map((c, i) => logRow(launch, c, "state", "paused", "enabled", res[i].ok, res[i].ok ? null : (res[i] as { error: string }).error)));
   const okCamps = camps.filter((_, i) => res[i].ok);
@@ -407,12 +407,13 @@ export async function archiveSbSd(id: string, confirm: { archive?: boolean } = {
     } catch { /* reported below if still unknown */ }
   }
   const camps = items.filter((i) => SBSD_KIND[i.kind].step === 0 && i.amazon_id && i.status !== "archived");
-  let res: ItemResult[] = [], tokenGone = false;
+  let res: ItemResult[] = [], refused: Refusal | null = null;
   if (camps.length) {
     try { res = await sbsdArchive(s.sp, entity, camps.map((c) => c.amazon_id!)); }
     catch (e) {
-      if (isTokenRejected(e)) { tokenGone = true; await markNeedsReconnect((e as Error).message); }
-      res = camps.map(() => ({ ok: false as const, error: tokenGone ? TOKEN_MSG : (e as Error).message, status: 0 }));
+      const r = await adsRefusal(e, opts.f);
+      if (r.kind) refused = r;
+      res = camps.map(() => ({ ok: false as const, error: r.message, status: 0 }));
     }
   }
   const campOf = (it: ItemRow): ItemRow | null => { let x: ItemRow | undefined = it; while (x && SBSD_KIND[x.kind].step !== 0) x = byKey.get(x.parent ?? ""); return x ?? null; };
@@ -426,7 +427,7 @@ export async function archiveSbSd(id: string, confirm: { archive?: boolean } = {
   if (bad.length) {
     const msg = `${bad.length} of ${camps.length} campaigns not archived: ${(bad[0] as { error: string }).error}`;
     await setLaunch(id, { error: msg });
-    return { status: "failed", message: msg, launch: await sbsdLaunchView(id), tokenRejected: tokenGone };
+    return { status: "failed", message: msg, launch: await sbsdLaunchView(id), tokenRejected: (refused as Refusal | null)?.kind === "login" };
   }
   await setLaunch(id, { status: "archived", error: null, archived_at: new Date().toISOString() });
   return { status: "archived", message: null, launch: await sbsdLaunchView(id) };
@@ -470,8 +471,7 @@ export async function brands(opts: SbSdOpts = {}): Promise<{ brands: { brandId: 
   if ("error" in s) return { brands: [], error: s.error };
   try { return { brands: await listBrands(s.sp), error: null }; }
   catch (e) {
-    if (isTokenRejected(e)) await markNeedsReconnect((e as Error).message);
-    return { brands: [], error: (e as Error).message };
+    return { brands: [], error: (await adsRefusal(e, opts.f)).message };
   }
 }
 
@@ -549,9 +549,9 @@ export async function uploadAsset(file: { name: string; mime: string; path: stri
     const done = must(await d.from("ads_assets").update({ amazon_asset_id: j.assetId, amazon_version: j.versionId ?? null, status: "registered", error: null }).eq("id", row.id).select("*").single(), "asset") as AssetRow;
     return { asset: done, problems: [] };
   } catch (e) {
-    if (isTokenRejected(e)) await markNeedsReconnect((e as Error).message);
+    const refusal = await adsRefusal(e, opts.f);
     must(await d.from("ads_assets").update({ status: "failed", error: (e as Error).message.slice(0, 1000) }).eq("id", row.id), "asset");
-    return { asset: null, problems: [isTokenRejected(e) ? TOKEN_MSG : (e as Error).message] };
+    return { asset: null, problems: [refusal.message] };
   }
 }
 

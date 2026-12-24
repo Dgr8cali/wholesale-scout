@@ -150,6 +150,11 @@ export const AMAZON_RULES: AmazonRule[] = [
     sourceUrl: "https://d3a0d0y2hgofx6.cloudfront.net/en-us/guides/account-management/query-advertiser-accounts.md", checked: "2026-12-13", how: "docs", usedIn: "Market share: finds the account holding the UK profile, the account v1 reports are asked for", confirmed: "confirmed",
   },
   {
+    id: "ads.profiles.selected-accounts", area: "Ads API", rule: "Advertisers can share only selected ad accounts with an app", value: "GET /v2/profiles returns 200 with only the shared profiles; a call with a profile that isn't shared returns 401; authorizations granted before the choice existed are unchanged",
+    source: "Amazon Ads API docs, Selective account access (read as markdown from Amazon's docs CDN on 24 Dec 2026).",
+    sourceUrl: "https://d3a0d0y2hgofx6.cloudfront.net/en-us/guides/account-management/authorization/selective-account-access.md", checked: "2026-12-24", how: "docs", usedIn: "After a 401 the profiles are checked once: login refused, account not shared, or that call only. Pulls and writes stop while the account isn't shared", confirmed: "confirmed",
+  },
+  {
     id: "ads.sp-campaigns.top-of-search", area: "Ads API", rule: "topOfSearchImpressionShare in the v3 spCampaigns report", value: "Decimal; report types spCampaigns, sbCampaigns, sbTargeting only (a campaign figure, none per search term). In v1: metric.topOfSearchImpressionShare, compatible with campaign and search term",
     source: "Amazon Ads API docs, v3 columns page (topOfSearchImpressionShare: \"Report types: spCampaigns, sbCampaigns, sbTargeting\") and the v3 Campaign reports page (SP, group by campaign); read 13 Dec 2026.",
     sourceUrl: "https://d3a0d0y2hgofx6.cloudfront.net/en-us/guides/reporting/v3/columns.md", checked: "2026-12-13", how: "docs", usedIn: "Daily campaign pull stores it (ads_campaign_daily.top_of_search_share); Market share's top-of-search column and Losing the top slot", confirmed: "partly confirmed (documented as a decimal; whether 25% comes as 0.25 or 25 isn't stated: WS reads the scale from the values)",

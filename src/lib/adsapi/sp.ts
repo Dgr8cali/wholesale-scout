@@ -5,7 +5,7 @@
  * every item's outcome is returned in the order sent. Only 429 and 5xx are retried, after the
  * Retry-After Amazon asks for. Nothing secret goes into a result or an error.
  */
-import { ADS_HOST, AdsApiError, parseJson, type AdsEnv } from "./client";
+import { ADS_HOST, AdsApiError, AdsNotSharedError, isProfileBlocked, parseJson, type AdsEnv } from "./client";
 
 export type SpEntity = "keywords" | "targets" | "campaigns" | "adGroups" | "productAds" | "negativeKeywords" | "campaignNegativeKeywords" | "negativeTargets" | "campaignNegativeTargets";
 
@@ -80,6 +80,7 @@ export function parseJsonSafe(text: string): unknown {
 export async function call(ctx: SpContext, method: string, path: string, media: string, body: unknown, accept = media): Promise<{ status: number; json: unknown }> {
   const f = ctx.f ?? fetch, sleep = ctx.sleep ?? defaultSleep, tries = ctx.attempts ?? 3;
   for (let n = 1; ; n++) {
+    if (isProfileBlocked(ctx.profileId)) throw new AdsNotSharedError();
     const res = await f(`${ADS_HOST}${path}`, {
       method,
       headers: { Authorization: `Bearer ${ctx.token}`, "Amazon-Advertising-API-ClientId": ctx.env.clientId, "Amazon-Advertising-API-Scope": ctx.profileId, ...(method === "GET" ? {} : { "Content-Type": media }), Accept: accept },

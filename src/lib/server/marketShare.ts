@@ -16,7 +16,7 @@ import "server-only";
 import { normTerm } from "../ads/lists";
 import { limitBid, DEFAULT_LIMITS } from "../ads/apply";
 import type { BulkChange } from "../ads/bulk";
-import { isTokenRejected, isTransient, AdsApiError } from "../adsapi/client";
+import { isTransient, AdsApiError, NOT_SHARED_MSG } from "../adsapi/client";
 import { backoffS, GIVE_UP_MS, ukDate } from "../adsapi/reports";
 import { accountForProfile, createV1Report, downloadV1Parts, impressionShareBody, listAdsAccounts, parseImpressionShare, retrieveV1Report } from "../adsapi/v1reports";
 import { recentWeeks } from "../keywords/finder";
@@ -24,7 +24,7 @@ import {
   BA_UNAVAILABLE, INSIGHT_LABEL, MARKET_WEEKS, marketShare, ORGANIC_NOTE, PAID_NOTE, TOS_NOTE, weekOf, weeklyTos,
   type AdTermWeek, type CampaignDay, type Insight, type LiveKeyword, type MarketSummary, type MarketTerm, type PaidWeek, type SqpWeek, type TopClicked,
 } from "../keywords/marketShare";
-import { adsSession, connectionStatus, markNeedsReconnect } from "./adsConnection";
+import { adsRefusal, adsSession, connectionStatus } from "./adsConnection";
 import { applySettings, limitsFrom } from "./adsApply";
 import { queueExact } from "./adsKeywords";
 import { rulesConfig } from "./adsRules";
@@ -64,13 +64,21 @@ interface ShareReport {
 export interface ShareTick { state: string; requested?: string | null; polled?: string | null; error?: string | null }
 interface PullOpts { now?: Date; f?: Fetch; force?: boolean }
 
-/** The ads account holding the UK profile: stored once found (POST /adsApi/v1/query/advertiserAccounts). */
+/**
+ * The ads account holding the UK profile: stored once found (POST /adsApi/v1/query/advertiserAccounts), cleared by a
+ * reconnect or a profile switch. When it can't be found market share is skipped: an earlier account's id is never used.
+ */
 async function accountId(env: Parameters<typeof listAdsAccounts>[0], token: string, profileId: string, f: Fetch): Promise<string> {
   const r = must(await db().from("ads_connection").select("ads_account_id").eq("id", 1).maybeSingle(), "ads connection") as { ads_account_id: string | null } | null;
   if (r?.ads_account_id) return r.ads_account_id;
-  const acc = accountForProfile(await listAdsAccounts(env, token, f), profileId);
-  if (!acc) throw new Error(`No Amazon Ads account lists the profile ${profileId}: the v1 report needs the account (Settings → Amazon Ads)`);
-  must(await db().from("ads_connection").update({ ads_account_id: acc.adsAccountId }).eq("id", 1), "save ads account");
+  let accounts: Awaited<ReturnType<typeof listAdsAccounts>>;
+  try { accounts = await listAdsAccounts(env, token, f); } catch (e) {
+    const why = `Market share skipped: couldn't look up the Amazon Ads account (${(e as Error).message})`;
+    throw e instanceof AdsApiError ? new AdsApiError(why, e.status, e.retryAfterS, e.code) : new Error(why);
+  }
+  const acc = accountForProfile(accounts, profileId);
+  if (!acc) throw new Error(`Market share skipped: no Amazon Ads account lists the profile ${profileId}: the v1 report needs the account (Settings → Amazon Ads)`);
+  must(await db().from("ads_connection").update({ ads_account_id: acc.adsAccountId }).eq("id", 1).eq("profile_id", profileId), "save ads account");
   return acc.adsAccountId;
 }
 
@@ -90,8 +98,14 @@ async function poll(r: ShareReport, f: Fetch, now: Date): Promise<string> {
     return "failed";
   };
   try {
-    const { env, token } = await adsSession(f);
+    const { env, token, profileId } = await adsSession(f);
     seen.add(token);
+    if (profileId && r.account_id && (await accountId(env, token, profileId, f)) !== r.account_id) {
+      const why = "Asked for under another ads account, before the connection changed: not stored";
+      await patch({ status: "failed", error: why, done_at: iso(now), last_outcome: "failed", http_status: null, amazon_code: null });
+      await recordTick(JOB, { outcome: "failed", message: why, detail }, now);
+      return "failed";
+    }
     const st = await retrieveV1Report(env, token, r.report_id, f);
     if (st.status === "FAILED") return await fail(st.reason, { amazonCode: st.reason.split(":")[0] || null });
     if (st.status !== "COMPLETED") {
@@ -113,11 +127,12 @@ async function poll(r: ShareReport, f: Fetch, now: Date): Promise<string> {
     return "done";
   } catch (e) {
     const info = { ...errorInfo(e), message: message(e) }; // message(): no token seen this run in it
-    if (isTokenRejected(e)) {
-      await markNeedsReconnect(message(e));
+    const refusal = await adsRefusal(e, f);
+    if (refusal.kind === "call") return await fail(info.message, info);
+    if (refusal.kind === "login" || refusal.kind === "not_shared") {
       await patch({ next_check_at: iso(plus(now, 600)), last_outcome: "failed", http_status: info.httpStatus, amazon_code: info.amazonCode, error: info.message });
-      await recordTick(JOB, { outcome: "failed", ...info, detail: `${detail}: Amazon refused the token; reconnect Amazon Ads` }, now);
-      return "reconnect";
+      await recordTick(JOB, { outcome: "failed", ...info, detail: `${detail}: ${refusal.kind === "login" ? "Amazon refused the token; reconnect Amazon Ads" : refusal.message}` }, now);
+      return refusal.kind === "login" ? "reconnect" : "not shared";
     }
     // 429, 5xx, a network blip: checked again later, and the retry is recorded with its count and time.
     const retries = (r.retries ?? 0) + 1;
@@ -138,6 +153,7 @@ export async function advanceImpressionShare(opts: PullOpts = {}): Promise<Share
   const conn = await connectionStatus();
   if (!conn.connected || !conn.profileId) { await recordTick(JOB, { outcome: "idle", message: "Amazon Ads isn't connected (or no UK profile chosen)" }, now); return { state: "not connected" }; }
   if (conn.needsReconnect) { await recordTick(JOB, { outcome: "idle", message: "Amazon Ads needs reconnecting" }, now); return { state: "needs reconnect" }; }
+  if (conn.notShared) { await recordTick(JOB, { outcome: "idle", message: NOT_SHARED_MSG }, now); return { state: "account not shared" }; }
   const reports = await selectAll<ShareReport>("ads_share_reports", "*", ["requested_at"]).catch(() => null);
   if (!reports) return { state: "not set up (run the migration)" };
   const pending = reports.find((r) => r.status === "pending");
@@ -177,12 +193,12 @@ export async function advanceImpressionShare(opts: PullOpts = {}): Promise<Share
     return { state: "ok", requested: next.start };
   } catch (e) {
     const info = { ...errorInfo(e), message: message(e) }; // message(): no token seen this run in it
-    if (isTokenRejected(e)) {
-      await markNeedsReconnect(message(e));
+    const refusal = await adsRefusal(e, f);
+    if (refusal.kind === "login" || refusal.kind === "not_shared") {
       await recordTick(JOB, { outcome: "failed", ...info, detail: weekTxt(next.start) }, now);
-      return { state: "needs reconnect", error: message(e) };
+      return { state: refusal.kind === "login" ? "needs reconnect" : "account not shared", error: refusal.message };
     }
-    if (isTransient(e)) {
+    if (isTransient(e) || refusal.kind === "unknown") {
       // 429 or Amazon's trouble: recorded with the count and when it's tried again.
       const retries = (job?.outcome === "retrying" ? job.retries : 0) + 1;
       const at = plus(now, retryDelayS(retries, (e as AdsApiError).retryAfterS));

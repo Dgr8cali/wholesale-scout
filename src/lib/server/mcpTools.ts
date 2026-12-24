@@ -536,7 +536,7 @@ const readTools: ToolDef[] = [
     input: {},
     run: async () => {
       const s = await pullStatus();
-      return { connection: { connected: s.connection.connected, needs_reconnect: s.connection.needsReconnect, reason: s.connection.reconnectReason, last_error: s.connection.lastError, profile_name: s.connection.profileName }, last_success: s.lastSuccess, pending: s.pending, failed: s.failed.slice(0, 20), next_run: s.nextRun, source: s.source };
+      return { connection: { connected: s.connection.connected, needs_reconnect: s.connection.needsReconnect, account_not_shared: s.connection.notShared, reason: s.connection.reconnectReason, last_error: s.connection.lastError, profile_name: s.connection.profileName }, last_success: s.lastSuccess, pending: s.pending, failed: s.failed.slice(0, 20), next_run: s.nextRun, source: s.source };
     },
   },
 ];

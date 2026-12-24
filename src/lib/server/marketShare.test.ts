@@ -8,7 +8,7 @@ vi.mock("./notify", () => ({ notifySystem: vi.fn(async (_k: string, subject: str
 vi.mock("./adsConnection", () => ({
   connectionStatus: vi.fn(async () => ({ connected: true, profileId: "222", needsReconnect: false })),
   adsSession: vi.fn(async () => ({ env: { clientId: "cid", clientSecret: "s", redirectUri: "x" }, token: "tok-secret", profileId: "222" })),
-  markNeedsReconnect: vi.fn(),
+  adsRefusal: vi.fn(async (e: Error) => ({ kind: null, message: e.message })),
 }));
 vi.mock("./adsRules", () => ({ rulesConfig: vi.fn(async () => ({ vis_strong: { thresholds: { minAvgShare: 1, minPurchaseShare: 10 } } })) }));
 vi.mock("./adsApply", () => ({ applySettings: vi.fn(async () => ({})), limitsFrom: () => () => ({ floor: 0.1, ceiling: 3, maxMovePct: 50 }) }));
@@ -25,7 +25,7 @@ beforeEach(() => {
   h.notes = []; h.queued = [];
   db = new FakeDb();
   __setDbForTests(db);
-  db.tables.ads_connection = [{ id: 1, ads_account_id: null }];
+  db.tables.ads_connection = [{ id: 1, profile_id: "222", ads_account_id: null }];
   db.tables.ads_share_reports = [];
   db.tables.ads_search_term_share = [];
   db.tables.ads_products = [{ asin: ME, title: "Pill organiser" }];

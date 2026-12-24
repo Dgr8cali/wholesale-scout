@@ -189,7 +189,7 @@ describe("a run", () => {
   });
 
   it("a token Amazon rejects mid-run (401) stops the run and asks for a reconnect", async () => {
-    const a = amazon({ write: () => json({ code: "UNAUTHORIZED", message: "Not authorized" }, 401) });
+    const a = amazon({ write: () => json({ code: "UNAUTHORIZED", message: "Not authorized" }, 401), profiles: () => json({ message: "Unauthorized" }, 401) });
     const run = await applyProposals(["p-bid"], { f: a.f, sleep: noSleep });
     expect(run.results[0].status).toBe("error");
     expect(db.tables.ads_connection[0].needs_reconnect).toBe(true);

@@ -49,7 +49,30 @@ export class AdsApiError extends Error {
   constructor(message: string, readonly status: number, readonly retryAfterS?: number, readonly code?: string) { super(message); }
 }
 
-/** Amazon refused the token itself (revoked, expired, app removed): stop and reconnect, don't retry. */
+/** Code of an error from Login with Amazon's token endpoint: about the login itself, never one ad account. */
+export const LOGIN_CODE = "lwa";
+const NOT_SHARED_CODE = "ACCOUNT_NOT_SHARED";
+export const NOT_SHARED_MSG = "This ad account isn't shared with Wholesale Scout. Reconnect Amazon Ads and include it.";
+/** The profile in use isn't among those Amazon shares with WS: nothing is sent for it. */
+export class AdsNotSharedError extends AdsApiError {
+  // 401, as Amazon answers for such an account: the write helpers pass it on instead of failing item by item.
+  constructor() { super(NOT_SHARED_MSG, 401, undefined, NOT_SHARED_CODE); }
+}
+export const isNotShared = (e: unknown): boolean => e instanceof AdsApiError && e.code === NOT_SHARED_CODE;
+
+/**
+ * Profiles found not shared, for runs that already hold a session: call() (sp.ts) refuses them. The database is the
+ * record (ads_connection.not_shared_at); adsSession keeps this in step with it.
+ */
+const g = globalThis as { __wsAdsBlocked?: Set<string> };
+const blocked = (g.__wsAdsBlocked ??= new Set<string>());
+export function setProfileBlocked(profileId: string, on: boolean) { if (on) blocked.add(profileId); else blocked.delete(profileId); }
+export const isProfileBlocked = (profileId: string) => blocked.has(profileId);
+
+/**
+ * Amazon refused the call as unauthorised: the login (revoked, expired, app removed) or, on a 401 from the Ads API,
+ * perhaps only this ad account. adsRefusal (server/adsConnection.ts) tells which.
+ */
 export function isTokenRejected(e: unknown): boolean {
   return e instanceof AdsApiError && (e.status === 401 || /invalid_grant|invalid_client|unauthorized_client|invalid_token/i.test(e.message));
 }
@@ -70,7 +93,7 @@ export function authorizeUrl(e: AdsEnv, state: string): string {
 async function tokenCall(body: Record<string, string>, f: Fetch): Promise<{ access_token: string; refresh_token?: string; expires_in: number }> {
   const res = await f(LWA_TOKEN_URL, { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body: new URLSearchParams(body) });
   const j = (await res.json().catch(() => ({}))) as { access_token?: string; refresh_token?: string; expires_in?: number; error?: string; error_description?: string };
-  if (!res.ok || !j.access_token) throw new AdsApiError(`Amazon sign-in failed (${res.status}): ${j.error ?? "no token"}${j.error_description ? `, ${j.error_description}` : ""}`, res.status);
+  if (!res.ok || !j.access_token) throw new AdsApiError(`Amazon sign-in failed (${res.status}): ${j.error ?? "no token"}${j.error_description ? `, ${j.error_description}` : ""}`, res.status, undefined, LOGIN_CODE);
   return { access_token: j.access_token, refresh_token: j.refresh_token, expires_in: j.expires_in ?? 3600 };
 }
 
@@ -90,6 +113,7 @@ export async function accessToken(e: AdsEnv, refreshToken: string, f: Fetch = fe
   return t.access_token;
 }
 export function forgetAccessTokens() { cache.clear(); }
+export function forgetAccessToken(refreshToken: string) { cache.delete(refreshToken); }
 
 async function adsFetch(e: AdsEnv, token: string, path: string, init: { method?: string; profileId?: string; contentType?: string; accept?: string; body?: unknown }, f: Fetch): Promise<Response> {
   const headers: Record<string, string> = { Authorization: `Bearer ${token}`, "Amazon-Advertising-API-ClientId": e.clientId };

@@ -16,12 +16,11 @@ import {
 } from "../ads/edit";
 import type { ApiPlacement, FieldChange } from "../ads/apply";
 import type { BulkChange } from "../ads/bulk";
-import { isTokenRejected } from "../adsapi/client";
 import type { SpContext } from "../adsapi/sp";
 import { baseEntity, entityFor } from "../ads/apply";
 import { archiveEntities, listEntities, writeEntities } from "./adsEntities";
-import { applySettings, followLocally, forgetLocally, movedByDayparting, TOKEN_MSG, type ApplySettings, type ChangeLogRow } from "./adsApply";
-import { adsSession, markNeedsReconnect } from "./adsConnection";
+import { applySettings, followLocally, forgetLocally, movedByDayparting, type ApplySettings, type ChangeLogRow } from "./adsApply";
+import { adsRefusal, adsSession, type Refusal } from "./adsConnection";
 import { chunks, db, must } from "./db";
 import { holdDaypartLease, releaseDaypartLease } from "./daypart";
 
@@ -72,8 +71,8 @@ async function run(inputs: EditInput[], confirm: Confirm, send: boolean, opts: O
     if (!s.profileId) return blank("blocked", "Choose the UK profile in Settings → Amazon Ads first");
     sp = { env: s.env, token: s.token, profileId: s.profileId, f: opts.f, sleep: opts.sleep };
   } catch (e) {
-    if (isTokenRejected(e)) await markNeedsReconnect((e as Error).message);
-    return { ...blank("blocked", isTokenRejected(e) ? TOKEN_MSG : (e as Error).message), tokenRejected: isTokenRejected(e) };
+    const refusal = await adsRefusal(e, opts.f);
+    return { ...blank("blocked", refusal.message), tokenRejected: refusal.kind === "login" };
   }
 
   // Amazon now: every entity edited, and the campaigns of products whose budget total may change (the cap).
@@ -82,8 +81,8 @@ async function run(inputs: EditInput[], confirm: Confirm, send: boolean, opts: O
   try {
     ({ live, budgets, raw } = await readLive(sp, inputs, ctx, moved));
   } catch (e) {
-    if (isTokenRejected(e)) await markNeedsReconnect((e as Error).message);
-    return { ...blank("blocked", isTokenRejected(e) ? TOKEN_MSG : `Couldn't read the live values from Amazon: ${(e as Error).message}`), tokenRejected: isTokenRejected(e) };
+    const refusal = await adsRefusal(e, opts.f);
+    return { ...blank("blocked", refusal.kind ? refusal.message : `Couldn't read the live values from Amazon: ${refusal.message}`), tokenRejected: refusal.kind === "login" };
   }
   const limits = limitsFrom(settings);
   const plans = planEdits(inputs, ctx, live, limits, budgets, confirm, { undo: !!opts.undoOf });
@@ -118,19 +117,21 @@ async function run(inputs: EditInput[], confirm: Confirm, send: boolean, opts: O
     if (!go.length) return { enabled: true, sent: false, runId: null, results, message: null };
     const runId = crypto.randomUUID();
     const outcome = new Map<number, { ok: boolean; id: string | null; error: string | null }>();
-    let tokenGone = false;
+    /** Amazon refused the login, the account or the call as a whole: nothing more is sent. */
+    let refused: Refusal | null = null;
     const items = editItems(go, live, bids);
     const groups = new Map<string, typeof items>();
     for (const it of items) groups.set(`${it.entity}|${it.method}`, [...(groups.get(`${it.entity}|${it.method}`) ?? []), it]);
     for (const [k, group] of groups) {
       const [entity, method] = k.split("|") as [EditEntity, "PUT" | "POST" | "DELETE"];
+      if (refused) { for (const g of group) for (const ix of g.edits) outcome.set(ix, { ok: false, id: null, error: refused.message }); continue; }
       try {
-        if (tokenGone) throw new Error(TOKEN_MSG);
         const res = method === "DELETE" ? await archiveEntities(sp, entity, group.map((g) => String(g.body.id))) : await writeEntities(sp, entity, method, group.map((g) => g.body), raw.get(entity));
         group.forEach((g, i) => { const r = res[i]; for (const ix of g.edits) outcome.set(ix, r.ok ? { ok: true, id: r.id, error: null } : { ok: false, id: null, error: r.error }); });
       } catch (e) {
-        if (isTokenRejected(e)) { tokenGone = true; await markNeedsReconnect((e as Error).message); }
-        for (const g of group) for (const ix of g.edits) outcome.set(ix, { ok: false, id: null, error: isTokenRejected(e) || tokenGone ? TOKEN_MSG : (e as Error).message });
+        const r = await adsRefusal(e, opts.f);
+        if (r.kind) refused = r;
+        for (const g of group) for (const ix of g.edits) outcome.set(ix, { ok: false, id: null, error: r.message });
       }
     }
 
@@ -165,7 +166,7 @@ async function run(inputs: EditInput[], confirm: Confirm, send: boolean, opts: O
       const rb = rebase.get(p.index);
       results[p.index] = { ...asResult(p), sent: o.ok ? "applied" : "error", error: o.error, daypart: rb && rb.applied != null ? { sent: rb.applied, until: rb.until } : null };
     }
-    return { enabled: true, sent: true, runId, results, message: null, tokenRejected: tokenGone };
+    return { enabled: true, sent: true, runId, results, message: null, tokenRejected: (refused as Refusal | null)?.kind === "login" };
   } finally {
     if (lease) await releaseDaypartLease();
   }

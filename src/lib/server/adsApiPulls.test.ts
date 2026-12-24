@@ -31,7 +31,7 @@ const FILES: Record<string, unknown> = {
 };
 
 interface Call { method: string; url: string; headers: Record<string, string>; body?: { configuration: { reportTypeId: string; columns: string[] }; startDate: string; endDate: string } }
-interface Behaviour {
+interface Behaviour { profiles?: () => Response;
   token?: () => Response;
   create?: (c: Call, n: number) => Response;
   status?: (reportId: string, n: number) => Response;
@@ -53,6 +53,7 @@ function amazon(b: Behaviour = {}) {
       kindOf.set(id, call.body!.configuration.reportTypeId);
       return json({ reportId: id, status: "PENDING" });
     }
+    if (url.endsWith("/v2/profiles")) return b.profiles?.() ?? json([{ profileId: 123, countryCode: "UK" }]);
     const m = url.match(/\/reporting\/reports\/([^/?]+)$/);
     if (m) {
       const n = calls.filter((c) => c.url === url).length - 1;
@@ -298,9 +299,9 @@ describe("a rejected token", () => {
     await expect(requestPull("manual", { f: a.f, now: EARLY })).rejects.toThrow(/invalid_grant/);
     expect(conn().needs_reconnect).toBe(true);
     conn().needs_reconnect = false; forgetAccessTokens();
-    const b = amazon({ create: () => json({ message: "Unauthorized" }, 401) });
+    const b = amazon({ create: () => json({ message: "Unauthorized" }, 401), profiles: () => json({ message: "Unauthorized" }, 401) });
     const res = await requestPull("manual", { f: b.f, now: EARLY, kinds: ["campaigns"] });
-    expect(res.error).toContain("401");
+    expect(res.error).toMatch(/reconnect Amazon Ads/);
     expect(conn().needs_reconnect).toBe(true);
   });
 });

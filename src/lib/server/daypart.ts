@@ -23,11 +23,10 @@ import {
   type DaypartSettings, type Heatmap, type HourRow, type HourStat, type ScheduleHour,
 } from "../ads/daypart";
 import { ukDate, ukMinutes } from "../adsapi/reports";
-import { isTokenRejected } from "../adsapi/client";
 import { spList, spListByCampaigns, spWrite, type SpContext } from "../adsapi/sp";
 import { adsSettings } from "./ads";
-import { applySettings, TOKEN_MSG } from "./adsApply";
-import { adsSession, markNeedsReconnect } from "./adsConnection";
+import { applySettings } from "./adsApply";
+import { adsRefusal, adsSession } from "./adsConnection";
 import { chunks, db, must, selectAll } from "./db";
 import { appUrl, escapeHtml } from "./email";
 import { notify, notifySystem } from "./notify";
@@ -249,10 +248,20 @@ export async function restoreDue(now: Date, opts: { all?: boolean; f?: typeof fe
     for (const r of rows) must(await db().from("ads_daypart_active").update({ restore_attempts: r.restore_attempts + 1, last_error: error.slice(0, 500) }).eq("entity_type", r.entity_type).eq("entity_id", r.entity_id), "restore attempt");
     await alertRestore(rows.map((r) => ({ ...r, last_error: error })), now);
   };
+  /**
+   * A refused call. The ad account not shared: the reason is kept on the rows, with no alert (one email says so when
+   * it starts), and the bids are put back once the account is back. True: stop here.
+   */
+  const refused = async (e: unknown, rows: ActiveRow[], prefix = ""): Promise<boolean> => {
+    const r = await adsRefusal(e, opts.f);
+    if (r.kind !== "not_shared") { await fail(rows, prefix + r.message); return false; }
+    out.failed += rows.length;
+    for (const x of rows) must(await db().from("ads_daypart_active").update({ last_error: r.message }).eq("entity_type", x.entity_type).eq("entity_id", x.entity_id), "restore attempt");
+    return true;
+  };
   let ctx: SpContext;
   try { ctx = await session(opts.f, opts.sleep); } catch (e) {
-    if (isTokenRejected(e)) await markNeedsReconnect((e as Error).message);
-    await fail(due.map((d) => d.row), isTokenRejected(e) ? TOKEN_MSG : (e as Error).message);
+    await refused(e, due.map((d) => d.row));
     return out;
   }
   const logs: Record<string, unknown>[] = [];
@@ -261,8 +270,7 @@ export async function restoreDue(now: Date, opts: { all?: boolean; f?: typeof fe
     if (!mine.length) continue;
     let live: Map<string, Record<string, unknown>>;
     try { live = await spList(ctx, entity, mine.map((d) => d.row.entity_id)); } catch (e) {
-      if (isTokenRejected(e)) await markNeedsReconnect((e as Error).message);
-      await fail(mine.map((d) => d.row), `Couldn't read the bids from Amazon: ${isTokenRejected(e) ? TOKEN_MSG : (e as Error).message}`);
+      if (await refused(e, mine.map((d) => d.row), "Couldn't read the bids from Amazon: ")) break;
       continue;
     }
     const puts: { row: ActiveRow; why: string }[] = [];
@@ -284,8 +292,7 @@ export async function restoreDue(now: Date, opts: { all?: boolean; f?: typeof fe
     if (!puts.length) continue;
     let res;
     try { res = await spWrite(ctx, entity, "PUT", puts.map((d) => ({ [idKey(entity)]: d.row.entity_id, bid: d.row.base_bid }))); } catch (e) {
-      if (isTokenRejected(e)) await markNeedsReconnect((e as Error).message);
-      await fail(puts.map((d) => d.row), isTokenRejected(e) ? TOKEN_MSG : (e as Error).message);
+      if (await refused(e, puts.map((d) => d.row))) break;
       continue;
     }
     const failed: ActiveRow[] = [];
@@ -420,14 +427,12 @@ async function applyHour(now: Date, opts: { f?: typeof fetch; sleep?: (ms: numbe
 
   let ctx: SpContext;
   try { ctx = await session(opts.f, opts.sleep); } catch (e) {
-    if (isTokenRejected(e)) await markNeedsReconnect((e as Error).message);
-    return { ...res, status: "stopped", reason: isTokenRejected(e) ? TOKEN_MSG : (e as Error).message, errors: 1 };
+    return { ...res, status: "stopped", reason: (await adsRefusal(e, opts.f)).message, errors: 1 };
   }
   const ids = inWindow.map((x) => x.sc.campaign_id);
   let live: Awaited<ReturnType<typeof readCampaignBids>>;
   try { live = await readCampaignBids(ctx, ids); } catch (e) {
-    if (isTokenRejected(e)) await markNeedsReconnect((e as Error).message);
-    return { ...res, status: "stopped", reason: `Couldn't read the bids: ${isTokenRejected(e) ? TOKEN_MSG : (e as Error).message}`, errors: 1 };
+    return { ...res, status: "stopped", reason: `Couldn't read the bids: ${(await adsRefusal(e, opts.f)).message}`, errors: 1 };
   }
   // A change made outside WS since the last look blocks the campaign now, before anything is sent.
   await observe(live, now);
@@ -457,15 +462,22 @@ async function applyHour(now: Date, opts: { f?: typeof fetch; sleep?: (ms: numbe
   // Recorded before sending: whatever happens next, the restore knows the base.
   for (const c of chunks(plan.map((p) => p.row), 200)) must(await db().from("ads_daypart_active").insert(c), "moved bids");
   const logs: Record<string, unknown>[] = [];
+  let stayOn = false;
   for (const entity of ["keywords", "targets"] as Entity[]) {
     const mine = plan.filter((p) => p.entity === entity);
     if (!mine.length) continue;
     let out;
     try { out = await spWrite(ctx, entity, "PUT", mine.map((p) => ({ [idKey(entity)]: p.row.entity_id, bid: p.row.applied_bid }))); } catch (e) {
-      if (isTokenRejected(e)) await markNeedsReconnect((e as Error).message);
+      const refusal = await adsRefusal(e, opts.f);
       res.errors += mine.length;
       // Kept: the restore checks Amazon's bid and finds the base there ("already"), so nothing is lost.
-      for (const p of mine) logs.push(logRow(opts.runId, p.row, "dayparting", p.row.base_bid, p.row.applied_bid, false, (e as Error).message, {}, now));
+      for (const p of mine) logs.push(logRow(opts.runId, p.row, "dayparting", p.row.base_bid, p.row.applied_bid, false, refusal.message, {}, now));
+      if (refusal.kind) {
+        // Nothing more is sent. The account not shared (or not known) isn't dayparting's fault: it stays on for when it's back.
+        res.status = "stopped"; res.reason = refusal.message;
+        stayOn = refusal.kind === "not_shared" || refusal.kind === "unknown";
+        break;
+      }
       continue;
     }
     for (const [i, p] of mine.entries()) {
@@ -476,7 +488,7 @@ async function applyHour(now: Date, opts: { f?: typeof fetch; sleep?: (ms: numbe
     }
   }
   await log(logs);
-  if (res.errors >= MAX_APPLY_ERRORS) {
+  if (res.errors >= MAX_APPLY_ERRORS && !stayOn) {
     res.status = "stopped";
     res.reason = `${res.errors} API errors`;
     await switchOff(`${res.errors} API errors while moving bids (${now.toLocaleString("en-GB", { timeZone: "Europe/London" })})`, now);
@@ -510,7 +522,7 @@ export async function advanceDayparting(opts: { now?: Date; f?: typeof fetch; sl
       await patchState({ last_refresh_on: today });
     }
     if (st.last_observe_on !== today && minutes >= OBSERVE_FROM) {
-      out.observed = await observeScheduled(now, opts).catch((e: Error) => { console.error(`[daypart] watch: ${e.message}`); return 0; });
+      out.observed = await observeScheduled(now, opts).catch(async (e: Error) => { console.error(`[daypart] watch: ${(await adsRefusal(e, opts.f)).message}`); return 0; });
       await patchState({ last_observe_on: today });
     }
     const h = ukHour(now);

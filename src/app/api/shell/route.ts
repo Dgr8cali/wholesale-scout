@@ -34,7 +34,7 @@ export async function GET() {
     d.from("listing_alerts").select("id", { count: "exact", head: true }).is("resolved_at", null).is("dismissed_at", null),
   ]);
   const sp = spApiConfigFromEnv();
-  const ads = await connectionStatus().catch(() => ({ connected: false, profileName: null as string | null }));
+  const ads = await connectionStatus().catch(() => ({ connected: false, notShared: false, profileName: null as string | null }));
   const t = keepa.available ? keepaCache?.tokens ?? null : null;
   const last = (pull.data as { started_at: string; error: string | null }[] | null)?.[0];
   const checks: ShellCheck[] = [
@@ -47,7 +47,7 @@ export async function GET() {
       : t
         ? { key: "keepa", label: "Keepa tokens", ok: t.tokensLeft >= 0, detail: `${t.tokensLeft.toLocaleString("en-GB")} left · refills ${t.refillRate}/min` }
         : { key: "keepa", label: "Keepa tokens", ok: false, detail: "Keepa didn't report a balance" },
-    { key: "ads", label: "Ads API", ok: null, detail: ads.connected ? `Connected${ads.profileName ? `: ${ads.profileName}` : ", no profile chosen yet"}` : "Not connected: reports come in as files", href: "/settings?tab=amazon-ads" },
+    { key: "ads", label: "Ads API", ok: ads.notShared ? false : null, detail: ads.notShared ? "Account not shared: reconnect Amazon Ads and include it" : ads.connected ? `Connected${ads.profileName ? `: ${ads.profileName}` : ", no profile chosen yet"}` : "Not connected: reports come in as files", href: "/settings?tab=amazon-ads" },
     !last
       ? { key: "cron", label: "Last cron run", ok: false, detail: "No nightly Qogita pull recorded yet" }
       : { key: "cron", label: "Last cron run", ok: !last.error && Date.now() - Date.parse(last.started_at) < CRON_STALE_MS, detail: `Qogita nightly ${ago(last.started_at)}${last.error ? `: ${last.error}` : ""}`, href: "/new-run?tab=qogita" },

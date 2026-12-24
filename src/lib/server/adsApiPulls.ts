@@ -1,12 +1,12 @@
 import "server-only";
 import { readSbSdStructure } from "./adsSbSd";
-import { AdsApiError, downloadReport, isTokenRejected, isTransient, reportStatus, requestReport } from "../adsapi/client";
+import { AdsApiError, downloadReport, isNotShared, isTransient, reportStatus, requestReport } from "../adsapi/client";
 import { backoffS, DAILY_AT_MINUTES, GIVE_UP_MS, KINDS, nextDailyAt, SB_SD_KINDS, SP_KINDS, reportAdType, REPORTS, reportBody, TOP_OF_SEARCH, ukDate, ukMinutes, windowFor, type ReportKind, type Trigger } from "../adsapi/reports";
 import { summariseSources, type SourceSummary } from "../ads/source";
 import { storeApiReport } from "./adsApiStore";
 import { advanceImpressionShare } from "./marketShare";
 import { afterImport } from "./ads";
-import { adsSession, connectionStatus, markNeedsReconnect, setDailyAttempt, setStructureRead, type AdsConnection } from "./adsConnection";
+import { adsRefusal, adsSession, connectionStatus, setDailyAttempt, setStructureRead, sharedAgain, type AdsConnection } from "./adsConnection";
 import { notifySystem } from "./notify";
 import { db, must, selectAll } from "./db";
 import { redact } from "./secrets";
@@ -74,7 +74,7 @@ export async function activeKinds(): Promise<ReportKind[]> {
 export async function requestPull(trigger: Trigger, opts: PullOpts & { kinds?: ReportKind[] } = {}): Promise<PullResult> {
   const f = opts.f ?? fetch, now = opts.now ?? new Date();
   let session;
-  try { session = await adsSession(f); } catch (e) { if (isTokenRejected(e)) await markNeedsReconnect(message(e)); throw e; }
+  try { session = await adsSession(f); } catch (e) { await adsRefusal(e, f); throw e; }
   const { env, token, profileId } = session;
   seen.add(token);
   if (!profileId) throw new Error("Choose the UK profile first");
@@ -89,7 +89,13 @@ export async function requestPull(trigger: Trigger, opts: PullOpts & { kinds?: R
     try {
       amazonId = await ask(env, token, profileId, kind, win, f);
     } catch (e) {
-      if (isTokenRejected(e)) { await markNeedsReconnect(message(e)); out.error = message(e); break; }
+      const refusal = await adsRefusal(e, f);
+      if (refusal.kind) {
+        out.error = message(new Error(refusal.message));
+        // Only this call refused: asked again in an hour. A check that failed: on the next run.
+        if (refusal.kind === "call") out.retryAfterS = 3600;
+        break;
+      }
       if (isTransient(e) || (e instanceof AdsApiError && e.status === 425)) { out.error = message(e); out.retryAfterS = (e as AdsApiError).retryAfterS ?? 60; break; }
       // Refused for good (bad request, no access): recorded, so Settings shows why; the other types go on.
       must(await d.from("ads_api_reports").insert({ ...base, status: "failed", failure_reason: message(e), finished_at: iso(now), next_check_at: iso(now) }), "record failed report");
@@ -113,7 +119,7 @@ async function claim(r: ReportRow, now: Date): Promise<boolean> {
 }
 
 /** Check one pending report: finished (store it), failed, still going (check again later), or trouble (back off). */
-async function pollOne(r: ReportRow, f: Fetch, now: Date): Promise<"imported" | "failed" | "waiting" | "retry" | "reconnect"> {
+async function pollOne(r: ReportRow, f: Fetch, now: Date): Promise<"imported" | "failed" | "waiting" | "retry" | "reconnect" | "not shared"> {
   const d = db();
   const patch = async (p: Record<string, unknown>) => {
     must(await d.from("ads_api_reports").update({ claimed_at: null, ...p }).eq("id", r.id), "update report");
@@ -140,7 +146,10 @@ async function pollOne(r: ReportRow, f: Fetch, now: Date): Promise<"imported" | 
     await afterImport([stored.importId]).catch(() => null); // the account's CPC estimate follows the new data (when auto)
     return "imported";
   } catch (e) {
-    if (isTokenRejected(e)) { await markNeedsReconnect(message(e)); await patch({ last_checked_at: iso(now), next_check_at: iso(plus(now, 600)) }); return "reconnect"; }
+    const refusal = await adsRefusal(e, f);
+    if (refusal.kind === "login" || refusal.kind === "not_shared") { await patch({ last_checked_at: iso(now), next_check_at: iso(plus(now, 600)) }); return refusal.kind === "login" ? "reconnect" : "not shared"; }
+    // The login and the account are fine, so asking about this report again would get the same answer.
+    if (refusal.kind === "call") { await patch({ status: "failed", failure_reason: message(new Error(refusal.message)), finished_at: iso(now), last_checked_at: iso(now) }); return "failed"; }
     // 429, Amazon's own errors, a network blip: keep the report, look again later (Retry-After respected).
     await wait(r.amazon_status ?? "PENDING", e instanceof AdsApiError ? e.retryAfterS : undefined);
     return "retry";
@@ -155,6 +164,7 @@ export async function advanceAdsPulls(opts: PullOpts = {}): Promise<{ state: str
   const conn = await connectionStatus();
   if (!conn.connected || !conn.profileId) return { state: "not connected", polled: {} };
   if (conn.needsReconnect) return { state: "needs reconnect", polled: {} };
+  if (conn.notShared && !(await sharedAgain(conn, f, now))) return { state: "account not shared", polled: {} };
   const d = db();
   let started: PullResult | undefined;
 
@@ -162,15 +172,22 @@ export async function advanceAdsPulls(opts: PullOpts = {}): Promise<{ state: str
   if (ukMinutes(now) >= DAILY_AT_MINUTES && (!conn.nextDailyAttemptAt || Date.parse(conn.nextDailyAttemptAt) <= now.getTime())) {
     // Once a day, the SB and SD structure first (read-only), so the day's pull knows which ad types the account has.
     if (!conn.structureReadAt || now.getTime() - Date.parse(conn.structureReadAt) > 20 * 3600_000) {
-      await readSbSdStructure({ f, now }).catch(() => setStructureRead(iso(now), "Couldn't read the Sponsored Brands and Display campaigns").catch(() => {}));
+      await readSbSdStructure({ f, now }).catch(async () => {
+        if ((await connectionStatus()).notShared) return; // read again as soon as the account is back
+        await setStructureRead(iso(now), "Couldn't read the Sponsored Brands and Display campaigns");
+      }).catch(() => {});
+      if ((await connectionStatus()).notShared) return { state: "account not shared", polled: {} };
     }
     const missing = await missingDaily(conn, now);
     if (missing.length) {
       try {
         started = await requestPull("daily", { f, now, kinds: missing });
+        // Emailed once when it starts (noteProfiles): not as a failed pull too.
+        if (started.error && (await connectionStatus()).notShared) return { state: "account not shared", started, polled: {} };
         await setDailyAttempt(started.error ? iso(plus(now, started.retryAfterS ?? 300)) : null, started.error);
         if (started.error) await notifySystem("ads-daily", "Amazon Ads daily pull couldn't start", `Asking Amazon for the daily Ads reports failed: ${started.error}. It tries again by itself.`, "/settings?tab=amazon-ads");
       } catch (e) {
+        if (isNotShared(e)) return { state: "account not shared", polled: {} };
         await setDailyAttempt(iso(plus(now, 300)), message(e));
         await notifySystem("ads-daily", "Amazon Ads daily pull couldn't start", `Asking Amazon for the daily Ads reports failed: ${message(e)}. It tries again by itself.`, "/settings?tab=amazon-ads");
       }
@@ -184,6 +201,7 @@ export async function advanceAdsPulls(opts: PullOpts = {}): Promise<{ state: str
     if (r.profile_id !== conn.profileId && !r.amazon_report_id) continue;
     const res = await pollOne(r, f, now);
     polled[res] = (polled[res] ?? 0) + 1;
+    if (res === "not shared") return { state: "account not shared", started, polled };
     if (res === "reconnect") break;
   }
   // The weekly impression share report (Ads API v1, Step 7.9): one at a time, checked once a minute.
@@ -202,7 +220,7 @@ async function missingDaily(conn: AdsConnection, now: Date): Promise<ReportKind[
 /* ===================== status, for Settings ===================== */
 
 export interface PullStatus {
-  connection: Pick<AdsConnection, "connected" | "needsReconnect" | "reconnectReason" | "lastError" | "profileId" | "profileName">;
+  connection: Pick<AdsConnection, "connected" | "needsReconnect" | "notShared" | "reconnectReason" | "lastError" | "profileId" | "profileName">;
   lastSuccess: { at: string; rowsAdded: number; rowsUpdated: number; from: string; to: string; reports: { kind: ReportKind; label: string; from: string; to: string; added: number; updated: number; at: string }[] } | null;
   pending: (Pick<ReportRow, "id" | "report_type" | "date_from" | "date_to" | "trigger" | "requested_at" | "next_check_at" | "attempts" | "amazon_status"> & { label: string })[];
   failed: { id: string; kind: ReportKind; label: string; from: string; to: string; reason: string; at: string }[];
@@ -224,7 +242,7 @@ export async function pullStatus(opts: PullOpts = {}): Promise<PullStatus> {
   const todayDone = conn.profileId ? (await missingDaily(conn, now)).length === 0 : false;
   const horizon = Date.parse(iso(plus(now, -7 * 86400)));
   return {
-    connection: { connected: conn.connected, needsReconnect: conn.needsReconnect, reconnectReason: conn.reconnectReason, lastError: conn.lastError, profileId: conn.profileId, profileName: conn.profileName },
+    connection: { connected: conn.connected, needsReconnect: conn.needsReconnect, notShared: conn.notShared, reconnectReason: conn.reconnectReason, lastError: conn.lastError, profileId: conn.profileId, profileName: conn.profileName },
     lastSuccess: newest ? {
       at: newest, rowsAdded: bestPerKind.reduce((a, r) => a + (r.rows_added ?? 0), 0), rowsUpdated: bestPerKind.reduce((a, r) => a + (r.rows_updated ?? 0), 0),
       from: bestPerKind.map((r) => r.date_from).sort()[0], to: bestPerKind.map((r) => r.date_to).sort().at(-1)!,
@@ -232,7 +250,7 @@ export async function pullStatus(opts: PullOpts = {}): Promise<PullStatus> {
     } : null,
     pending: recent.filter((r) => r.status === "pending").map((r) => ({ id: r.id, report_type: r.report_type, label: REPORTS[r.report_type].label, date_from: r.date_from, date_to: r.date_to, trigger: r.trigger, requested_at: r.requested_at, next_check_at: r.next_check_at, attempts: r.attempts, amazon_status: r.amazon_status })),
     failed: recent.filter((r) => r.status === "failed" && Date.parse(r.requested_at) >= horizon).slice(0, 10).map((r) => ({ id: r.id, kind: r.report_type, label: REPORTS[r.report_type].label, from: r.date_from, to: r.date_to, reason: r.failure_reason ?? "", at: r.finished_at ?? r.requested_at })),
-    nextRun: conn.connected && conn.profileId && !conn.needsReconnect ? nextDailyAt(todayDone, now) : null,
+    nextRun: conn.connected && conn.profileId && !conn.needsReconnect && !conn.notShared ? nextDailyAt(todayDone, now) : null,
     source: summariseSources(day),
   };
 }

@@ -12,10 +12,9 @@ import {
   type AdsEntity, type ApiItem, type ApplyLimits, type ApplyProposal, type FieldChange, type LiveState, type LogRow, type PlanGuards, type PlanStatus,
 } from "../ads/apply";
 import { changesAdType } from "../ads/adType";
-import { isTokenRejected } from "../adsapi/client";
 import type { SpContext } from "../adsapi/sp";
 import { archiveEntities, listEntities, writeEntities } from "./adsEntities";
-import { adsSession, markNeedsReconnect } from "./adsConnection";
+import { adsRefusal, adsSession, TOKEN_MSG, type Refusal } from "./adsConnection";
 import { entityState } from "./adsOps";
 import { chunks, db, must } from "./db";
 import { appUrl, emailConfigured, escapeHtml } from "./email";
@@ -224,13 +223,13 @@ async function send(ctx: SpContext, items: ApiItem[], raw: Raw = new Map()): Pro
   return out;
 }
 
-export const TOKEN_MSG = "Amazon rejected the token: reconnect Amazon Ads in Settings";
+export { TOKEN_MSG };
 
 /**
  * Apply proposals (open or approved) now. Pressing Apply is the approval: the change log records
  * the source as "approved". Returns each proposal's result, item by item.
  */
-export async function applyProposals(ids: string[], opts: Opts = {}): Promise<ApplyRun & { tokenRejected?: boolean }> {
+export async function applyProposals(ids: string[], opts: Opts = {}): Promise<ApplyRun & { tokenRejected?: boolean; /** Amazon refused the login, the account or a whole call: which. */ refusal?: Refusal["kind"] }> {
   const settings = await applySettings();
   const d = db();
   const rows: Row[] = [];
@@ -268,8 +267,8 @@ export async function applyProposals(ids: string[], opts: Opts = {}): Promise<Ap
     if (!s.profileId) return all("error", "Choose the UK profile in Settings → Amazon Ads first");
     ctx = { env: s.env, token: s.token, profileId: s.profileId, f: opts.f, sleep: opts.sleep };
   } catch (e) {
-    if (isTokenRejected(e)) await markNeedsReconnect((e as Error).message);
-    return { ...all("error", isTokenRejected(e) ? TOKEN_MSG : (e as Error).message), tokenRejected: isTokenRejected(e) };
+    const refusal = await adsRefusal(e, opts.f);
+    return { ...all("error", refusal.message), tokenRejected: refusal.kind === "login", refusal: refusal.kind };
   }
 
   // The products' campaigns (for the budget cap), and changes already applied in earlier runs.
@@ -286,21 +285,22 @@ export async function applyProposals(ids: string[], opts: Opts = {}): Promise<Ap
     const r = await readLive(ctx, usable.flatMap((p) => p.changes), needCap.flatMap((a) => campaignsByAsin.get(a) ?? []));
     live = baseBids(r.live, moved); raw = r.raw;
   } catch (e) {
-    if (isTokenRejected(e)) await markNeedsReconnect((e as Error).message);
-    const msg = isTokenRejected(e) ? TOKEN_MSG : `Couldn't read the live values from Amazon: ${(e as Error).message}`;
-    return { runId: null, enabled: true, emailed: false, tokenRejected: isTokenRejected(e), results: [...results, ...usable.map((p) => ({ proposalId: p.id, asin: p.asin, rule: p.rule, status: "error" as const, message: msg, items: [] }))] };
+    const refusal = await adsRefusal(e, opts.f);
+    const msg = refusal.kind ? refusal.message : `Couldn't read the live values from Amazon: ${refusal.message}`;
+    return { runId: null, enabled: true, emailed: false, tokenRejected: refusal.kind === "login", refusal: refusal.kind, results: [...results, ...usable.map((p) => ({ proposalId: p.id, asin: p.asin, rule: p.rule, status: "error" as const, message: msg, items: [] }))] };
   }
 
   const plans = planApply(usable.map((p): ApplyProposal => ({ id: p.id, asin: p.asin, rule: p.rule, changes: p.changes ?? [] })), imported, live, limitsFrom(settings), campaignsByAsin, done, opts.guards);
   const go = plans.filter((p) => p.status === "go");
   const runId = opts.runId ?? crypto.randomUUID();
   const fieldResult = new Map<FieldChange, { status: ItemStatus; id: string | null; error: string | null }>();
-  let tokenGone = false;
+  /** Amazon refused the login, the account or the call as a whole: nothing more is sent in this run. */
+  let refused: Refusal | null = null;
 
   const runPhase = async (phase: 1 | 2, fields: FieldChange[]) => {
     const items = buildItems(fields, live, phase);
     if (!items.length) return;
-    if (tokenGone) { for (const it of items) for (const f of it.fields) fieldResult.set(f, { status: "error", id: null, error: TOKEN_MSG }); return; }
+    if (refused) { for (const it of items) for (const f of it.fields) fieldResult.set(f, { status: "error", id: null, error: refused.message }); return; }
     try {
       const res = await send(ctx, items, raw);
       for (const it of items) {
@@ -308,9 +308,9 @@ export async function applyProposals(ids: string[], opts: Opts = {}): Promise<Ap
         for (const f of it.fields) fieldResult.set(f, r.ok ? { status: "applied", id: f.entityId ?? r.id, error: null } : { status: "error", id: f.entityId, error: r.error });
       }
     } catch (e) {
-      tokenGone = isTokenRejected(e);
-      if (tokenGone) await markNeedsReconnect((e as Error).message);
-      for (const it of items) for (const f of it.fields) if (!fieldResult.has(f)) fieldResult.set(f, { status: "error", id: f.entityId, error: tokenGone ? TOKEN_MSG : (e as Error).message });
+      const r = await adsRefusal(e, opts.f);
+      if (r.kind) refused = r;
+      for (const it of items) for (const f of it.fields) if (!fieldResult.has(f)) fieldResult.set(f, { status: "error", id: f.entityId, error: r.message });
     }
   };
   await runPhase(1, go.flatMap((p) => p.fields));
@@ -353,7 +353,7 @@ export async function applyProposals(ids: string[], opts: Opts = {}): Promise<Ap
     results.push({ proposalId: p.proposalId, asin: p.asin, rule: p.rule, status, message: status === "applied" ? null : items.find((i) => i.error)?.error ?? null, items });
   }
   const emailed = opts.email === false ? false : await emailRun(runId, results);
-  return { runId, enabled: true, results, emailed, tokenRejected: tokenGone };
+  return { runId, enabled: true, results, emailed, tokenRejected: (refused as Refusal | null)?.kind === "login", refusal: (refused as Refusal | null)?.kind ?? null };
 }
 
 /**
@@ -500,8 +500,7 @@ export async function undoChange(id: string, opts: Opts = {}): Promise<{ status:
     if (!s.profileId) return { status: "error", message: "Choose the UK profile in Settings → Amazon Ads first", row: null };
     ctx = { env: s.env, token: s.token, profileId: s.profileId, f: opts.f, sleep: opts.sleep };
   } catch (e) {
-    if (isTokenRejected(e)) await markNeedsReconnect((e as Error).message);
-    return { status: "error", message: isTokenRejected(e) ? TOKEN_MSG : (e as Error).message, row: null };
+    return { status: "error", message: (await adsRefusal(e, opts.f)).message, row: null };
   }
   const empty: LiveState = { keywords: new Map(), targets: new Map(), campaigns: new Map() };
   const first = undoPlan(row, empty);
@@ -537,8 +536,7 @@ export async function undoChange(id: string, opts: Opts = {}): Promise<{ status:
     if (r.ok) await followLocally([{ f: { ...plan.item.fields[0], entityId: row.entity_id }, id: row.entity_id }]);
     return { status: r.ok ? "applied" : "error", message: r.ok ? null : r.error, row: ins };
   } catch (e) {
-    if (isTokenRejected(e)) await markNeedsReconnect((e as Error).message);
-    const msg = isTokenRejected(e) ? TOKEN_MSG : (e as Error).message;
+    const msg = (await adsRefusal(e, opts.f)).message;
     await log("error", msg, null).catch(() => null);
     return { status: "error", message: msg, row: null };
   }

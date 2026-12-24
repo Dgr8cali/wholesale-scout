@@ -25,7 +25,7 @@ import { getSpApi, type SpApiClient } from "../spapi/client";
 import { loadAll } from "./ads";
 import { applySettings } from "./adsApply";
 import { queueExact } from "./adsKeywords";
-import { adsSession } from "./adsConnection";
+import { adsRefusal, adsSession } from "./adsConnection";
 import { chunks, db, must, selectAll } from "./db";
 import { makePacer, measureRun } from "./lowPriority";
 import { checkDefence } from "./reverseAsin";
@@ -105,6 +105,11 @@ async function defaultAds(): Promise<AdsCtx | null> {
     const s = await adsSession();
     return s.profileId ? { env: s.env, token: s.token, profileId: s.profileId } : null;
   } catch { return null; }
+}
+
+/** Amazon's suggestions for an ASIN; a refused call is checked like every other Ads call (login, account or only this call). */
+async function recommendationsFor(ctx: AdsCtx, asin: string, max?: number): Promise<KeywordRec[]> {
+  try { return await keywordRecommendations(ctx, asin, max); } catch (e) { await adsRefusal(e); throw e; }
 }
 
 /**
@@ -416,7 +421,7 @@ export async function advanceKeywordFinder(opts: Opts = {}): Promise<FinderTick>
       if (comp && ctx) {
         let probe: RecsProbe;
         try {
-          const recs = await keywordRecommendations(ctx, comp, 50);
+          const recs = await recommendationsFor(ctx, comp, 50);
           probe = { asin: comp, at: iso(now), ok: recs.length > 0, count: recs.length, error: recs.length ? null : "Amazon answered with no suggestions", sample: recs.slice(0, 10).map((x) => x.keyword) };
         } catch (e) {
           probe = { asin: comp, at: iso(now), ok: false, count: 0, error: (e as Error).message.slice(0, 300), sample: [] };
@@ -466,7 +471,7 @@ export async function competitorRecs(asin: string, opts: { refresh?: boolean; no
   if (opts.refresh) {
     const ctx = await defaultAds();
     if (!ctx) throw new Error("Amazon Ads isn't connected (or no profile is chosen): Settings → Amazon Ads");
-    const recs = await keywordRecommendations(ctx, a, 100);
+    const recs = await recommendationsFor(ctx, a, 100);
     const now = iso(opts.now ?? new Date());
     must(await d.from("kw_competitor_recs").delete().eq("asin", a), "competitor suggestions");
     const m = new Map<string, Record<string, unknown>>();
@@ -484,7 +489,7 @@ export async function competitorRecs(asin: string, opts: { refresh?: boolean; no
 
 /** Replace a product's stored recommendations with Amazon's latest answer. */
 export async function refreshRecs(asin: string, ctx: AdsCtx, now = new Date()): Promise<number> {
-  const recs: KeywordRec[] = await keywordRecommendations(ctx, asin);
+  const recs: KeywordRec[] = await recommendationsFor(ctx, asin);
   const d = db();
   must(await d.from("kw_recommendations").delete().eq("asin", asin), "recommendations");
   const rows = new Map<string, Record<string, unknown>>();

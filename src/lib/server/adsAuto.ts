@@ -16,6 +16,7 @@ import "server-only";
 import { changesAdType } from "../ads/adType";
 import { ukDate, ukMinutes } from "../adsapi/reports";
 import type { BulkChange } from "../ads/bulk";
+import { connectionStatus, NOT_SHARED_MSG } from "./adsConnection";
 import { applyProposals, applySettings, TOKEN_MSG, type ApplyOpts, type ItemStatus, type ProposalResult } from "./adsApply";
 import { refreshProposals, rulesConfig } from "./adsRules";
 import { chunks, db, must } from "./db";
@@ -157,7 +158,7 @@ export async function runAuto(now: Date = new Date(), deps: Deps = {}): Promise<
   const cooling = await coolingSet(now);
   const changeRunId = crypto.randomUUID();
   const products: AutoProduct[] = [];
-  let errors = 0, stopReason: string | null = null;
+  let errors = 0, stopReason: string | null = null, stayOn = false;
   for (const p of due) {
     // Sponsored Brands and Display proposals are never applied automatically: Apply now only.
     // A goal's own proposals (Defend's campaign, Clear stock's pause-all) are proposals only: never applied automatically.
@@ -179,11 +180,13 @@ export async function runAuto(now: Date = new Date(), deps: Deps = {}): Promise<
       prod.proposals.push({ proposalId: r.proposalId, rule: r.rule, label: label.get(r.proposalId) ?? r.rule, status: r.status, message: r.message ?? r.items.find((i) => i.error)?.error ?? null });
     }
     errors += apiErrors(run.results);
-    if (run.tokenRejected || run.results.some((r) => r.message === TOKEN_MSG)) stopReason = `${TOKEN_MSG}. Auto-apply was switched off.`;
+    // Not shared, or not known: the run stops, but Auto-apply stays on and the next scheduled run tries again.
+    if (run.refusal === "not_shared" || run.refusal === "unknown") { stopReason = run.results.find((r) => r.status === "error")?.message ?? run.results.flatMap((r) => r.items).find((i) => i.error)?.error ?? NOT_SHARED_MSG; stayOn = true; }
+    else if (run.tokenRejected || run.results.some((r) => r.message === TOKEN_MSG)) stopReason = `${TOKEN_MSG}. Auto-apply was switched off.`;
     else if (errors >= MAX_ERRORS) stopReason = `${errors} API errors in this run, so it stopped and Auto-apply was switched off. Check the change log, then switch it on again.`;
   }
   if (stopReason) {
-    await switchOff(stopReason, now);
+    if (!stayOn) await switchOff(stopReason, now);
     return record("stopped", stopReason, products, changeRunId);
   }
   return record("done", null, products, changeRunId);
@@ -200,6 +203,8 @@ export async function advanceAutoApply(now: Date = new Date(), deps: Deps = {}):
   if (mins < REFRESH_AT || s0.last_run_on === today) return null;
   const settings = await applySettings();
   if (!settings.autoEnabled) return null;
+  // The ad account isn't shared with WS: wait without using up today's run (the pulls' tick notices when it's back).
+  if ((await connectionStatus()).notShared) return null;
   if (!(await dueProducts(now)).length) return null;
   if (!(await claim(now))) return { step: "busy" };
   try {

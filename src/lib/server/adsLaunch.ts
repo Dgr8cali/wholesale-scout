@@ -18,11 +18,10 @@ import {
   type Duplicates, type LaunchCheck, type LaunchItem, type LaunchItemKind, type LaunchLimits,
 } from "../ads/launchApi";
 import { NEED_TEXT, STRATEGIES, type Strategy } from "../ads/edit";
-import { isTokenRejected } from "../adsapi/client";
 import { SP, spDelete, spList, spQuery, spWrite, type ItemResult, type SpContext, type SpEntity } from "../adsapi/sp";
 import { saveAdsProduct } from "./ads";
-import { applySettings, TOKEN_MSG, type ApplySettings } from "./adsApply";
-import { adsSession, markNeedsReconnect } from "./adsConnection";
+import { applySettings, type ApplySettings } from "./adsApply";
+import { adsRefusal, adsSession, type Refusal } from "./adsConnection";
 import { chunks, db, must } from "./db";
 
 export interface LaunchOpts { f?: typeof fetch; sleep?: (ms: number) => Promise<void>; now?: Date }
@@ -63,8 +62,8 @@ async function session(opts: LaunchOpts): Promise<{ sp: SpContext } | { error: s
     if (!s.profileId) return { error: "Choose the UK profile in Settings → Amazon Ads first", tokenRejected: false };
     return { sp: { env: s.env, token: s.token, profileId: s.profileId, f: opts.f, sleep: opts.sleep } };
   } catch (e) {
-    if (isTokenRejected(e)) await markNeedsReconnect((e as Error).message);
-    return { error: isTokenRejected(e) ? TOKEN_MSG : (e as Error).message, tokenRejected: isTokenRejected(e) };
+    const refusal = await adsRefusal(e, opts.f);
+    return { error: refusal.message, tokenRejected: refusal.kind === "login" };
   }
 }
 
@@ -113,8 +112,7 @@ async function amazonNow(sp: SpContext | null, asin: string, items: LaunchItem[]
       const found = names.length ? await spQuery(sp, "campaigns", { nameFilter: { queryTermMatchType: "EXACT_MATCH", include: names } }) : [];
       for (const x of found) if (lower(x.state) === "enabled" && !own.has(String(x.campaignId))) dupCamps.set(key(String(x.name)), { name: String(x.name), campaignId: String(x.campaignId) });
     } catch (e) {
-      if (isTokenRejected(e)) await markNeedsReconnect((e as Error).message);
-      notes.push(`Couldn't read Amazon's campaigns (${(e as Error).message}): the budget total and duplicate names are from WS's records`);
+      notes.push(`Couldn't read Amazon's campaigns (${(await adsRefusal(e, sp.f)).message}): the budget total and duplicate names are from WS's records`);
     }
   }
   const campIds = camps.filter((c) => c.asin === asin && !c.archived).map((c) => c.id);
@@ -173,7 +171,7 @@ async function run(launch: LaunchRow, opts: LaunchOpts): Promise<LaunchResult> {
   const items = await itemRows(launch.id);
   const byKey = new Map(items.map((i) => [i.key, i]));
   const campaignUuid = new Map<string, string>();
-  let failure: string | null = null, tokenGone = false;
+  let failure: string | null = null, refused: Refusal | null = null;
 
   // Amazon's lists, once per filter in a run (an ad group's keywords, a campaign's ad groups).
   const memo = new Map<string, Record<string, unknown>[]>();
@@ -237,18 +235,19 @@ async function run(launch: LaunchRow, opts: LaunchOpts): Promise<LaunchResult> {
         }
       }
     } catch (e) {
-      if (isTokenRejected(e)) { tokenGone = true; await markNeedsReconnect((e as Error).message); }
-      for (const it of todo) if (it.status === "pending" || it.status === "sending") await mark(it, { status: it.status === "sending" ? "unknown" : "error", error: tokenGone ? TOKEN_MSG : (e as Error).message });
+      const r = await adsRefusal(e, opts.f);
+      if (r.kind) refused = r;
+      for (const it of todo) if (it.status === "pending" || it.status === "sending") await mark(it, { status: it.status === "sending" ? "unknown" : "error", error: r.message });
     }
     await logCreated(launch, done);
     await followLocally(launch, done, byKey, campaignUuid);
     const bad = todo.filter((i) => i.status !== "created");
-    if (bad.length) failure = `${STEPS[step]}: ${bad.length} of ${todo.length} not created (${bad[0].label}: ${bad[0].error ?? "no answer"})${tokenGone ? `. ${TOKEN_MSG}` : ""}`;
+    if (bad.length) failure = `${STEPS[step]}: ${bad.length} of ${todo.length} not created (${bad[0].label}: ${bad[0].error ?? "no answer"})${refused ? `. ${(refused as Refusal).message}` : ""}`;
   }
 
   if (failure) {
     await setLaunch(launch.id, { status: "failed", error: failure });
-    return { status: "failed", message: failure, launch: await launchView(launch.id), tokenRejected: tokenGone };
+    return { status: "failed", message: failure, launch: await launchView(launch.id), tokenRejected: (refused as Refusal | null)?.kind === "login" };
   }
   if (launch.paused) {
     await setLaunch(launch.id, { status: "paused", error: null });
@@ -388,7 +387,7 @@ export async function enableLaunch(id: string, choice: LaunchChoice = {}, opts: 
   if (limits.budgetCap == null && !choice.noCap) return { status: "blocked", message: NEED_TEXT.noCap, launch: await launchView(id) };
 
   const logs: Record<string, unknown>[] = [];
-  let failure: string | null = null, tokenGone = false;
+  let failure: string | null = null, refused: Refusal | null = null;
   for (const kind of ENABLE_ORDER) {
     const group = items.filter((i) => i.kind === kind && i.status === "created" && i.final_state === "enabled");
     if (!group.length) continue;
@@ -397,8 +396,9 @@ export async function enableLaunch(id: string, choice: LaunchChoice = {}, opts: 
     try {
       res = await spWrite(s.sp, entity, "PUT", group.map((i) => ({ [idField]: i.amazon_id, state: "ENABLED" })));
     } catch (e) {
-      if (isTokenRejected(e)) { tokenGone = true; await markNeedsReconnect((e as Error).message); }
-      res = group.map(() => ({ ok: false as const, error: tokenGone ? TOKEN_MSG : (e as Error).message, status: 0 }));
+      const r = await adsRefusal(e, opts.f);
+      if (r.kind) refused = r;
+      res = group.map(() => ({ ok: false as const, error: r.message, status: 0 }));
     }
     for (let i = 0; i < group.length; i++) {
       const r = res[i];
@@ -415,7 +415,7 @@ export async function enableLaunch(id: string, choice: LaunchChoice = {}, opts: 
   await logRows(logs);
   if (failure) {
     await setLaunch(id, { error: failure });
-    return { status: "failed", message: failure, launch: await launchView(id), tokenRejected: tokenGone };
+    return { status: "failed", message: failure, launch: await launchView(id), tokenRejected: (refused as Refusal | null)?.kind === "login" };
   }
   const now = opts.now ?? new Date();
   await setLaunch(id, { status: "enabled", error: null, enabled_at: now.toISOString() });
@@ -435,7 +435,7 @@ export async function archiveLaunch(id: string, confirm: { archive?: boolean } =
   const camps = items.filter((i) => i.kind === "campaign" && i.amazon_id && i.status !== "archived");
   const unknown = items.filter((i) => i.kind === "campaign" && (i.status === "sending" || i.status === "unknown"));
   const campOf = (it: ItemRow): ItemRow | null => { let x: ItemRow | undefined = it; while (x && x.kind !== "campaign") x = byKey.get(x.parent ?? ""); return x ?? null; };
-  let failure: string | null = null, tokenGone = false;
+  let failure: string | null = null, refused: Refusal | null = null;
   if (camps.length || unknown.length) {
     const s = await session(opts);
     if ("error" in s) return { status: "blocked", message: s.error, launch: await launchView(id), tokenRejected: s.tokenRejected };
@@ -451,8 +451,9 @@ export async function archiveLaunch(id: string, confirm: { archive?: boolean } =
       try {
         res = await spDelete(s.sp, "campaigns", camps.map((c) => c.amazon_id!));
       } catch (e) {
-        if (isTokenRejected(e)) { tokenGone = true; await markNeedsReconnect((e as Error).message); }
-        res = camps.map(() => ({ ok: false as const, error: tokenGone ? TOKEN_MSG : (e as Error).message, status: 0 }));
+        const r = await adsRefusal(e, opts.f);
+        if (r.kind) refused = r;
+        res = camps.map(() => ({ ok: false as const, error: r.message, status: 0 }));
       }
     }
     const logs: Record<string, unknown>[] = [];
@@ -471,7 +472,7 @@ export async function archiveLaunch(id: string, confirm: { archive?: boolean } =
   }
   if (failure) {
     await setLaunch(id, { error: failure });
-    return { status: "failed", message: failure, launch: await launchView(id), tokenRejected: tokenGone };
+    return { status: "failed", message: failure, launch: await launchView(id), tokenRejected: (refused as Refusal | null)?.kind === "login" };
   }
   await setLaunch(id, { status: "archived", error: null, archived_at: new Date().toISOString() });
   must(await db().from("ads_launch_plans").delete().eq("launch_id", id), "launch plan");

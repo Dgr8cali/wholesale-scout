@@ -13,10 +13,11 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { StatusChip } from "@/components/ui/status-chip";
 import type { Comparison, CompareRow, Totals } from "@/lib/adsapi/compare";
 import { api, gbp, when } from "@/lib/ui/client";
+import { connectionChip } from "@/lib/adsapi/connectionChip";
 import type { PullStatus } from "@/lib/server/adsApiPulls";
 
 interface Profile { profileId: string; country: string; currency: string; timezone: string; name: string; type: string; uk: boolean }
-interface Conn { configured: boolean; connected: boolean; needsReconnect?: boolean; reconnectReason?: string | null; profileId: string | null; profileName: string | null; profileCountry: string | null; connectedAt: string | null; profiles?: Profile[]; profilesError?: string }
+interface Conn { configured: boolean; connected: boolean; needsReconnect?: boolean; notShared?: boolean; reconnectReason?: string | null; profileId: string | null; profileName: string | null; profileCountry: string | null; connectedAt: string | null; profiles?: Profile[]; profilesError?: string }
 interface PullRes { requested: { kind: string }[]; skipped: { kind: string; reason: string }[]; error: string | null }
 interface CompareRes { from: string; to: string; comparison: Comparison; hasApi: boolean }
 
@@ -88,6 +89,9 @@ export function AmazonAdsTab() {
   if (error) return <ErrorState title="Couldn't load Amazon Ads" message={error} />;
   if (!c) return <Skeleton className="h-60 rounded-lg" />;
   const needsReconnect = c.needsReconnect || st?.connection.needsReconnect;
+  const notShared = !needsReconnect && !!(c.notShared || st?.connection.notShared);
+  const stopped = !!needsReconnect || notShared;
+  const chip = connectionChip({ connected: c.connected, needsReconnect: !!needsReconnect, notShared, profileName: c.profileName });
   return (
     <div className="space-y-5">
       <p className="text-sm text-muted-foreground">The connections to Amazon: Selling Partner API, the Ads API, the advertiser profile and the automatic pulls. How the ads behave (rules, Apply, Auto-apply, limits and caps, goals, dayparting) is on <Link className="link" href="/ads/automation">Advertising → Automation</Link>.</p>
@@ -96,11 +100,12 @@ export function AmazonAdsTab() {
         <div className="flex flex-wrap items-start justify-between gap-3">
           <SectionTitle title={<>Amazon Ads API</>}>Connects through Login with Amazon (scope advertising::campaign_management) to the Europe Ads API, read only: the app asks Amazon for reports and never changes a campaign, bid, budget or keyword. The refresh token is stored encrypted. The bulk-sheet import keeps working whether or not this is connected.</SectionTitle>
           <div className="flex items-center gap-2">
-            {needsReconnect ? <StatusChip tone="bad">Needs reconnecting</StatusChip> : c.connected ? <StatusChip tone="good">Connected{c.profileName ? `: ${c.profileName}` : ""}</StatusChip> : <StatusChip tone="neutral">Not connected</StatusChip>}
+            <StatusChip tone={chip.tone}>{chip.text}</StatusChip>
           </div>
         </div>
         {returned && <p role="alert" className="rounded-lg border border-danger/40 bg-danger-soft p-3 text-sm">{ERRORS[returned] ?? `Amazon Ads sign-in failed: ${returned}`}</p>}
         {needsReconnect && <p role="alert" className="rounded-lg border border-danger/40 bg-danger-soft p-3 text-sm">Amazon rejected the saved sign-in{(c.reconnectReason ?? st?.connection.reconnectReason) ? ` (${c.reconnectReason ?? st?.connection.reconnectReason})` : ""}. The daily pull is stopped until you press Reconnect and approve again.</p>}
+        {notShared && <p role="alert" className="rounded-lg border border-danger/40 bg-danger-soft p-3 text-sm">This ad account isn&apos;t shared with Wholesale Scout. Reconnect Amazon Ads and include it. The pulls, Apply, Auto-apply and dayparting are stopped until then; nothing stored is deleted. WS checks every 15 minutes and carries on by itself once it&apos;s back.</p>}
         {!c.configured && <p className="rounded-lg border border-warn/40 bg-warn-soft p-3 text-sm">The server has no ADS_CLIENT_ID / ADS_CLIENT_SECRET yet, so Connect can&apos;t start.</p>}
         <div className="flex flex-wrap items-center gap-2">
           {c.configured
@@ -135,15 +140,15 @@ export function AmazonAdsTab() {
           <div className="flex flex-wrap items-start justify-between gap-3">
             <SectionTitle title={<>Automatic pulls</>}>Every day from 06:30 UK time the app asks Amazon for the last 7 days of Sponsored Products campaigns, search terms, targeting (keywords and product targets, with current bids; this one covers 30 days, like a bulk export) and advertised products, and imports them. Recent days are fetched again because Amazon revises attribution afterwards. It runs on the server, so this page needn&apos;t be open.</SectionTitle>
             <div className="flex flex-wrap gap-2">
-              <Button variant="secondary" onClick={() => start("backfill")} loading={busy === "backfill"} disabled={!!needsReconnect}><DatabaseBackupIcon />Backfill 30 days</Button>
-              <Button onClick={() => start("manual")} loading={busy === "manual"} disabled={!!needsReconnect}><RefreshCwIcon />Pull last 7 days</Button>
+              <Button variant="secondary" onClick={() => start("backfill")} loading={busy === "backfill"} disabled={stopped}><DatabaseBackupIcon />Backfill 30 days</Button>
+              <Button onClick={() => start("manual")} loading={busy === "manual"} disabled={stopped}><RefreshCwIcon />Pull last 7 days</Button>
             </div>
           </div>
           {!st && <Skeleton className="h-24 rounded-lg" />}
           {st && (
             <dl className="grid gap-3 text-sm sm:grid-cols-2">
               <div><dt className="field-label">Last successful pull</dt><dd>{st.lastSuccess ? <>{when(st.lastSuccess.at)}: {span(st.lastSuccess.from, st.lastSuccess.to)}, <span className="num">{st.lastSuccess.rowsAdded.toLocaleString("en-GB")}</span> rows added, <span className="num">{st.lastSuccess.rowsUpdated.toLocaleString("en-GB")}</span> updated</> : "None yet: press Backfill 30 days"}</dd></div>
-              <div><dt className="field-label">Next scheduled run</dt><dd>{st.nextRun ? when(st.nextRun) : "Stopped until you reconnect"}</dd></div>
+              <div><dt className="field-label">Next scheduled run</dt><dd>{st.nextRun ? when(st.nextRun) : notShared ? "Stopped until the account is shared again" : "Stopped until you reconnect"}</dd></div>
               <div className="sm:col-span-2"><dt className="field-label">Which numbers the app uses</dt><dd>
                 {st.source.api.days === 0 ? `Imported files only (${st.source.import.days} days). Pulled rows will take over for the days they cover; imported rows are never changed.`
                   : <>Daily campaign figures: the API for {span(st.source.api.from!, st.source.api.to!)} ({st.source.api.days} days){st.source.import.days ? <>, imported files for the other days they cover ({st.source.import.days} imported days{st.source.overlapDays ? `; on the ${st.source.overlapDays} days both cover, the app uses the API's and keeps the imported rows untouched` : ""})</> : ""}.</>}
@@ -152,7 +157,7 @@ export function AmazonAdsTab() {
           )}
           {watch && pendingCount > 0 && <p role="status" className="text-sm text-muted-foreground">Amazon is building the reports. They import in the background, so you can leave this page.</p>}
           {waited && pendingCount > 0 && <p role="status" className="rounded-lg border border-border bg-subtle p-3 text-sm">Report requested: Amazon is still building it, so check back later. It imports by itself when it&apos;s ready (the job checks every minute, backing off to every few minutes, for up to 2 hours).</p>}
-          {st?.connection.lastError && !needsReconnect && <p role="alert" className="rounded-lg border border-warn/40 bg-warn-soft p-3 text-sm">The last attempt to ask Amazon for the daily reports failed: {st.connection.lastError}. It tries again shortly.</p>}
+          {st?.connection.lastError && !stopped && <p role="alert" className="rounded-lg border border-warn/40 bg-warn-soft p-3 text-sm">The last attempt to ask Amazon for the daily reports failed: {st.connection.lastError}. It tries again shortly.</p>}
           {st && st.pending.length > 0 && (
             <div className="space-y-2">
               <h3 className="text-sm font-semibold">Waiting for Amazon</h3>

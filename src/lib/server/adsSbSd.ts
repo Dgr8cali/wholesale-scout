@@ -5,14 +5,12 @@ import "server-only";
  * tables as Sponsored Products with the campaign's ad_type. Read-only: nothing here writes to Amazon.
  * An account without SB or SD (no Brand Registry, no access) is a normal answer, not an alarm.
  */
-import { isTokenRejected } from "../adsapi/client";
 import { sbsdList } from "../adsapi/sbsd";
 import type { SpContext } from "../adsapi/sp";
 import { campaignIdsOf, TYPE_NAME } from "./adsApiStore";
-import { adsSession, markNeedsReconnect, setStructureRead } from "./adsConnection";
+import { adsRefusal, adsSession, setStructureRead } from "./adsConnection";
 import { chunks, db, must } from "./db";
 
-const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 const LIVE = ["enabled", "paused"] as ("enabled" | "paused")[];
 /** "exact" → "Exact", "negativePhrase" → "Negative phrase": as the bulk file and the SP reports write them. */
 const matchName = (m: unknown) => { const t = String(m ?? "").replace(/([A-Z])/g, " $1").trim().toLowerCase(); return t ? t[0].toUpperCase() + t.slice(1) : ""; };
@@ -29,12 +27,18 @@ export function expressionText(e: unknown): string {
 export async function readSbSdStructure(opts: { f?: typeof fetch; now?: Date } = {}): Promise<StructureRead> {
   const now = opts.now ?? new Date();
   let session;
-  try { session = await adsSession(opts.f); } catch (e) { if (isTokenRejected(e)) await markNeedsReconnect(message(e)); throw e; }
+  try { session = await adsSession(opts.f); } catch (e) { await adsRefusal(e, opts.f); throw e; }
   if (!session.profileId) throw new Error("Choose the UK profile first");
   const ctx: SpContext = { env: session.env, token: session.token, profileId: session.profileId, f: opts.f };
   const out: StructureRead = { sb: null, sd: null, errors: [] };
-  try { out.sb = await readSb(ctx); } catch (e) { if (isTokenRejected(e)) { await markNeedsReconnect(message(e)); throw e; } out.errors.push(`Sponsored Brands: ${message(e)}`); }
-  try { out.sd = await readSd(ctx); } catch (e) { if (isTokenRejected(e)) { await markNeedsReconnect(message(e)); throw e; } out.errors.push(`Sponsored Display: ${message(e)}`); }
+  // The login or the account refused stops the read; one ad type refused on its own is that type's error.
+  const refused = async (what: string, e: unknown) => {
+    const r = await adsRefusal(e, opts.f);
+    if (r.kind === "login" || r.kind === "not_shared") throw e;
+    out.errors.push(`${what}: ${r.message}`);
+  };
+  try { out.sb = await readSb(ctx); } catch (e) { await refused("Sponsored Brands", e); }
+  try { out.sd = await readSd(ctx); } catch (e) { await refused("Sponsored Display", e); }
   await setStructureRead(now.toISOString(), out.errors.length ? out.errors.join(" · ") : null);
   return out;
 }
